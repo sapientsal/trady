@@ -33,6 +33,10 @@ from trady.core.strategies.base import Strategy
 MAX_GRID = 12   # keine massenhaften Parameter-Suchen (Bauplan 4)
 
 
+class TooLittleData(ValueError):
+    """Die Daten reichen nicht fuer ein einziges Fenster aus Vorlauf, Training, Abstand und Test."""
+
+
 @dataclass
 class Fold:
     train_start: int
@@ -205,7 +209,10 @@ def walk_forward(
     warmup = max(make(p).warmup for p in grid)
     times = sorted({c.ts for m in markets for c in dataset.candles[m]})
     if len(times) < warmup + train_bars + gap_bars + test_bars:
-        raise ValueError("Zu wenig Daten fuer Walk-Forward mit diesen Abschnittslaengen")
+        raise TooLittleData(
+            f"Zu wenig Daten fuer Walk-Forward mit diesen Abschnittslaengen: {len(times)} Kerzen vorhanden, noetig "
+            f"{warmup + train_bars + gap_bars + test_bars} (Vorlauf {warmup} + Training {train_bars} + Abstand {gap_bars} "
+            f"+ Test {test_bars}). Kuerzere Abschnitte waehlen (--train-days, --test-days).")
 
     folds: list[Fold] = []
     parts: dict[str, list[BacktestResult]] = {"main": [], "worst": [], "stress": [], "spread": []}

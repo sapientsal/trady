@@ -166,3 +166,19 @@ def test_backtest_on_research_exchange_is_marked_and_never_counts_as_venue(conn,
     assert "Forschungsdaten von kraken" in out and "auf kraken" in out
     row = conn.execute("SELECT exchange, data_level, eligible FROM backtest_runs ORDER BY id DESC LIMIT 1").fetchone()
     assert (row[0], row[1]) == ("kraken", "research")
+
+
+def test_validate_with_too_little_data_is_refused_with_a_clear_message(conn, capsys, monkeypatch):
+    """Eingabe: Pruefprogramm mit Abschnitten, die laenger sind als die Historie. Erwartet: 'ABGELEHNT' mit Zahlen
+    und Hinweis, Rueckgabe 4. Frueher: Programmabbruch mit Fehlerprotokoll."""
+    monkeypatch.setenv("TRADY_ENV", "dev")
+    assert cli.main(["--synthetic", "download", "--timeframes", "1d", "--quotes", "EUR", "--years", "2"]) == 0
+    assert cli.main(["--synthetic", "backtest", "breakout"]) == 0
+    from trady.core import db
+    c = db.connect()
+    run_id = c.execute("SELECT MAX(id) FROM backtest_runs").fetchone()[0]
+    assert cli.main(["--synthetic", "register", str(run_id)]) == 0
+    capsys.readouterr()
+    assert cli.main(["--synthetic", "validate", "1", "--train-days", "2000", "--test-days", "400"]) == 4
+    err = capsys.readouterr().err
+    assert "ABGELEHNT: Zu wenig Daten" in err and "--train-days" in err

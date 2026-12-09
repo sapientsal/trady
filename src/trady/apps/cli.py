@@ -34,7 +34,7 @@ from trady.research.controls import run_engine_controls
 from trady.research import costrule, critic, registry
 from trady.research.gates import GateConfig, refresh_gates, run_exam, run_gates
 from trady.research.runs import RunContext, rerun
-from trady.research.walkforward import expand_grid, walk_forward
+from trady.research.walkforward import TooLittleData, expand_grid, walk_forward
 from trady.core.config import Config, ConfigError, load_config
 from trady.intelligence.bitvavo_public import BitvavoPublic
 from trady.intelligence.dataset import DataQualityError, HoldoutError, HoldoutGuard, allowed_gap_bars, load_dataset
@@ -998,7 +998,7 @@ def main(argv: list[str] | None = None) -> int:
     except (ConfigError, db.DatabaseError) as exc:
         print(f"FEHLER: {exc}", file=sys.stderr)
         return 3
-    except (DataQualityError, HoldoutError, registry.RegistryError, RiskLimitError) as exc:
+    except (DataQualityError, HoldoutError, registry.RegistryError, RiskLimitError, TooLittleData) as exc:
         # kein Backtest auf untauglichen oder gesperrten Daten, kein Statuswechsel gegen die Regeln des Registers
         print(f"ABGELEHNT: {exc}", file=sys.stderr)
         return 4
