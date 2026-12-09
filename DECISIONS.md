@@ -29,3 +29,32 @@ Entscheidungen über echtes Geld oder Risikogrenzen stehen hier **nicht**; die t
 | 15 | Die Grenze des unberührten Datensatzes wird einmal in der Datenbank festgeschrieben und wandert nicht mit neuen Daten | Sonst rutschen frühere „ungesehene“ Monate unbemerkt in die Entwicklung |
 | 16 | Der unberührte Datensatz lässt sich je Strategie-Name genau einmal laden; der Zugriff wird unveränderbar protokolliert | Bauplan 5: genau einmal, als Abschlussprüfung. Erzwungen von der Datenbank |
 | 17 | Spread-Auswertung rechnet die Preiswirkung für eine Ordergröße von 250 (Quote-Währung) aus dem Orderbuch | Entspricht 25 % von 1.000 € Startkapital. Bei zu dünnem Buch gibt es keine Empfehlung statt einer geschönten Zahl |
+
+## Modul 3: Backtest-Engine
+
+| # | Entscheidung | Warum |
+|---|---|---|
+| 18 | Die Engine reicht der Strategie nur die eben geschlossene Kerze. Den Verlauf merkt sich die Strategie selbst | Derselbe Code läuft später live. Zukunftsdaten sind so technisch nicht erreichbar |
+| 19 | Ausführung immer zur Eröffnung der nächsten Kerze; die Engine bricht ab, falls eine Ausführung nicht nach ihrem Signal liegt | Bauplan 5: nie zum selben Schlusskurs |
+| 20 | Market-Order: Eröffnungskurs ± (halber Spread + Slippage), Taker-Gebühr | Alle drei Kostenarten getrennt einstellbar |
+| 21 | Limit-Order: gilt nur als gefüllt, wenn der Kurs um mindestens 0,02 % **durch** das Limit handelt. Gefüllt wird zum Limitpreis mit Maker-Gebühr, auch wenn die Kerze günstiger eröffnet | Vorsichtige Annahme. Berühren reicht nicht |
+| 22 | Ein nicht gefüllter Limit-**Ausstieg** wird zur nächsten Kerze als Market-Order nachgeholt und gezählt | Eine Position darf nicht hängen bleiben, nur weil das Limit nicht kam. Nicht gefüllte Einstiege zählen als verpasste Trades |
+| 23 | Abrechnung in Euro: Startkapital wird in die Quote-Währung getauscht, das Kapital je Kerze mit dem zuletzt bekannten Euro-Kurs bewertet | Bauplan 2: Cash in USDC trägt Währungsrisiko. Der Euro-Kurs kommt vom Markt USDC/EUR auf Bitvavo |
+| 24 | Zum Ende wird zum Schlusskurs bewertet, nicht zwangsverkauft. Für Strategie und Messlatte gleich | Fairer Vergleich |
+| 25 | Strategien melden bei jeder Kerze ihren Zielzustand; gehandelt wird nur bei Änderung (`TargetTracker`) | Ein Test hat gezeigt: Sonst bleibt eine Strategie in Cash, wenn die Messung mitten im Trend beginnt. Gilt genauso beim Neustart des Bots |
+| 26 | Umschichtungen unter 2 % des Kapitals werden ignoriert | Verhindert Mini-Orders, die nur Gebühren kosten |
+| 27 | Sharpe Ratio aus Kerzenrenditen, hochgerechnet mit 365,25 Tagen (Krypto handelt durchgehend), risikofreier Zins 0 | Üblich für Krypto |
+| 28 | Zukunftsdaten-Prüfung: Die Daten nach einem Stichtag werden einmal stark steigend und einmal stark fallend verfälscht. Signale und Kapitalkurve davor müssen gleich bleiben | Eine rein zufällige Verfälschung hat einen absichtlich schummelnden Test-Bot nur manchmal erwischt. Mit zwei Richtungen wird er sicher erkannt |
+
+## Modul 4: Erste Strategien, Messlatte, Prüflauf
+
+| # | Entscheidung | Warum |
+|---|---|---|
+| 29 | Erste zwei Strategien: `sma_trend` (50/200) und `breakout` (20/10), beide auf Tageskerzen | Stehen so im Bauplan. Je zwei Parameter |
+| 30 | Kaufen und Halten läuft als normale Strategie durch dieselbe Engine und zahlt dieselben Kosten | Die Messlatte darf nicht bevorzugt werden |
+| 31 | „Schlägt Kaufen und Halten“ heißt: höhere Netto-Rendite als die Mischung **und** als jeder einzelne gehandelte Coin, im selben Zeitraum | Strenge Auslegung. Die Mischung allein wird zusätzlich angezeigt |
+| 32 | Gemessen wird für Strategie und Messlatte erst nach der Aufwärmphase der Strategie | Sonst hätte die Messlatte einen Vorsprung |
+| 33 | Marktphasen (Bulle, Bär, Seitwärts, Chaos) aus 30 Tagen Rückblick auf den ersten Markt (BTC): ±10 % Trend, Chaos bei mehr als doppelter üblicher Schwankung | Einfach, nachvollziehbar, nutzt nur Vergangenheit. Wird später für den Phasenfilter wiederverwendet |
+| 34 | Versuche zählen: Jede Kombination aus Strategie, Parametern, Orderart und Märkten zählt einmal. Die nötige Sharpe Ratio steigt mit der Zahl der Versuche (Bonferroni, 5 %) | Bauplan 5. Bewusst einfach und eher streng |
+| 35 | Gesamturteil „bestanden“ nur, wenn Messlatte geschlagen, Sharpe-Hürde genommen und kein Alarm (zu gut, zu wenige Trades, Härtetest) | Ein Alarm heißt „erst prüfen“, nie „Gewinner“ |
+| 36 | Synthetische Testdaten liegen in einer eigenen Datenbank (`synthetic.sqlite`) und jede Ausgabe ist als Testdaten markiert | Testdaten dürfen nie mit echten Ergebnissen verwechselt werden und verbrauchen keinen echten unberührten Datensatz |
