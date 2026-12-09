@@ -453,3 +453,21 @@ wo B nichts Genaueres sagt:
   Ausführungs-ID einmal.
 - Abgleich: Bestand je Coin und offene Orders je Markt gegen die Börse; Abweichung → Stopp-Kennzeichen Pause und
   Alarm. Die Euro- bzw. USDC-Bestände gleicht der Handelsprozess ab (er kennt Einzahlungen und Reserve).
+
+## 234. Notabschaltung (Phase 3, Bauplan H)
+
+`trading/killswitch.py`, Tests `tests/test_killswitch.py` gegen die simulierte Börse, Handanleitung
+`docs/NOTFALL.md`.
+
+- Schritt 2 „Handelsprozess bestätigt den Stopp oder ist beendet": umgesetzt als Übernahme der einzigen
+  Order-Warteschlange (Postgres-Sitzungssperre). Der Handelsprozess hält sie nur während eines Sendedurchlaufs;
+  bekommt die Notabschaltung sie nicht binnen 30 s, bricht sie mit Alarm ab, ohne etwas anzufassen.
+- Schritt 3: „einige Sekunden" = 3 s ohne offene Order (außer Stops), Abfrage jede Sekunde. Auch Orders, die der Bot
+  nicht kennt, werden storniert.
+- Schritt 5: Der Stop eines Coins wird erst unmittelbar vor dessen Verkauf storniert, nicht alle am Anfang. Die
+  Verkaufsmenge wird den Strategien laut Buch zugeordnet, ein Rest läuft unter `flatten`.
+- Schritt 6: „unter der Mindestordergröße" heißt unter Mindestmenge oder Mindest-Orderwert der Börse.
+- Wiederholung: `flatten_until_done`, erst 5 s, dann jeweils doppelt so lange, bis zu 8 Versuche; jeder Fehlversuch
+  alarmiert, am Ende Verweis auf `docs/NOTFALL.md`.
+- Das eigene Programm (`trady killswitch`) wird mit der Verdrahtung des Order-Wegs gebaut, weil es dieselbe
+  Börsenanbindung wie der Handelsprozess braucht.
