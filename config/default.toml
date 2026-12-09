@@ -112,3 +112,24 @@ ezb = "https://www.ecb.europa.eu/rss/press.html"
 sec = "https://www.sec.gov/news/pressreleases.rss"
 bbc_wirtschaft = "https://feeds.bbci.co.uk/news/business/rss.xml"
 coindesk = "https://www.coindesk.com/arc/outboundfeeds/rss/"
+
+# Lernkreislauf. Stufe 1 laeuft allein, Stufe 2 schlaegt nur vor (Bauplan 8b).
+[learning]
+reoptimize_days = 30             # Abstand der Neu-Optimierung und der Research-Laeufe
+research_ideas = 3               # hoechstens so viele neue Ideen je Lauf: jeder Versuch erhoeht die Huerde
+
+# Werte zur Auswahl bei der monatlichen Neu-Optimierung (je Strategie hoechstens 12 Kombinationen).
+[learning.grids.sma_trend]
+fast = [20, 50]
+slow = [100, 200]
+
+[learning.grids.breakout]
+entry_lookback = [20, 40]
+exit_lookback = [10, 20]
+
+[learning.grids.rsi_reversion]
+entry = [25, 30]
+exit = [50, 55]
+
+[learning.grids.momentum_rotation]
+lookback = [20, 30, 60]

@@ -29,6 +29,11 @@ trady status
 trady kill --reason "..."        # Notabschaltung
 trady risk show
 trady journal
+trady agents                     # Agenten im Schattenmodus: Urteile und API-Kosten
+trady proposals                  # Vorschläge des Lernkreislaufs (Freigabe nur durch dich)
+trady reoptimize sma_trend -g fast=20,50 -g slow=100,200
+trady dashboard-user <name>      # Admin für das Dashboard anlegen
+trady dashboard                  # Dashboard starten
 ```
 
 Betrieb auf dem Server: [docs/DEPLOY.md](docs/DEPLOY.md).
@@ -52,6 +57,9 @@ trady --synthetic backtest sma_trend
 | `src/trady/risk/` | Risk Manager: Grenzen, Tages-Stopp, Gesamt-Stopp, Notabschaltung |
 | `src/trady/execution/` | Ausführung: Paper (virtuell) und Bitvavo (vorbereitet, gesperrt) |
 | `src/trady/trading/` | Handels-Engine, Dauerschleife, Trade-Tagebuch, Abgleich Paper gegen Backtest |
+| `src/trady/agents/` | KI-Agenten im Schattenmodus: News, Sentiment, Analyse, Makro. Kostenprotokoll |
+| `src/trady/learning/` | Lernkreislauf: Kapital umverteilen, Marktphasen, Agenten bewerten, Vorschläge, Research-Agent |
+| `src/trady/dashboard/` | Dashboard mit Anmeldung und Not-Aus-Knopf |
 | `src/trady/ops/` | Telegram-Meldungen, Lebenszeichen, Wächter |
 | `config/default.toml` | Annahmen und Schwellen. Eigene Werte in `config/local.toml` |
 
@@ -63,3 +71,5 @@ trady --synthetic backtest sma_trend
 - Schlüssel stehen nur in Umgebungsvariablen (siehe `.env.example`), nie im Repo.
 - Risikogrenzen ändert nur ein Mensch. Bot, Agenten und Lernkreislauf werden abgewiesen, jede Änderung steht im Protokoll.
 - Echte Orders sind doppelt gesperrt (Konfiguration und Umgebungsvariable). Auszahlungen kennt der Code nicht.
+- Agenten laufen im Schattenmodus. Sie bewerten, lösen aber nichts aus und verhindern nichts.
+- Der Lernkreislauf verteilt Kapital nur innerhalb fester Grenzen um. Neue Parameter und Ideen sind Vorschläge, die erst nach bestandenem Test und deiner Freigabe gelten.

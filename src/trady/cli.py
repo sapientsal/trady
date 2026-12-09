@@ -399,6 +399,51 @@ def cmd_dashboard_user(args, cfg: Config) -> int:
     return 0
 
 
+def cmd_proposals(args, cfg: Config) -> int:
+    """Vorschlaege des Lernkreislaufs anzeigen, uebernehmen oder verwerfen (nur Menschen)."""
+    import json
+
+    from trady.learning import stage2
+
+    conn = _conn(args, cfg)
+    if args.action in ("accept", "reject"):
+        if args.id is None or not args.actor:
+            raise SystemExit("Aufruf: trady proposals accept|reject <nummer> --actor <name>")
+        try:
+            status = stage2.decide(conn, args.id, accept=args.action == "accept", actor=args.actor, now=_now_ms())
+        except (RiskLimitError, ValueError) as exc:
+            print(f"Abgelehnt: {exc}")
+            return 2
+        print(f"Vorschlag {args.id}: {status}. Uebernommene Parameter gelten ab dem naechsten Start des Bots.")
+        return 0
+    for row in conn.execute("SELECT * FROM proposals ORDER BY id DESC LIMIT 30"):
+        result = json.loads(row["result_json"])
+        note = result.get("grund") or ("wartet auf Freigabe" if row["status"] == stage2.PASSED else "")
+        print(f"{row['id']:>4} {iso(row['ts'])} {row['kind']:<10} {row['strategy']:<22} {row['status']:<12} {row['payload_json'][:90]} {note}")
+    return 0
+
+
+def cmd_reoptimize(args, cfg: Config) -> int:
+    from trady.learning import stage2
+
+    conn, store, exchange, markets, cls, guard, common = _setup(args, cfg)
+    options: dict[str, list[Any]] = {}
+    for item in args.grid:
+        key, _, raw = item.partition("=")
+        options[key] = [_parse_params([f"{key}={v}"])[key] for v in raw.split(",")]
+    dataset = load_dataset(store, exchange, markets, args.timeframe, guard)
+    per_day = 86_400_000 // timeframe_ms(args.timeframe)
+    pid = stage2.reoptimize(conn, args.strategy, markets, dataset, CostModel.from_config(cfg, args.quote), expand_grid(options),
+                            train_bars=args.train_days * per_day, test_bars=args.test_days * per_day, now=_now_ms(),
+                            min_trades=common["min_trades"], suspicion=common["suspicion"])
+    if pid is None:
+        print("Kein neuer Vorschlag: die Parameter bleiben, oder ein Vorschlag wird schon geprueft.")
+    else:
+        row = conn.execute("SELECT status, payload_json FROM proposals WHERE id = ?", (pid,)).fetchone()
+        print(f"Vorschlag {pid}: {row['status']} {row['payload_json']}")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="trady", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--synthetic", action="store_true", help="Testdaten statt Boerse, eigene Datenbank")
@@ -496,6 +541,22 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("username")
     p.add_argument("--reset", action="store_true", help="Passwort eines vorhandenen Benutzers neu setzen")
     p.set_defaults(func=cmd_dashboard_user)
+
+    p = sub.add_parser("proposals", help="Vorschlaege des Lernkreislaufs (Freigabe nur durch Menschen)")
+    p.add_argument("action", nargs="?", default="list", choices=["list", "accept", "reject"])
+    p.add_argument("id", nargs="?", type=int)
+    p.add_argument("--actor")
+    p.set_defaults(func=cmd_proposals)
+
+    p = sub.add_parser("reoptimize", help="Parameter per Walk-Forward nachjustieren: erzeugt nur einen Vorschlag")
+    p.add_argument("strategy")
+    p.add_argument("--quote", default="EUR")
+    p.add_argument("--timeframe", default="1d")
+    p.add_argument("--coins", nargs="*")
+    p.add_argument("-g", "--grid", action="append", default=[], metavar="name=w1,w2", required=True)
+    p.add_argument("--train-days", type=int, default=730)
+    p.add_argument("--test-days", type=int, default=180)
+    p.set_defaults(func=cmd_reoptimize)
 
     p = sub.add_parser("watchdog", help="Waechter: Alarm, wenn der Bot sich nicht mehr meldet")
     p.add_argument("--url", help="/health-Adresse des Dashboards (fuer einen Waechter auf einem anderen Rechner)")

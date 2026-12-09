@@ -189,3 +189,18 @@ unter `[risk]` und sind unten im Etappenbericht als offene Frage an dich aufgef�
 | 116 | Alle Texte aus der Datenbank werden vor der Ausgabe maskiert | Nachrichten und Agenten-Begründungen sind fremde Inhalte |
 | 117 | `/health` ist ohne Anmeldung erreichbar und zeigt nur das Alter des Lebenszeichens | Der Wächter auf einem anderen Rechner braucht es. Es verrät nichts über Geld oder Positionen |
 | 118 | Dashboard läuft als eigener Dienst und teilt sich die Datenbank mit dem Bot | Ein Fehler im Dashboard kann den Handel nicht anhalten |
+
+## Modul 14: Lernkreislauf Stufe 2 und Research-Agent
+
+| # | Entscheidung | Warum |
+|---|---|---|
+| 119 | Ein Vorschlag durchläuft feste Stufen: im Test, bestanden, übernommen. Übernehmen kann nur ein Mensch, und nur, was den Test bestanden hat | Bauplan 8b: vorschlagen ja, aber nur über den Test |
+| 120 | Auch im Paper Trading ersetzt eine neue Version die alte erst nach deiner Freigabe (`trady proposals accept`). Der Bauplan erlaubt hier den automatischen Wechsel | Vorsichtigere Auslegung für den Anfang. Ein Klick pro Monat, dafür weißt du immer, welche Version läuft. Lässt sich später automatisieren |
+| 121 | „Neue Version gegen alte im Paper Trading“ wird als Vorwärtstest gerechnet: beide Versionen laufen über die Kerzen seit dem Vorschlag, mit denselben Kosten und demselben Code wie der Paper-Betrieb | Diese Kerzen hat bei der Auswahl niemand gesehen. Kein zweites virtuelles Konto nötig, das die Kapitalzahlen im Dashboard verfälscht. Dass Paper und Backtest übereinstimmen, prüft der tägliche Abgleich |
+| 122 | Bestanden nach mindestens 4 Wochen, wenn die Rendite um mehr als 0,5 Punkte besser und der Drawdown höchstens 2 Punkte schlechter ist. Nach 12 Wochen ohne Vorsprung wird verworfen | „Über mehrere Wochen besser“ als feste Regel |
+| 123 | Die Neu-Optimierung wählt die Parameter des jüngsten Trainingsfensters im Walk-Forward. Besteht der Walk-Forward nicht (schlägt Kaufen und Halten nicht, Alarm), wird sofort verworfen | Dieselbe Prüfkette wie für jede Strategie |
+| 124 | Die Neu-Optimierung sieht nur die Entwicklungsdaten. Der unberührte Datensatz bleibt gesperrt | Sonst wäre die Abschlussprüfung wertlos |
+| 125 | Der Research-Agent schreibt keinen Code. Er kombiniert vorhandene Bausteine: Basis-Strategie, Zahlenwerte in der Nähe der Standardwerte (Faktor 4), Filter, Zeitrahmen. Alles andere wird im Code verworfen, bevor etwas läuft | Automatisch ausgeführter, vom Modell geschriebener Code wäre ein Risiko für Server und Geld. Neue Bausteine schreibt ein Mensch |
+| 126 | Höchstens 3 Ideen je Monat. Jede Idee zählt als Versuch und erhöht die Hürde. Schon geprüfte Ideen laufen nicht noch einmal | Bauplan 5: wer viel probiert, findet Zufallstreffer |
+| 127 | Neue Ideen müssen im Vorwärtstest Kaufen und Halten schlagen. Danach warten sie auf deine Freigabe | Grundregel 1 des Bauplans gilt für jede Strategie |
+| 128 | Fehler in Stufe 2 (keine Daten, Modell nicht erreichbar) werden protokolliert und halten weder den Handel noch die anderen Aufgaben auf | Der Lernkreislauf ist eine Nebenaufgabe |
