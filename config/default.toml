@@ -87,3 +87,28 @@ vwap_reversion = "15m"
 opening_range_breakout = "15m"
 intraday_momentum = "15m"
 volatility_squeeze = "15m"
+
+# KI-Agenten im Schattenmodus. Der Zugang zum Sprachmodell kommt nur aus der Umgebung (siehe .env.example).
+[agents]
+enabled = true
+model = "claude-opus-5-5"
+effort = "low"
+max_cost_usd_per_day = 2.0       # darueber gibt es fuer den Rest des Tages kein Urteil mehr
+refresh_minutes = 30
+
+[agents.prices]                  # USD je Million Token, fuer das Kostenprotokoll
+input_per_mtok = 4.0
+output_per_mtok = 20.0
+
+[agents.news_feeds]
+coindesk = "https://www.coindesk.com/arc/outboundfeeds/rss/"
+cointelegraph = "https://cointelegraph.com/rss"
+decrypt = "https://decrypt.co/feed"
+
+# Makro und Politik: nur offizielle Stellen und Nachrichtenhaeuser, keine Signal-Gruppen.
+[agents.macro_feeds]
+fed = "https://www.federalreserve.gov/feeds/press_all.xml"
+ezb = "https://www.ecb.europa.eu/rss/press.html"
+sec = "https://www.sec.gov/news/pressreleases.rss"
+bbc_wirtschaft = "https://feeds.bbci.co.uk/news/business/rss.xml"
+coindesk = "https://www.coindesk.com/arc/outboundfeeds/rss/"

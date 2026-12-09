@@ -252,6 +252,48 @@ CREATE TABLE IF NOT EXISTS agent_evaluations (
     cost_usd REAL NOT NULL DEFAULT 0
 );
 
+-- Jeder Aufruf eines Sprachmodells mit Kosten (Bauplan 8: API-Kosten pro Tag mitloggen).
+CREATE TABLE IF NOT EXISTS agent_costs (
+    id INTEGER PRIMARY KEY,
+    ts INTEGER NOT NULL,
+    agent TEXT NOT NULL,
+    model TEXT NOT NULL,
+    input_tokens INTEGER NOT NULL DEFAULT 0,
+    output_tokens INTEGER NOT NULL DEFAULT 0,
+    cost_usd REAL NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_agent_costs_ts ON agent_costs (ts);
+
+-- Gelesene Nachrichten. Jede Meldung wird nur einmal bewertet.
+CREATE TABLE IF NOT EXISTS news_items (
+    id INTEGER PRIMARY KEY,
+    ts INTEGER NOT NULL,
+    kind TEXT NOT NULL,                 -- 'krypto' oder 'makro'
+    source TEXT NOT NULL,
+    title TEXT NOT NULL,
+    summary TEXT NOT NULL DEFAULT '',
+    url TEXT NOT NULL DEFAULT '',
+    hash TEXT NOT NULL UNIQUE,
+    rated INTEGER NOT NULL DEFAULT 0,
+    coin TEXT,
+    sentiment TEXT,
+    importance REAL
+);
+CREATE INDEX IF NOT EXISTS idx_news_items_ts ON news_items (kind, ts);
+
+-- Ereignisse des Makro-Agenten. confirmed = von zwei unabhaengigen Quellen gemeldet.
+CREATE TABLE IF NOT EXISTS macro_events (
+    id INTEGER PRIMARY KEY,
+    ts INTEGER NOT NULL,
+    topic TEXT NOT NULL,
+    direction TEXT NOT NULL,
+    importance REAL NOT NULL,
+    recommendation TEXT NOT NULL,
+    summary TEXT NOT NULL DEFAULT '',
+    sources_json TEXT NOT NULL DEFAULT '[]',
+    confirmed INTEGER NOT NULL DEFAULT 0
+);
+
 -- Jeder Backtest-Lauf zaehlt als Versuch (Bauplan 5: Zahl der Versuche mitzaehlen).
 CREATE TABLE IF NOT EXISTS experiments (
     id INTEGER PRIMARY KEY,

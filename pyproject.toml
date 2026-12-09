@@ -13,6 +13,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]
+agents = ["anthropic>=1.0"]      # nur fuer die KI-Agenten mit echtem Schluessel
 
 [project.scripts]
 trady = "trady.cli:main"

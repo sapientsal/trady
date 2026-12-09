@@ -143,3 +143,20 @@ unter `[risk]` und sind unten im Etappenbericht als offene Frage an dich aufgef�
 | 85 | Verbindungsstatus getrennt nach Datenquelle und Börsenkonto | Ein gelungener Kontoabgleich darf einen Ausfall der Kursdaten nicht überdecken |
 | 86 | Abgleich Paper gegen Backtest läuft einmal täglich in der Dauerschleife | Bauplan 5.6: Abweichungen ab 2 Prozentpunkten werden gemeldet |
 | 87 | Betrieb als Docker-Container mit einem Volume für die Datenbank, Bot und Wächter als getrennte Dienste | Passt zu Coolify. Der Wächter überlebt einen Absturz des Bots |
+
+## Modul 11: KI-Agenten im Schattenmodus
+
+| # | Entscheidung | Warum |
+|---|---|---|
+| 88 | Die Engine meldet ein Signal nur über einen Haken. Bewertet wird danach, außerhalb der Handelslogik. Ein Test prüft: Lehnen alle Agenten alles ab, sind Trades und Kapital auf den Cent gleich | Schattenmodus heißt: keine Wirkung. Das ist so gebaut, dass es nicht anders geht, nicht nur so eingestellt |
+| 89 | Bewertet werden nur Einstiege, nicht jede Kerze und keine Ausstiege | Bauplan 4: Agenten nur bei Signalen. Ein späterer Filter könnte nur Käufe blockieren. Spart Kosten |
+| 90 | Vier Urteile: zustimmen, ablehnen, neutral, kein_urteil. Fällt ein Agent aus (kein Schlüssel, Budget, Netz), wird kein_urteil gespeichert | Ein Ausfall darf in der Auswertung nicht wie eine Meinung aussehen. Es wird nie ein Urteil erfunden |
+| 91 | Sprachmodell: Claude über das offizielle SDK, Modell `claude-opus-5-5`, niedrige Denktiefe, Antwort als festes JSON-Schema. Modell und Preise stehen in der Konfiguration | Die Aufgaben sind Einordnen und Zusammenfassen. **Kostenentscheidung, bitte bestätigen** (siehe Bericht) |
+| 92 | Tagesbudget für die Agenten: 2 USD. Danach gibt es bis Mitternacht UTC kein Urteil mehr. Jeder Aufruf steht mit Token und Kosten in der Datenbank | Bauplan 8: Kosten pro Tag mitloggen. Ein Fehler in einer Schleife kann so keine große Rechnung erzeugen. **Vorschlag, bitte bestätigen** |
+| 93 | Texte aus Feeds stehen im Prompt als Daten, mit dem Hinweis, darin keine Anweisungen zu befolgen. Die Antwort wird im Code gegen feste Werte geprüft, alles andere wird verworfen. Die Agenten haben keine Werkzeuge | Bauplan 8: fremde Inhalte. Selbst eine gelungene Manipulation kann höchstens ein falsches Urteil im Schattenmodus erzeugen |
+| 94 | Makro-Agent: Das Modell fasst Meldungen zu Ereignissen zusammen. Ob zwei unabhängige Quellen dahinterstehen, zählt der Code anhand der Feed-Namen | Die Bestätigung durch zwei Quellen darf nicht vom Modell abhängen |
+| 95 | Makro-Agent kann nur „keine“, „Risiko runter“ oder „Day Trading pausieren“ sagen. Zustimmen kann er nicht | Risikofilter, kein Kaufsignal |
+| 96 | Sentiment-Agent arbeitet regelbasiert mit dem Fear & Greed Index: ab 80 ablehnen, bis 20 zustimmen. Kein Sprachmodell, keine Kosten | Eine Zahl braucht kein Sprachmodell. Die Schwellen sind eine Hypothese, die der Schattenmodus prüft. Social Media kommt später |
+| 97 | News-Agent bewertet jede Meldung einmal im Stapel (alle 30 Minuten). Zum Signal wird nur noch gerechnet: Summe aus Richtung mal Wichtigkeit der letzten 24 Stunden | Ein Aufruf je halbe Stunde statt einer je Signal. Das Urteil ist nachvollziehbar |
+| 98 | Telegram-Kanäle als Quelle sind noch nicht angebunden | Braucht ein eigenes Nutzerkonto mit Telefonnummer (Bauplan 8). Die Quellen sind steckbar, der Kanal-Leser kommt dazu, sobald das Konto da ist |
+| 99 | Die Feed-Adressen in der Konfiguration sind nicht gegen das Netz geprüft | Die Entwicklungsumgebung hat keinen Zugang. Eine ausgefallene Quelle wird protokolliert und hält die anderen nicht auf |

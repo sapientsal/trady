@@ -71,13 +71,15 @@ class LiveRunner:
                  notifier: Notifier, *, clock: Callable[[], float] = time.time,
                  sleep: Callable[[float], None] = time.sleep, reconcile_every: float = 60.0,
                  ping: Callable[[], None] | None = None, warmup_extra: int = 50,
-                 daily: Callable[[], None] | None = None) -> None:
+                 daily: Callable[[], None] | None = None,
+                 background: list[Callable[[], object]] | None = None) -> None:
         self.engine, self.source, self.prices, self.store, self.notifier = engine, source, prices, store, notifier
         self._clock, self._sleep, self._ping = clock, sleep, ping
         self.reconcile_every = reconcile_every
         self.warmup_extra = warmup_extra
         self._last_reconcile = 0.0
         self._daily = daily
+        self.background = background or []     # Nebenaufgaben (Agenten, Lernkreislauf): duerfen den Handel nie stoeren
         self._day: int | None = None
         self._source_down = False
         self.started = False
@@ -141,6 +143,11 @@ class LiveRunner:
         elif day != self._day and self._daily:
             self._day = day
             self._daily()               # z. B. Abgleich Paper gegen Backtest
+        for job in self.background:
+            try:
+                job()
+            except Exception as exc:
+                audit(self.engine.conn, "background_error", {"error": repr(exc)})
         heartbeat.beat(self.engine.conn, clock=self._clock, ping=self._ping)
         return processed
 

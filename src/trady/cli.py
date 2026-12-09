@@ -41,6 +41,7 @@ from trady.data.store import CandleStore
 from trady.models import MS_PER_YEAR, iso, timeframe_ms
 from trady.strategies.base import all_strategies, get_strategy
 from trady.strategies.vol_filter import VolatilityFilter
+from trady.agents.llm import daily_costs
 from trady.ops import heartbeat
 from trady.ops.notify import Notifier
 from trady.risk.limits import GLOBAL, RiskLimitError, load_limits, seed_limits, set_limit
@@ -266,7 +267,8 @@ def cmd_paper(args, cfg: Config) -> int:
         source = CcxtSource(cfg.get("general.exchange", "bitvavo"))
         prices = CcxtPrices(source._client)
     url = os.environ.get("HEALTHCHECK_URL")
-    engine, runner = build_paper(conn, cfg, source=source, prices=prices, ping=heartbeat.url_ping(url) if url else None)
+    engine, runner = build_paper(conn, cfg, source=source, prices=prices, ping=heartbeat.url_ping(url) if url else None,
+                                 agents=False if args.synthetic else None)   # Testdaten: keine Abrufe im Netz
     interval = float(cfg.get("paper.interval_seconds", 15))
     if args.ticks is None:
         runner.run_forever(interval)
@@ -357,6 +359,16 @@ def cmd_watchdog(args, cfg: Config) -> int:
         time.sleep(args.interval)
 
 
+def cmd_agents(args, cfg: Config) -> int:
+    """Agenten im Schattenmodus: Urteile und API-Kosten pro Tag."""
+    conn = _conn(args, cfg)
+    for row in conn.execute("SELECT agent, verdict, COUNT(*) AS n FROM agent_evaluations GROUP BY agent, verdict ORDER BY agent, verdict"):
+        print(f"{row['agent']:<10} {row['verdict']:<12} {row['n']:>5}")
+    for day, cost, calls in daily_costs(conn, args.days):
+        print(f"{day}  {cost:8.4f} USD  {calls} Aufrufe")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="trady", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--synthetic", action="store_true", help="Testdaten statt Boerse, eigene Datenbank")
@@ -439,6 +451,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--group-by", default="strategy", choices=["strategy", "market_phase", "market"])
     p.add_argument("--limit", type=int, default=20)
     p.set_defaults(func=cmd_journal)
+
+    p = sub.add_parser("agents", help="Agenten im Schattenmodus: Urteile und API-Kosten")
+    p.add_argument("--days", type=int, default=14)
+    p.set_defaults(func=cmd_agents)
 
     p = sub.add_parser("watchdog", help="Waechter: Alarm, wenn der Bot sich nicht mehr meldet")
     p.add_argument("--url", help="/health-Adresse des Dashboards (fuer einen Waechter auf einem anderen Rechner)")

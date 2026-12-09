@@ -6,6 +6,7 @@ import sqlite3
 import time
 from typing import Any, Callable
 
+from trady.agents.service import build_agents
 from trady.backtest.costs import CostModel
 from trady.config import Config
 from trady.data.store import CandleStore
@@ -35,7 +36,7 @@ def strategy_factories(cfg: Config) -> dict[str, tuple[str, Callable[[], Strateg
 def build_paper(conn: sqlite3.Connection, cfg: Config, *, source: Any = None, prices: Any = None,
                 notifier: Notifier | None = None, clock: Callable[[], float] = time.time,
                 sleep: Callable[[float], None] = time.sleep, ping: Callable[[], None] | None = None,
-                account_id: int = DEFAULT_ACCOUNT_ID) -> tuple[TradingEngine, LiveRunner | None]:
+                account_id: int = DEFAULT_ACCOUNT_ID, agents: Any = None) -> tuple[TradingEngine, LiveRunner | None]:
     """Baut Engine und (falls eine Datenquelle uebergeben wird) die Dauerschleife."""
     seed_limits(conn, cfg, account_id)
     limits = load_limits(conn, account_id)
@@ -70,7 +71,13 @@ def build_paper(conn: sqlite3.Connection, cfg: Config, *, source: Any = None, pr
         compare_paper_to_backtest(engine, store, source.name, {n: f for n, (_, f) in factories.items()}, costs,
                                   tolerance=cfg.get("paper.deviation_tolerance", 0.02), notify=notifier)
 
-    runner = LiveRunner(engine, source, prices, store, notifier, clock=clock, sleep=sleep, ping=ping, daily=daily)
+    background = []
+    if agents is not False and cfg.get("agents.enabled", False):
+        agents = agents or build_agents(conn, cfg, clock=clock, notify=notifier.send)
+        agents.attach(engine)
+        background.append(agents.process)
+    runner = LiveRunner(engine, source, prices, store, notifier, clock=clock, sleep=sleep, ping=ping, daily=daily,
+                        background=background)
     return engine, runner
 
 

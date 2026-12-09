@@ -1,0 +1,141 @@
+"""Bindet die Agenten an den Handel an, ohne ihn zu beruehren (Schattenmodus).
+
+Die Engine meldet jedes Signal ueber einen Haken. Der Haken merkt es nur vor.
+Bewertet wird danach, ausserhalb der Handelslogik. Faellt ein Agent aus, wird
+``kein_urteil`` gespeichert und der Handel laeuft unveraendert weiter.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sqlite3
+import time
+from collections import deque
+from typing import Any, Callable
+
+from trady.agents.agents import NONE, AnalyseAgent, MacroAgent, NewsAgent, Opinion, SentimentAgent
+from trady.agents.llm import AnthropicLLM, LLM, MeteredLLM, NoKeyLLM
+from trady.agents.sources import FearGreedSource, RssSource
+from trady.config import Config
+from trady.db import audit
+
+
+class AgentService:
+    def __init__(self, conn: sqlite3.Connection, *, news: NewsAgent | None = None, sentiment: SentimentAgent | None = None,
+                 macro: MacroAgent | None = None, analyse: AnalyseAgent | None = None, refresh_every: float = 1800.0,
+                 clock: Callable[[], float] = time.time, notify: Callable[[str, str], object] | None = None) -> None:
+        self.conn, self.news, self.sentiment, self.macro, self.analyse = conn, news, sentiment, macro, analyse
+        self.refresh_every = refresh_every
+        self._clock, self._notify = clock, notify
+        self._last_refresh: float | None = None
+        self._queue: deque[tuple[int, dict[str, Any]]] = deque()
+
+    # -- Haken fuer die Engine ----------------------------------------------
+
+    def attach(self, engine) -> None:
+        self._engine = engine
+        engine.signal_hooks.append(self.hook)
+
+    def hook(self, signal_id: int, slot, sig, context: dict[str, Any]) -> None:
+        """Merkt ein Kaufsignal zur Bewertung vor. Tut sonst nichts."""
+        engine = getattr(self, "_engine", None)
+        held = engine is not None and engine._position(slot.strategy.name, sig.market) is not None
+        if sig.target_weight <= 0 or held:
+            return      # bewertet werden nur Einstiege: nur dort koennte ein Filter spaeter etwas blockieren
+        self._queue.append((signal_id, {
+            "strategie": slot.strategy.name, "idee": slot.strategy.idea, "markt": sig.market, "bereich": slot.pot,
+            "zeitrahmen": slot.timeframe, "zielgewicht": sig.target_weight, "grund": sig.reason,
+            "marktphase": context.get("phase"), "kurs": context.get("price"), "letzte_rendite": context.get("last_return")}))
+
+    # -- Arbeit ausserhalb der Handelslogik ---------------------------------
+
+    def _safe(self, agent: str, fn: Callable[[], Any], default: Any = None) -> Any:
+        try:
+            return fn()
+        except Exception as exc:
+            audit(self.conn, "agent_error", {"agent": agent, "error": str(exc)})
+            return default
+
+    def refresh(self, now: int) -> None:
+        for agent in (self.news, self.sentiment):
+            if agent:
+                self._safe(agent.name, lambda a=agent: a.refresh(now))
+        if self.macro:
+            before = {w["id"] for w in self.macro.warnings(now)}
+            self._safe(self.macro.name, lambda: self.macro.refresh(now))
+            for w in self.macro.warnings(now):
+                if w["id"] not in before and self._notify:
+                    self._notify("agent", f"Makro-Agent (Schattenmodus, ohne Wirkung): {w['topic']}, Empfehlung "
+                                          f"{w['recommendation']}. {w['summary']}")
+
+    def _store(self, signal_id: int, ts: int, op: Opinion) -> None:
+        self.conn.execute(
+            "INSERT INTO agent_evaluations (ts, agent, signal_id, verdict, importance, reasoning, payload_json, cost_usd)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (ts, op.agent, signal_id, op.verdict, op.importance, op.reasoning, json.dumps(op.payload, ensure_ascii=False), op.cost_usd))
+
+    def evaluate(self, signal_id: int, context: dict[str, Any], now: int) -> list[Opinion]:
+        market, pot = context["markt"], context.get("bereich", "swing")
+        opinions: list[Opinion] = []
+
+        def run(name: str, fn: Callable[[], Opinion]) -> None:
+            try:
+                opinions.append(fn())
+            except Exception as exc:
+                audit(self.conn, "agent_error", {"agent": name, "signal_id": signal_id, "error": str(exc)})
+                opinions.append(Opinion(name, NONE, reasoning=str(exc)[:300]))
+
+        if self.news:
+            run("news", lambda: self.news.opinion(market, now))
+        if self.sentiment:
+            run("sentiment", lambda: self.sentiment.opinion(market, now))
+        if self.macro:
+            run("makro", lambda: self.macro.opinion(market, now, pot))
+        if self.analyse:
+            others = {o.agent: {"urteil": o.verdict, "grund": o.reasoning} for o in opinions}
+            run("analyse", lambda: self.analyse.opinion({**context, "andere_agenten": others}))
+        for op in opinions:
+            self._store(signal_id, now, op)
+        self.conn.commit()
+        return opinions
+
+    def process(self) -> int:
+        """Ein Durchlauf: Quellen auffrischen (im eingestellten Abstand), vorgemerkte Signale bewerten."""
+        now_s = self._clock()
+        now = int(now_s * 1000)
+        if self._last_refresh is None or now_s - self._last_refresh >= self.refresh_every:
+            self._last_refresh = now_s
+            self.refresh(now)
+        done = 0
+        while self._queue:
+            signal_id, context = self._queue.popleft()
+            self.evaluate(signal_id, context, now)
+            done += 1
+        return done
+
+
+def build_agents(conn: sqlite3.Connection, cfg: Config, *, llm: LLM | None = None, env: dict[str, str] | None = None,
+                 clock: Callable[[], float] = time.time, notify: Callable[[str, str], object] | None = None) -> AgentService:
+    """Baut die Agenten aus der Konfiguration. Ohne Schluessel gibt es von den Modell-Agenten ``kein_urteil``."""
+    env = os.environ if env is None else env
+    a = cfg.get("agents") or {}
+    if llm is None:
+        if env.get("ANTHROPIC_API_KEY"):
+            prices = a.get("prices", {})
+            llm = AnthropicLLM(a.get("model", "claude-opus-5-5"), effort=a.get("effort", "low"),
+                               input_price=prices.get("input_per_mtok", 4.0), output_price=prices.get("output_per_mtok", 20.0))
+        else:
+            llm = NoKeyLLM()
+    budget = a.get("max_cost_usd_per_day")
+
+    def metered(name: str) -> MeteredLLM:
+        return MeteredLLM(conn, llm, name, max_cost_per_day=budget, clock=clock)
+
+    def feeds(key: str) -> list[RssSource]:
+        return [RssSource(name, url, clock=clock) for name, url in (a.get(key) or {}).items()]
+
+    return AgentService(
+        conn, news=NewsAgent(conn, metered("news"), feeds("news_feeds")), sentiment=SentimentAgent(FearGreedSource()),
+        macro=MacroAgent(conn, metered("makro"), feeds("macro_feeds")), analyse=AnalyseAgent(metered("analyse")),
+        refresh_every=float(a.get("refresh_minutes", 30)) * 60, clock=clock, notify=notify)
