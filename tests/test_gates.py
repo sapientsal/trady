@@ -297,7 +297,9 @@ def test_gate_eight_needs_measured_spread_on_the_trading_market(conn, clean_git)
     assert c[3].passed                                   # die Statistik selbst haengt nicht daran
 
 
-def test_gate_eight_fails_with_uncommitted_code(conn):
+def test_gate_eight_fails_with_uncommitted_code(conn, monkeypatch):
+    # ausdruecklich "ungespeicherte Aenderungen": der Test darf nicht vom Zustand des echten Arbeitsverzeichnisses abhaengen
+    monkeypatch.setattr(runs, "_git", lambda: ("a" * 40, True))
     guard, research, data, v = setup(conn)
     c = by_number(gate(conn, v, data, guard))
     assert not c[8].passed
