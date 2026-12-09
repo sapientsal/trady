@@ -13,6 +13,8 @@ from trady.core.money import dec
 import time
 from typing import Callable, Protocol
 
+from trady.intelligence.dataset import allowed_gap_bars
+from trady.intelligence.quality import fill_small_gaps
 from trady.intelligence.sources import CandleSource
 from trady.intelligence.store import CandleStore
 from trady.core.db import audit
@@ -75,7 +77,8 @@ class LiveRunner:
                  notifier: Notifier, *, clock: Callable[[], float] = time.time,
                  sleep: Callable[[float], None] = time.sleep, reconcile_every: float = 60.0,
                  ping: Callable[[], None] | None = None, warmup_extra: int = 50,
-                 background: list[Callable[[], object]] | None = None) -> None:
+                 background: list[Callable[[], object]] | None = None, max_no_trade_hours: float = 8.0,
+                 no_trade_grace: float = 60.0) -> None:
         self.engine, self.source, self.prices, self.store, self.notifier = engine, source, prices, store, notifier
         self._clock, self._sleep, self._ping = clock, sleep, ping
         self.reconcile_every = reconcile_every
@@ -84,6 +87,10 @@ class LiveRunner:
         self.background = background or []     # Nebenaufgaben (Agenten, Lernkreislauf): duerfen den Handel nie stoeren
         self._source_down = False
         self._gaps: set[tuple[str, str]] = set()      # (Zeitrahmen, Markt) mit gemeldeter Datenluecke
+        # Bitvavo liefert fuer ein Intervall ohne Handel keine Kerze. Bis zu dieser Dauer gilt eine fehlende Kerze als
+        # "kein Handel" (flache Kerze zum letzten Schlusskurs, wie im Backtest), darueber als Datenluecke.
+        self.max_no_trade_hours = max_no_trade_hours
+        self.no_trade_grace = no_trade_grace           # Sekunden, die eine eben geschlossene Kerze noch unterwegs sein darf
         self.started = False
 
     def _timeframes(self) -> dict[str, list[str]]:
@@ -115,7 +122,9 @@ class LiveRunner:
                         break
                     self.store.upsert(self.source.name, market, timeframe, batch)
                     cursor = batch[-1].ts + step
-                history[market] = self.store.load(self.source.name, market, timeframe, start, end)
+                # Aufwaermen auf denselben Kerzen wie der Backtest: Pausen ohne Handel flach aufgefuellt
+                history[market], _ = fill_small_gaps(self.store.load(self.source.name, market, timeframe, start, end),
+                                                     timeframe, allowed_gap_bars(timeframe, self.max_no_trade_hours))
             # Kerzen, die die Engine schon verarbeitet hat, dienen nur dem Aufwaermen
             done = self.engine._last_processed(timeframe)
             first = done + step if done >= 0 else end
@@ -198,6 +207,7 @@ class LiveRunner:
         if self._source_down:
             self._source_down = False
             self.notifier.send("info", "Datenquelle wieder erreichbar.")
+        self._fill_no_trade(timeframe, markets, by_ts, since, step, now)
         timeline = sorted(by_ts)
         # Jede faellige Kerze wird geprueft, auch eine, die fuer alle Maerkte fehlt
         last_due = (now // step) * step - step
@@ -226,9 +236,55 @@ class LiveRunner:
                 self.engine.on_open(timeframe, ts + step, fresh)
         return len(timeline)
 
+    def _fill_no_trade(self, timeframe: str, markets: list[str], by_ts: dict[int, dict[str, Candle]], since: int,
+                       step: int, now: int) -> None:
+        """Ergaenzt fehlende Kerzen als "kein Handel" (Bauplan J), damit Strategien dieselben Kerzen sehen wie im Backtest.
+
+        Eine fehlende Kerze gilt nur dann als "kein Handel", wenn die Quelle nachweislich liefert: fuer denselben
+        Zeitpunkt gibt es die Kerze eines anderen Marktes, oder es gibt schon eine spaetere Kerze. Fehlt alles,
+        ist das ein Ausfall und bleibt eine Datenluecke. Ebenso, wenn die Pause laenger dauert als erlaubt.
+        Die flache Kerze wird nicht gespeichert: in der Kerzentabelle steht nur, was die Boerse geliefert hat.
+        """
+        real = sorted(by_ts)
+        if not real or since < 0:
+            return
+        newest = real[-1]
+        # Die juengste Kerze eines Marktes darf noch kurz unterwegs sein: dann wird dieser Zeitpunkt erst im
+        # naechsten Durchlauf verarbeitet, statt vorschnell "kein Handel" anzunehmen.
+        if set(markets) - set(by_ts[newest]) and now - (newest + step) < self.no_trade_grace * 1000:
+            del by_ts[newest]
+            real = real[:-1]
+            if not real:
+                return
+            newest = real[-1]
+        limit = allowed_gap_bars(timeframe, self.max_no_trade_hours)
+        last: dict[str, tuple[int, Decimal]] = {}
+        for market in markets:
+            row = self.engine.conn.execute(
+                "SELECT ts, close FROM candles WHERE exchange = ? AND market = ? AND timeframe = ? AND ts < ?"
+                " ORDER BY ts DESC LIMIT 1", (self.source.name, market, timeframe, since)).fetchone()
+            if row is not None:
+                last[market] = (int(row[0]), row[1])
+        for ts in range(since, newest + 1, step):
+            bars = by_ts.setdefault(ts, {})
+            for market in markets:
+                if market in bars:
+                    last[market] = (ts, bars[market].close)      # echte Kerze der Boerse
+                    continue
+                known = last.get(market)
+                if known is None or (ts - known[0]) // step > limit:
+                    continue                    # kein Vorgaenger oder Pause zu lang: Datenluecke, wird gemeldet
+                px = known[1]
+                bars[market] = Candle(ts, px, px, px, px, 0)
+                audit(self.engine.conn, "no_trade_candle", {"timeframe": timeframe, "market": market, "candle": iso(ts)},
+                      account_id=self.engine.account_id, ts=ts)
+            if not bars:
+                del by_ts[ts]
+
     def _report_gaps(self, timeframe: str, ts: int, missing: set[str], present: set[str]) -> None:
         """Fehlt die Kerze eines Marktes, wird das protokolliert und einmal gemeldet, nie still uebergangen.
 
+        Kurze Pausen ohne Handel sind keine Luecke (siehe ``_fill_no_trade``). Gemeldet wird, was darueber hinausgeht.
         Fuer diesen Markt gibt es in der Kerze kein Signal und keine Ausfuehrung; sein Stop an der Boerse bleibt.
         """
         for market in sorted(missing):

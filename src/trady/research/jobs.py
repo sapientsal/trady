@@ -16,7 +16,7 @@ from trady.core.config import Config
 from trady.core.costs import CostModel
 from trady.core.db import audit, kv_get, kv_set
 from trady.core.notify import Notifier
-from trady.intelligence.dataset import DataQualityError, HoldoutError, HoldoutGuard, load_dataset
+from trady.intelligence.dataset import DataQualityError, HoldoutError, HoldoutGuard, allowed_gap_bars, load_dataset
 from trady.intelligence.store import CandleStore
 from trady.research.runs import RunContext
 from trady.research.compare import compare_paper_to_backtest
@@ -40,7 +40,8 @@ class ResearchJobs:
 
         def dataset_for(timeframe: str):
             try:
-                return load_dataset(self.store, exchange, markets, timeframe, guard)    # nur Entwicklungsdaten
+                return load_dataset(self.store, exchange, markets, timeframe, guard,    # nur Entwicklungsdaten
+                                    max_gap_bars=allowed_gap_bars(timeframe, cfg.require("data.max_no_trade_hours")))
             except (DataQualityError, HoldoutError) as exc:
                 audit(conn, "research_no_dataset", {"timeframe": timeframe, "error": str(exc)}, actor="research")
                 return None
@@ -62,7 +63,8 @@ class ResearchJobs:
         # Der Vergleich rechnet genau die Kerzen nach, auf denen Paper gehandelt hat. Die liegen im gesperrten Bereich.
         # Er dient dem Betrieb (stimmt Paper mit dem Backtest ueberein?), nicht der Entwicklung von Strategien.
         return compare_paper_to_backtest(engine, CandleStore(self.conn, full_access="trading"), self.exchange, factories, self.costs,
-                                         tolerance=self.cfg.require("paper.deviation_tolerance"), notify=self.notifier.send)
+                                         tolerance=self.cfg.require("paper.deviation_tolerance"), notify=self.notifier.send,
+                                         max_no_trade_hours=self.cfg.require("data.max_no_trade_hours"))
 
     def tick(self) -> None:
         now = int(self._clock() * 1000)

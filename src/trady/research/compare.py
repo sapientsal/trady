@@ -14,6 +14,8 @@ from typing import Callable
 from trady.core.costs import CostModel
 from trady.research.engine import run_backtest
 from trady.intelligence.dataset import Dataset
+from trady.intelligence.dataset import allowed_gap_bars
+from trady.intelligence.quality import fill_small_gaps
 from trady.intelligence.store import CandleStore
 from trady.core.db import audit
 from trady.trading.performance import twr
@@ -48,6 +50,7 @@ def compare_paper_to_backtest(
     *,
     tolerance: float = 0.02,
     notify: Callable[[str, str], object] | None = None,
+    max_no_trade_hours: float = 8.0,
 ) -> list[Deviation]:
     """``tolerance``: erlaubte Abweichung der Rendite in Prozentpunkten (0.02 = 2 Punkte)."""
     conn: Connection = engine.conn
@@ -66,7 +69,10 @@ def compare_paper_to_backtest(
         fresh = factories[name]()
         eval_start = first_close - step
         lo = eval_start - (fresh.warmup + 50) * step
-        candles = {m: store.load(exchange, m, slot.timeframe, lo, last_close) for m in fresh.markets}
+        # Pausen ohne Handel flach auffuellen, genau wie der Handelsprozess und jeder andere Backtest
+        gap = allowed_gap_bars(slot.timeframe, max_no_trade_hours)
+        candles = {m: fill_small_gaps(store.load(exchange, m, slot.timeframe, lo, last_close), slot.timeframe, gap)[0]
+                   for m in fresh.markets}
         if not all(candles.values()):
             continue
         result = run_backtest(fresh, Dataset(exchange, slot.timeframe, candles, "paper"), costs,

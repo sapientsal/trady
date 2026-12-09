@@ -30,10 +30,12 @@ from typing import Any
 from trady.core import db
 from trady.core.costs import ConstantFx, CostModel, FxSeries
 from trady.research.runner import evaluate_strategy, final_exam
+from trady.research.controls import run_engine_controls
 from trady.research.runs import RunContext, rerun
 from trady.research.walkforward import expand_grid, walk_forward
 from trady.core.config import Config, ConfigError, load_config
-from trady.intelligence.dataset import HoldoutGuard, load_dataset
+from trady.intelligence.bitvavo_public import BitvavoPublic
+from trady.intelligence.dataset import DataQualityError, HoldoutError, HoldoutGuard, allowed_gap_bars, load_dataset
 from trady.intelligence.download import download_history
 from trady.intelligence.sources import CcxtSource, SyntheticSource
 from trady.intelligence.spread import CcxtOrderBook, analyze, compare_quotes, record_sample
@@ -66,7 +68,14 @@ def _connect(args, cfg: Config):
 def _source(cfg: Config, synthetic: bool, start: int, end: int):
     if synthetic:
         return SyntheticSource(start=start, end=end)
-    return CcxtSource(cfg.require("general.exchange"))
+    return _market_data(cfg.require("general.exchange"))
+
+
+def _market_data(exchange: str):
+    """Oeffentliche Marktdaten. Bitvavo ueber den eigenen, gegen die Doku gebauten Client, andere ueber ccxt."""
+    if exchange == "bitvavo":
+        return BitvavoPublic()
+    return CcxtSource(exchange)
 
 
 def _markets(cfg: Config, quote: str) -> list[str]:
@@ -118,7 +127,8 @@ def cmd_download(args, cfg: Config) -> int:
         for market in markets:
             try:
                 res = download_history(source, store, market, timeframe, start, end,
-                                       quality_kwargs={"outlier_return": cfg.require("data.outlier_return_threshold")})
+                                       quality_kwargs={"outlier_return": cfg.require("data.outlier_return_threshold")},
+                                       max_tail_bars=allowed_gap_bars(timeframe, cfg.require("data.max_no_trade_hours")))
             except Exception as exc:               # Fehler sichtbar machen, nicht verschlucken
                 print(f"{market} {timeframe}: FEHLER beim Laden: {exc}")
                 ok = False
@@ -156,6 +166,14 @@ def _setup(args, cfg: Config):
     return conn, store, exchange, markets, cls, guard, common
 
 
+def _data_args(args, cfg: Config) -> dict[str, Any]:
+    """Startdatum (optional) und erlaubte Handelspause fuer das Laden der Entwicklungsdaten."""
+    out: dict[str, Any] = {"max_gap_bars": allowed_gap_bars(args.timeframe, cfg.require("data.max_no_trade_hours"))}
+    if getattr(args, "start", None):
+        out["start"] = int(datetime.strptime(args.start, "%Y-%m-%d").replace(tzinfo=timezone.utc).timestamp() * 1000)
+    return out
+
+
 def _holdout_note(guard: HoldoutGuard, used: bool = False) -> None:
     h_start, h_end = guard.boundary()
     print(f"\nUnberuehrter Datensatz: {iso(h_start)} bis {iso(h_end)} ({'JETZT VERBRAUCHT' if used else 'nicht benutzt'})")
@@ -164,7 +182,7 @@ def _holdout_note(guard: HoldoutGuard, used: bool = False) -> None:
 def cmd_backtest(args, cfg: Config) -> int:
     conn, store, exchange, markets, cls, guard, common = _setup(args, cfg)
     params = _parse_params(args.param)
-    dataset = load_dataset(store, exchange, markets, args.timeframe, guard)
+    dataset = load_dataset(store, exchange, markets, args.timeframe, guard, **_data_args(args, cfg))
     fx = _fx(cfg, store, exchange, args.quote, args.timeframe, dataset.end)
 
     def factory():
@@ -184,7 +202,7 @@ def cmd_walkforward(args, cfg: Config) -> int:
         key, _, raw = item.partition("=")
         options[key] = [_parse_params([f"{key}={v}"])[key] for v in raw.split(",")]
     grid = expand_grid(options) if options else None
-    dataset = load_dataset(store, exchange, markets, args.timeframe, guard)
+    dataset = load_dataset(store, exchange, markets, args.timeframe, guard, **_data_args(args, cfg))
     fx = _fx(cfg, store, exchange, args.quote, args.timeframe, dataset.end)
     per_day = 86_400_000 // timeframe_ms(args.timeframe)
     wf = walk_forward(
@@ -211,7 +229,8 @@ def cmd_final_exam(args, cfg: Config) -> int:
         return 1
     fx_market = None if args.quote == cfg.require("general.base_currency") else f"{args.quote}/EUR"
     ev = final_exam(conn, store, guard, exchange, cls, markets, params, args.timeframe,
-                    CostModel.from_config(cfg, args.quote), fx_market=fx_market, **common)
+                    CostModel.from_config(cfg, args.quote), fx_market=fx_market,
+                    max_gap_bars=allowed_gap_bars(args.timeframe, cfg.require("data.max_no_trade_hours")), **common)
     print("ABSCHLUSSPRUEFUNG auf dem unberuehrten Datensatz\n")
     print(ev.render().replace("BESTANDEN (vorlaeufig, Walk-Forward steht aus)", "BESTANDEN"))
     _holdout_note(guard, used=True)
@@ -231,6 +250,13 @@ def cmd_rerun(args, cfg: Config) -> int:
     return 0 if report.matches else 1
 
 
+def cmd_engine_check(args, cfg: Config) -> int:
+    """Kontrolltests der Backtest-Engine: Zukunftstest, Kaufen und Halten exakt, Zufallseinstiege."""
+    report = run_engine_controls(CostModel.from_config(cfg, args.quote), runs=args.runs)
+    print(report.render())
+    return 0 if report.ok else 1
+
+
 def cmd_runs(args, cfg: Config) -> int:
     """Listet gespeicherte Backtest-Laeufe."""
     conn = db.connect()
@@ -248,19 +274,28 @@ def cmd_runs(args, cfg: Config) -> int:
 
 
 def cmd_record_spread(args, cfg: Config) -> int:
+    """Spread und Tiefe aufzeichnen. Mit --forever als Dauerdienst (Bauplan J: dauerhaft aufzeichnen)."""
     conn = _connect(args, cfg)
-    source = CcxtOrderBook(cfg.require("general.exchange"))
+    exchange = cfg.require("general.exchange")
+    source = BitvavoPublic() if exchange == "bitvavo" else CcxtOrderBook(exchange)
     markets = [m for q in cfg.require("general.quote_candidates") for m in _markets(cfg, q)]
     deadline = time.time() + args.minutes * 60
+    failing: set[str] = set()
     while True:
         for market in markets:
             try:
-                good = record_sample(conn, source, market)
+                good = record_sample(conn, source, market, depth=args.depth)
                 if not good:
                     print(f"{market}: leeres oder ungueltiges Orderbuch, uebersprungen")
-            except Exception as exc:
+                if market in failing:
+                    failing.discard(market)
+                    db.audit(conn, "spread_recording_recovered", {"market": market})
+            except Exception as exc:           # Aufzeichnung laeuft weiter; der Ausfall wird einmal je Markt festgehalten
                 print(f"{market}: FEHLER {exc}")
-        if time.time() >= deadline:
+                if market not in failing:
+                    failing.add(market)
+                    db.audit(conn, "spread_recording_failed", {"market": market, "error": str(exc)})
+        if not args.forever and time.time() >= deadline:
             break
         time.sleep(args.interval)
     return cmd_spread_report(args, cfg)
@@ -492,7 +527,7 @@ def cmd_reoptimize(args, cfg: Config) -> int:
     for item in args.grid:
         key, _, raw = item.partition("=")
         options[key] = [_parse_params([f"{key}={v}"])[key] for v in raw.split(",")]
-    dataset = load_dataset(store, exchange, markets, args.timeframe, guard)
+    dataset = load_dataset(store, exchange, markets, args.timeframe, guard, **_data_args(args, cfg))
     per_day = 86_400_000 // timeframe_ms(args.timeframe)
     pid = stage2.reoptimize(conn, args.strategy, markets, dataset, CostModel.from_config(cfg, args.quote), expand_grid(options),
                             train_bars=args.train_days * per_day, test_bars=args.test_days * per_day, now=_now_ms(),
@@ -548,6 +583,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("strategy")
     p.add_argument("--quote", default="EUR")
     p.add_argument("--timeframe", default="1d")
+    p.add_argument("--start", metavar="JJJJ-MM-TT", help="Daten erst ab diesem Tag verwenden (UTC)")
     p.add_argument("--coins", nargs="*")
     p.add_argument("-p", "--param", action="append", default=[], metavar="name=wert")
     p.add_argument("--vol-filter", action="store_true", help="Volatilitaetsfilter dazuschalten")
@@ -557,6 +593,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("strategy")
     p.add_argument("--quote", default="EUR")
     p.add_argument("--timeframe", default="1d")
+    p.add_argument("--start", metavar="JJJJ-MM-TT", help="Daten erst ab diesem Tag verwenden (UTC)")
     p.add_argument("--coins", nargs="*")
     p.add_argument("-g", "--grid", action="append", default=[], metavar="name=w1,w2",
                    help="Werte zur Auswahl je Parameter (insgesamt hoechstens 12 Kombinationen)")
@@ -578,6 +615,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("run_id", type=int)
     p.set_defaults(func=cmd_rerun)
 
+    p = sub.add_parser("engine-check", help="Kontrolltests der Backtest-Engine (Pflicht vor jeder Freigabe)")
+    p.add_argument("--quote", default="EUR")
+    p.add_argument("--runs", type=int, default=200, help="Zahl der Zufallslaeufe")
+    p.set_defaults(func=cmd_engine_check)
+
     p = sub.add_parser("runs", help="Gespeicherte Backtest-Laeufe auflisten")
     p.add_argument("--limit", type=int, default=20)
     p.set_defaults(func=cmd_runs)
@@ -586,6 +628,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--minutes", type=float, default=0, help="Dauer (0 = eine Messung)")
     p.add_argument("--interval", type=float, default=60, help="Sekunden zwischen Messungen")
     p.add_argument("--notional", type=float, default=250.0)
+    p.add_argument("--depth", type=int, default=25, help="Zahl der Preisstufen je Seite")
+    p.add_argument("--forever", action="store_true", help="Dauerdienst: laeuft, bis er beendet wird")
     p.set_defaults(func=cmd_record_spread)
 
     p = sub.add_parser("spread-report", help="USDC gegen Euro: Gesamtkosten vergleichen")
@@ -655,6 +699,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("strategy")
     p.add_argument("--quote", default="EUR")
     p.add_argument("--timeframe", default="1d")
+    p.add_argument("--start", metavar="JJJJ-MM-TT", help="Daten erst ab diesem Tag verwenden (UTC)")
     p.add_argument("--coins", nargs="*")
     p.add_argument("-g", "--grid", action="append", default=[], metavar="name=w1,w2", required=True)
     p.add_argument("--train-days", type=int, default=730)
@@ -680,6 +725,9 @@ def main(argv: list[str] | None = None) -> int:
     except (ConfigError, db.DatabaseError) as exc:
         print(f"FEHLER: {exc}", file=sys.stderr)
         return 3
+    except (DataQualityError, HoldoutError) as exc:     # kein Backtest auf untauglichen oder gesperrten Daten
+        print(f"ABGELEHNT: {exc}", file=sys.stderr)
+        return 4
 
 
 if __name__ == "__main__":

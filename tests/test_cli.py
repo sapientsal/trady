@@ -62,8 +62,10 @@ def test_walkforward_and_final_exam_commands(env, capsys):
     assert cli.main(exam + ["--confirm-once"]) == 0
     out = capsys.readouterr().out
     assert "ABSCHLUSSPRUEFUNG" in out and "JETZT VERBRAUCHT" in out
-    with pytest.raises(Exception, match="bereits verbraucht"):
-        cli.main(exam + ["--confirm-once"])
+    assert cli.main(exam + ["--confirm-once"]) == 4                        # zweiter Versuch: abgelehnt, kein Absturz
+    assert "ABGELEHNT" in capsys.readouterr().err and "bereits verbraucht" not in out
+    assert conn.execute("SELECT COUNT(*) FROM holdout_usage").fetchone()[0] == 1
+    assert conn.execute("SELECT allowed FROM holdout_access_log ORDER BY id DESC LIMIT 1").fetchone()[0] is False
 
 
 def test_paper_loop_status_kill_and_resume(env, capsys):

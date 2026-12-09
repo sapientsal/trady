@@ -199,6 +199,7 @@ def final_exam(
     timeframe: str,
     costs: CostModel,
     fx_market: str | None = None,
+    max_gap_bars: int = 3,
     **kwargs,
 ) -> Evaluation:
     """Abschlusspruefung auf dem unberuehrten Datensatz. Geht je Strategie genau einmal.
@@ -210,7 +211,8 @@ def final_exam(
     """
     probe = cls(markets, **params)
     dataset = load_dataset(store, exchange, markets, timeframe, guard, segment="holdout",
-                           strategy=probe.name, variant_key=probe.variant_key, warmup_bars=probe.warmup)
+                           strategy=probe.name, variant_key=probe.variant_key, warmup_bars=probe.warmup,
+                           max_gap_bars=max_gap_bars)
     if fx_market is not None:
         candles = store.load(exchange, fx_market, timeframe, None, dataset.end, grant=dataset.grant)
         if not candles:

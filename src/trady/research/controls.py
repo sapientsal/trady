@@ -1,0 +1,209 @@
+"""Kontrolltests der Backtest-Engine (Bauplan V1.1 final, F, Punkt 1).
+
+Drei Pruefungen, die vor jeder Freigabe gruen sein muessen:
+
+1. Zukunftstest: Wer in die Zukunft schaut, wird erkannt; ehrliche Strategien bestehen.
+2. Kaufen und Halten ergibt EXAKT die Kursentwicklung minus Kosten (von Hand nachgerechnet).
+3. Zufallseinstiege ergeben im Mittel die negativen Kosten: ohne Kosten null, mit Kosten genau den
+   Kostenabzug. Wuerde die Engine irgendwo Geld erfinden oder verlieren, fiele es hier auf.
+"""
+
+from __future__ import annotations
+
+import math
+import random
+from dataclasses import dataclass, field
+from decimal import Decimal
+from typing import Any
+
+from trady.core.costs import CostModel
+from trady.core.models import Bar, Candle, Signal
+from trady.core.money import ONE, dec
+from trady.core.strategies.base import Strategy, all_strategies
+from trady.core.strategies.buy_and_hold import BuyAndHold
+from trady.intelligence.dataset import Dataset
+from trady.intelligence.sources import SyntheticSource
+from trady.research.engine import run_backtest
+from trady.research.lookahead import LookaheadDetected, check_no_lookahead
+
+DAY = 86_400_000
+T0 = 1_577_836_800_000          # 2020-01-01 UTC, fest: die Kontrollen sind bei jedem Lauf dieselben
+MARKET = "BTC/EUR"
+
+
+@dataclass
+class Check:
+    name: str
+    ok: bool
+    detail: str
+
+
+@dataclass
+class ControlReport:
+    checks: list[Check] = field(default_factory=list)
+    seeds: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def ok(self) -> bool:
+        return bool(self.checks) and all(c.ok for c in self.checks)
+
+    def render(self) -> str:
+        lines = ["Kontrolltests der Backtest-Engine"]
+        lines += [f"  [{'OK' if c.ok else 'FEHLER'}] {c.name}: {c.detail}" for c in self.checks]
+        lines.append("ALLE BESTANDEN." if self.ok else "NICHT BESTANDEN: keine Freigabe auf Basis dieser Engine.")
+        return "\n".join(lines)
+
+
+# --- Hilfsstrategien (bewusst nicht angemeldet: sie sind keine Handelsstrategien) ---
+
+class RandomEntries(Strategy):
+    """Geht zufaellig rein und raus. Kennt nur ihren Zufallsgenerator, keine Kurse."""
+
+    name = "kontrolle_zufall"
+    idea = "Zufall"
+    why = "Kontrolltest"
+    default_params = {"seed": 1, "flip": 0.1}
+
+    def __init__(self, markets: list[str], **params: Any) -> None:
+        super().__init__(markets, **params)
+        self._rng = random.Random(self.params["seed"])
+        self._in = False
+
+    @property
+    def warmup(self) -> int:
+        return 0
+
+    def on_bar(self, ts: int, bars: dict[str, Bar]) -> list[Signal]:
+        if self._rng.random() < self.params["flip"]:
+            self._in = not self._in
+        return [Signal(self.markets[0], 1.0 if self._in else 0.0, "Zufall")]
+
+
+class Peeker(Strategy):
+    """Schaut absichtlich in die Zukunft. Der Zukunftstest MUSS sie erkennen."""
+
+    name = "kontrolle_zukunft"
+    idea = "Betrug"
+    why = "Kontrolltest"
+    default_params = {}
+
+    def __init__(self, markets: list[str], dataset: Dataset) -> None:
+        super().__init__(markets)
+        step = dataset.candles[markets[0]][1].ts - dataset.candles[markets[0]][0].ts
+        self._next = {c.ts - step: c for c in dataset.candles[markets[0]]}
+
+    @property
+    def warmup(self) -> int:
+        return 0
+
+    def on_bar(self, ts: int, bars: dict[str, Bar]) -> list[Signal]:
+        nxt = self._next.get(ts)
+        return [] if nxt is None else [Signal(self.markets[0], 1.0 if nxt.close > nxt.open else 0.0, "Zukunft")]
+
+
+def martingale(bars: int, seed: int, sigma: float = 0.005) -> Dataset:
+    """Kursreihe ohne Drift: der erwartete Kurs von morgen ist der Kurs von heute. Eroeffnung = letzter Schluss."""
+    rng = random.Random(seed)
+    price, candles = 100.0, []
+    for i in range(bars):
+        close = price * math.exp(sigma * rng.gauss(0, 1) - sigma * sigma / 2)
+        wick = abs(rng.gauss(0, sigma / 4))
+        candles.append(Candle(T0 + i * DAY, repr(price), repr(max(price, close) * (1 + wick)),
+                              repr(min(price, close) * (1 - wick)), repr(close), "10"))
+        price = close
+    return Dataset("synthetic", "1d", {MARKET: candles}, "dev")
+
+
+# --- 1. Zukunftstest -----------------------------------------------------------
+
+def control_lookahead(seed: int = 7) -> Check:
+    src = SyntheticSource(start=T0, end=T0 + 500 * DAY, seed=seed, max_limit=1000)
+    markets = ["BTC/EUR", "ETH/EUR", "XRP/EUR"]
+    data = Dataset("synthetic", "1d", {m: src.fetch_candles(m, "1d", T0, 1000) for m in markets}, "dev")
+    try:
+        check_no_lookahead(lambda d: Peeker([MARKET], d), data)
+    except LookaheadDetected:
+        caught = True
+    else:
+        caught = False
+    if not caught:
+        return Check("Zukunftstest", False, "eine Strategie, die die naechste Kerze liest, wurde NICHT erkannt")
+    passed = []
+    def honest(cls: type[Strategy]):
+        return lambda: cls(markets)
+
+    for name, cls in sorted(all_strategies().items()):
+        try:
+            check_no_lookahead(honest(cls), data)
+        except LookaheadDetected as exc:
+            return Check("Zukunftstest", False, f"Strategie {name}: {exc}")
+        passed.append(name)
+    return Check("Zukunftstest", True, f"Betrueger erkannt, {len(passed)} Strategien an je 3 Stichtagen ohne Zukunftsdaten")
+
+
+# --- 2. Kaufen und Halten ------------------------------------------------------
+
+def control_buy_and_hold(costs: CostModel, seed: int = 7, capital: int = 1000) -> Check:
+    src = SyntheticSource(start=T0, end=T0 + 400 * DAY, seed=seed, max_limit=1000)
+    candles = src.fetch_candles(MARKET, "1d", T0, 1000)
+    res = run_backtest(BuyAndHold([MARKET]), Dataset("synthetic", "1d", {MARKET: candles}, "dev"), costs,
+                       initial_capital=capital)
+    # Handrechnung: Signal am Schluss der ersten Kerze, Kauf zur Eroeffnung der zweiten als Market-Order
+    price = candles[1].open * (ONE + costs.half_spread + costs.slippage)
+    qty = dec(capital) / (price * (ONE + costs.taker_fee))
+    expected = qty * candles[-1].close
+    change = candles[-1].close / candles[1].open
+    by_ratio = dec(capital) * change / ((ONE + costs.half_spread + costs.slippage) * (ONE + costs.taker_fee))
+    diff = abs(res.final_equity - expected)
+    ok = (diff <= Decimal("1e-18") and abs(expected - by_ratio) <= Decimal("1e-18") and len(res.fills) == 1
+          and res.fills[0].qty == qty and res.fees == qty * price * costs.taker_fee and not res.trades)
+    return Check("Kaufen und Halten exakt", ok,
+                 f"Kursentwicklung {float(change - 1):+.4%}, Ergebnis {float(res.final_equity / capital - 1):+.4%}, "
+                 f"Abweichung von der Handrechnung {diff:.1E}")
+
+
+# --- 3. Zufallseinstiege -------------------------------------------------------
+
+def control_random_entries(costs: CostModel, runs: int = 200, bars: int = 400, seed: int = 1) -> Check:
+    a, f = costs.half_spread + costs.slippage, costs.taker_fee
+    per_trade = (ONE - a) * (ONE - f) / ((ONE + a) * (ONE + f))     # Faktor eines kompletten Trades (Kauf und Verkauf)
+    free = CostModel.free()
+    r_cost, r_free, expected_cost, worst = [], [], [], Decimal(0)
+    for i in range(runs):
+        data = martingale(bars, seed * 100_000 + i)
+        with_costs = run_backtest(RandomEntries([MARKET], seed=seed * 7919 + i), data, costs, liquidate_at_end=True)
+        without = run_backtest(RandomEntries([MARKET], seed=seed * 7919 + i), data, free, liquidate_at_end=True)
+        n = len(with_costs.trades)
+        if n != len(without.trades):
+            return Check("Zufallseinstiege", False, f"Lauf {i}: Kosten veraendern die Zahl der Trades ({n} gegen {len(without.trades)})")
+        g_cost = with_costs.final_equity / with_costs.initial_capital
+        g_free = without.final_equity / without.initial_capital
+        # Buchhaltung je Lauf: mit Kosten = ohne Kosten mal Kostenfaktor je Trade, exakt
+        worst = max(worst, abs(g_cost / (g_free * per_trade ** n) - 1))
+        r_cost.append(float(g_cost - 1))
+        r_free.append(float(g_free - 1))
+        expected_cost.append(float(g_free * per_trade ** n - g_free))
+
+    def mean(xs):
+        return sum(xs) / len(xs)
+
+    def stderr(xs):
+        m = mean(xs)
+        return math.sqrt(sum((x - m) ** 2 for x in xs) / (len(xs) - 1) / len(xs))
+
+    m_free, se_free, m_cost, m_exp = mean(r_free), stderr(r_free), mean(r_cost), mean(expected_cost)
+    exact = worst <= Decimal("1e-12")
+    no_edge = abs(m_free) <= 3 * se_free                      # ohne Kosten: im Mittel null (innerhalb der Zufallsstreuung)
+    # mit Kosten: genau der Kostenabzug kommt dazu, und der ist negativ
+    costs_only = abs((m_cost - m_free) - m_exp) <= 1e-9 and (m_exp < 0 or per_trade == 1) and abs(m_cost - m_exp) <= 3 * se_free
+    detail = (f"{runs} Laeufe: Mittel ohne Kosten {m_free:+.3%} (Zufallsstreuung +/-{3 * se_free:.3%}), mit Kosten {m_cost:+.3%}, "
+              f"erwarteter Kostenabzug {m_exp:+.3%}, groesste Buchungsabweichung {worst:.1E}")
+    return Check("Zufallseinstiege", exact and no_edge and costs_only, detail)
+
+
+def run_engine_controls(costs: CostModel, *, seed: int = 1, runs: int = 200) -> ControlReport:
+    report = ControlReport(seeds={"lookahead": 7, "buy_and_hold": 7, "random": seed, "runs": runs})
+    report.checks.append(control_lookahead())
+    report.checks.append(control_buy_and_hold(costs))
+    report.checks.append(control_random_entries(costs, runs=runs, seed=seed))
+    return report

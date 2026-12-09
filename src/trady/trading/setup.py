@@ -101,7 +101,7 @@ def build_paper(conn: Connection, cfg: Config, *, source: Any = None, prices: An
         background.append(agents.process)
     background.append(LearningLoop(engine, notifier, clock=clock).tick)
     runner = LiveRunner(engine, source, prices, store, notifier, clock=clock, sleep=sleep, ping=ping,
-                        background=background)
+                        background=background, max_no_trade_hours=cfg.require("data.max_no_trade_hours"))
     return engine, runner
 
 

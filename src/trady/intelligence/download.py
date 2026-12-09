@@ -10,6 +10,7 @@ from trady.intelligence.quality import QualityReport, check_candles
 from trady.intelligence.sources import CandleSource
 from trady.intelligence.store import CandleStore
 from trady.core.db import now_ms
+from trady.core.money import jsonable
 from trady.core.models import timeframe_ms
 
 
@@ -33,6 +34,7 @@ def download_history(
     resume: bool = True,
     max_empty_pages: int = 10_000,
     quality_kwargs: dict | None = None,
+    max_tail_bars: int = 3,
 ) -> DownloadResult:
     """Laedt alle Kerzen mit ``start <= ts < end`` seitenweise und prueft sie.
 
@@ -68,8 +70,18 @@ def download_history(
     candles = store.load(source.name, market, timeframe, start, end)
     # Der Markt muss nicht seit ``start`` existieren: geprueft wird ab der ersten Kerze.
     expected_start = candles[0].ts if candles else start
-    report = check_candles(candles, market, timeframe, expected_start=expected_start, expected_end=end,
-                           **(quality_kwargs or {}))
+    # Bitvavo laesst Intervalle ohne Handel aus (Doku: "zero trades are represented by zero candlesticks").
+    # Eine fehlende Kerze ist darum beim Laden kein Fehler, sondern eine Angabe ueber den Markt. Wie viel
+    # "kein Handel" ein Backtest vertraegt, entscheidet ``load_dataset``.
+    kwargs = {"max_gap_bars": 10**9, "min_coverage": 0.0, **(quality_kwargs or {})}
+    report = check_candles(candles, market, timeframe, expected_start=expected_start, expected_end=end, **kwargs)
+    tail = (end - candles[-1].ts) // step - 1 if candles else 0
+    if tail > max_tail_bars:
+        # Am Ende fehlt mehr, als eine Handelspause erklaert: die Quelle liefert nicht bis heute. Das ist ein Fehler.
+        report.errors.append(f"Daten enden {tail} Kerzen vor dem angeforderten Ende")
+    if report.missing:
+        report.warnings.append(f"{report.missing} Intervalle ohne Handel ({1 - report.coverage:.2%}), laengste Pause "
+                               f"{report.max_gap} Kerzen")
     if candles and candles[0].ts > start + step:
         report.warnings.append("Historie beginnt spaeter als angefordert (Markt juenger oder Daten fehlen)")
     save_report(store.conn, source.name, report)
@@ -82,6 +94,6 @@ def save_report(conn: Connection, exchange: str, report: QualityReport) -> None:
         data[key] = data[key][:200]  # Bericht klein halten, Zaehler bleiben vollstaendig
     conn.execute(
         "INSERT INTO data_quality_reports (exchange, market, timeframe, created_ts, ok, report_json) VALUES (?, ?, ?, ?, ?, ?)",
-        (exchange, report.market, report.timeframe, now_ms(), int(report.ok), json.dumps(data)),
+        (exchange, report.market, report.timeframe, now_ms(), int(report.ok), json.dumps(data, default=jsonable)),
     )
     conn.commit()

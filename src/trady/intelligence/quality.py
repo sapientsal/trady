@@ -142,7 +142,7 @@ def check_candles(
         rep.errors.append(f"Luecke von {rep.max_gap} Kerzen (erlaubt: {max_gap_bars})")
     if rep.coverage < min_coverage:
         rep.errors.append(f"Abdeckung {rep.coverage:.2%} unter {min_coverage:.0%}")
-    if rep.gaps and rep.max_gap <= max_gap_bars:
+    if rep.gaps and rep.max_gap <= max_gap_bars and max_gap_bars < 10**6:
         rep.warnings.append(f"{len(rep.gaps)} kleine Luecken, {rep.missing} Kerzen fehlen")
     if rep.outliers:
         rep.warnings.append(f"{len(rep.outliers)} Kerzen mit Kurssprung ueber {outlier_return:.0%}: bitte pruefen")

@@ -271,19 +271,23 @@ def test_two_accounts_in_one_database_never_see_each_other(conn):
 # --- F9, F15, F20: Dauerschleife --------------------------------------------
 
 def test_missing_candle_of_one_market_is_logged_and_reported_once():
+    """Seit Phase 1 gilt die Bitvavo-Regel: eine kurze Pause ist "kein Handel" (tests/test_no_trade.py).
+    Eine Datenluecke ist erst, was laenger dauert als erlaubt. Die wird protokolliert und einmal gemeldet."""
     from tests.test_runner import HOUR, build
 
     conn, world, engine, runner = build()
+    runner.max_no_trade_hours = 3
     runner.start()
-    gap = {world.now + HOUR, world.now + 2 * HOUR}
+    gap = {world.now + i * HOUR for i in range(1, 6)}                  # 5 Stunden ohne ETH-Kerze, erlaubt sind 3
     original = world.fetch_candles
     world.fetch_candles = lambda market, tf, since, limit: [
         c for c in original(market, tf, since, limit) if not (market == "ETH/EUR" and c.ts in gap)]
-    for _ in range(6):
+    for _ in range(9):
         world.now += HOUR
         runner.tick()
     rows = conn.execute("SELECT payload_json FROM audit_log WHERE event = 'data_gap' ORDER BY id").fetchall()
-    assert len(rows) == 2 and all(json.loads(r[0])["market"] == "ETH/EUR" for r in rows)
+    assert len(rows) == 2 and all(json.loads(r[0])["market"] == "ETH/EUR" for r in rows)       # Stunde 4 und 5
+    assert conn.execute("SELECT COUNT(*) FROM audit_log WHERE event = 'no_trade_candle'").fetchone()[0] == 3
     assert sum("Datenluecke: keine Kerze fuer ETH/EUR" in t for t in world.sent) == 1
     assert sum("Datenluecke beendet" in t for t in world.sent) == 1
 
@@ -739,18 +743,22 @@ def test_restart_between_candle_close_and_execution_fills_at_the_next_open_via_t
 
 
 def test_candle_missing_for_all_markets_is_reported_too():
+    """Fehlt alles und kommt nichts nach, ist das ein Ausfall: gemeldet wird je Markt, gehandelt wird nicht."""
     from tests.test_runner import HOUR, build
 
     conn, world, engine, runner = build()
     runner.start()
-    gap = world.now + HOUR
+    stop = world.now
     original = world.fetch_candles
-    world.fetch_candles = lambda market, tf, since, limit: [c for c in original(market, tf, since, limit) if c.ts != gap]
+    world.fetch_candles = lambda market, tf, since, limit: [c for c in original(market, tf, since, limit) if c.ts < stop]
     for _ in range(5):
         world.now += HOUR
         runner.tick()
     rows = [json.loads(r[0])["market"] for r in conn.execute("SELECT payload_json FROM audit_log WHERE event = 'data_gap'")]
-    assert sorted(rows) == ["BTC/EUR", "ETH/EUR"]
+    assert sorted(set(rows)) == ["BTC/EUR", "ETH/EUR"] and len(rows) >= 2
+    assert conn.execute("SELECT COUNT(*) FROM audit_log WHERE event = 'no_trade_candle'").fetchone()[0] == 0
+    assert engine._last_processed("1h") < stop                         # nichts verarbeitet, nichts erfunden
+    assert sum("Datenluecke: keine Kerze" in t for t in world.sent) == 2
 
 
 def test_ordinary_database_error_does_not_stop_the_bot_only_a_lost_connection_does():

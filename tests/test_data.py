@@ -76,7 +76,9 @@ def test_download_continues_over_empty_pages_and_reports_gap(store):
     src = SyntheticSource(start=T0, end=T0 + 200 * DAY, max_limit=10, drop={"BTC/EUR": hole})
     res = download_history(src, store, "BTC/EUR", "1d", T0, T0 + 200 * DAY)
     assert res.fetched == 170
-    assert not res.report.ok
+    # Bitvavo-Regel: eine fehlende Kerze heisst "kein Handel". Beim Laden ist das kein Fehler, aber es steht im Bericht.
+    # Ob ein Backtest so eine Pause vertraegt, entscheidet load_dataset (siehe test_bitvavo_public.py).
+    assert res.report.ok and any("laengste Pause 30" in w for w in res.report.warnings)
     assert res.report.max_gap == 30 and res.report.missing == 30
 
 
@@ -84,6 +86,8 @@ def test_download_detects_missing_tail(store):
     src = SyntheticSource(start=T0, end=T0 + 100 * DAY)
     res = download_history(src, store, "BTC/EUR", "1d", T0, T0 + 120 * DAY)
     assert not res.report.ok and res.report.gaps[-1][2] == 20
+    assert "Daten enden 20 Kerzen vor dem angeforderten Ende" in res.report.errors
+    assert download_history(src, store, "BTC/EUR", "1d", T0, T0 + 103 * DAY, resume=False).report.ok     # 3 Kerzen: Handelspause
 
 
 # --- Qualitaet ---------------------------------------------------------------

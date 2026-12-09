@@ -14,11 +14,21 @@ from dataclasses import dataclass, field
 from trady.intelligence.quality import QualityReport, check_candles, fill_small_gaps
 from trady.intelligence.store import CandleStore
 from trady.intelligence.holdout import HoldoutError, HoldoutGrant, HoldoutGuard, locked_from, months_before  # noqa: F401  (hier weiter importierbar)
-from trady.core.models import Candle, timeframe_ms
+from trady.core.models import Candle, iso, timeframe_ms
 
 
 class DataQualityError(RuntimeError):
     """Die Daten haben die Pruefung nicht bestanden. Kein Backtest."""
+
+
+def allowed_gap_bars(timeframe: str, max_no_trade_hours: float, min_bars: int = 3) -> int:
+    """So viele aufeinanderfolgende Kerzen duerfen fehlen und gelten als "kein Handel".
+
+    Die Grenze ist eine Zeitspanne (Stunden), damit sie fuer Minuten- und Stundenkerzen dasselbe bedeutet.
+    Eine laengere Pause ist kein duenner Markt mehr, sondern ein Ausfall oder ein Markt, den es noch nicht
+    richtig gab: auf solchen Daten wird nicht gerechnet.
+    """
+    return max(min_bars, int(max_no_trade_hours * 3_600_000 // timeframe_ms(timeframe)))
 
 
 @dataclass
@@ -107,7 +117,13 @@ def load_dataset(
         if n_filled:
             rep.warnings.append(f"{n_filled} fehlende Kerzen ohne Handel flach aufgefuellt")
         if not rep.ok:
-            raise DataQualityError(f"Datenpruefung fehlgeschlagen, kein Backtest:\n{rep.summary()}")
+            hint = ""
+            big = [g for g in rep.gaps if g[2] > 0]
+            if big and segment == "dev":
+                usable = big[-1][1] + step
+                hint = (f"\nLetzte zu lange Handelspause endet {iso(usable)}. Ab dort sind die Daten durchgehend "
+                        f"nutzbar (Startdatum angeben).")
+            raise DataQualityError(f"Datenpruefung fehlgeschlagen, kein Backtest:\n{rep.summary()}{hint}")
         data[market], reports[market], filled[market] = candles, rep, n_filled
     if segment == "holdout":
         # Verbraucht wird erst jetzt: die Daten sind geladen und geprueft, die Auswertung findet wirklich statt.
