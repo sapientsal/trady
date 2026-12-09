@@ -44,3 +44,14 @@ gute Swing-Strategie fiele also meist durch und wäre danach Retired.
    Bei positiver, aber nicht signifikanter Rendite bleibt die Version Challenger mit mindestens 12 Wochen Paper.
 
 Bis zur ersten Prüfung vergeht ohnehin Zeit: Punkt 8 (gemessener Spread) ist vorher nicht erfüllbar.
+
+## 09.12.2026: Vorschlag (nicht umgesetzt): Robustheit gegen verschobenen Starttag
+
+**Anlass (Testergebnis).** `momentum_rotation` schichtet alle 7 Tage um. Auf den Kraken-Daten ergibt derselbe Lauf
+je nach Starttag zwischen −34,9 % und +657,1 % (Start 13. bis 18.01.2018, Tabelle in `docs/PHASE2-ERGEBNISSE.md`).
+
+**Vorschlag.** Punkt 7 des Freigabe-Prüfprogramms (Robustheit) um eine Bedingung ergänzen: Das Ergebnis bleibt
+positiv, wenn der Beginn der Auswertung um 1 bis 6 Kerzen verschoben wird (bei Strategien mit festem Rhythmus).
+
+**Stand.** Nicht umgesetzt, weil der Bauplan (F) die Bedingungen von Punkt 7 abschließend nennt. Das Prüfprogramm
+lässt die betroffene Strategie auch ohne diese Bedingung nicht durch.

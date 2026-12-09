@@ -320,3 +320,14 @@ Ab hier gilt die V1.1-Ergänzung des Bauplans. Frühere Entscheidungen, die ihr 
 - Punkt 18: Tests für drei der bisher unbemerkten Mutationen.
 - Der Test zur Prozess-Sperre wartet bis zu 10 Sekunden auf die Freigabe durch Postgres (unter Last war er einmal rot,
   weil der Server die Verbindung noch nicht beendet hatte). Die Sperre selbst ist unverändert.
+
+## 225. Läufe auf echten Daten, Forschungsdaten per Befehl (09.12.2026)
+
+- `trady backtest` und `trady walkforward` nehmen `--exchange kraken`. Ein solcher Lauf trägt die Datenebene
+  „Forschungsdaten“; die Version daraus wird in Punkt 8 zusätzlich auf dem Bitvavo-Markt gerechnet.
+- `trady kraken-fetch` lädt Krakens Archiv in Teilen und prüft jede Teil-Prüfsumme gegen Krakens Liste. Die Prüfsumme
+  des ganzen Archivs vergleicht weiterhin `kraken-import` mit dem veröffentlichten Wert.
+- Reicht die Historie nicht für ein Walk-Forward-Fenster, lehnt der Befehl mit Zahlen und Hinweis ab (Rückgabe 4).
+- Day-Trading-Versionen auf USDC wurden mit 180 Tagen Training und 60 Tagen Test geprüft, weil 1,4 Jahre Historie
+  für 730 und 180 Tage nicht reichen. Die Fensterlängen stehen in den Bedingungen jedes Prüflaufs.
+- Ergebnisse: `docs/PHASE2-ERGEBNISSE.md`. Keine Start-Strategie besteht das Prüfprogramm.
