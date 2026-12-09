@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from decimal import Decimal
 
+from trady.trading.engine import reserves
 from trady.core.money import ZERO, jsonable
 
 import hmac
@@ -104,8 +105,9 @@ def overview(conn: Connection, cfg: Config, mode: str, now: int, account_id: int
     for p in positions:
         value[p["strategy"]] = value.get(p["strategy"], ZERO) + p["qty"] * _mark_price(conn, exchange, p["market"], p["avg_price"])
     equity = {s["strategy"]: s["cash"] + value.get(s["strategy"], ZERO) for s in sleeves}
-    start = sum((s["allocated"] for s in sleeves), ZERO)
-    total = sum(equity.values(), ZERO)
+    reserve = sum(reserves(conn, mode, account_id).values(), ZERO)     # keinem Topf zugeteilt
+    start = sum((s["allocated"] for s in sleeves), ZERO) + reserve
+    total = sum(equity.values(), ZERO) + reserve
     first = conn.execute("SELECT MIN(ts) FROM equity_snapshots WHERE account_id = ? AND mode = ?", (account_id, mode)).fetchone()[0]
     quote = cfg.require("paper.quote")
     markets = [f"{c}/{quote}" for c in cfg.require("general.coins")]

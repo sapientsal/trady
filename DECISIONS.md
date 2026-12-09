@@ -362,3 +362,19 @@ Ab hier gilt die V1.1-Ergänzung des Bauplans. Frühere Entscheidungen, die ihr 
 - Fehlen die Tagesergebnisse (Prüfprogramm von vor der Änderung), wird die Prüfung vor dem Verbrauch abgelehnt.
 - Kriterium 7: je ein Backtest mit um 1 bis 6 Kerzen später beginnenden Daten (`[gates] start_shifts`), alle müssen
   positiv sein. Reine Backtests, kein Eintrag im Versuchszähler.
+
+## 228. Stillgelegte Familien und Reserve (09.12.2026, Entscheidung des Nutzers)
+
+- Stillgelegte Familien stehen in `src/trady/core/retired.py` (nicht in den Strategie-Modulen, deren Quelltext in
+  die Prüfsumme jeder Version eingeht): die vier Day-Trading-Strategien und `momentum_rotation`, jeweils mit Grund,
+  Datum und Ergebnis aus Phase 2.
+- Wirkung: keine neue Version (`register_version`), kein Baustein der Research-Funktion, kein Paper-Betrieb
+  (`strategy_factories` lehnt ab). `trady db` und `trady versions` setzen vorhandene Versionen dieser Familien mit
+  dem Grund aus `retired.py` auf Retired (Akteur `system`, Übergang nach Retired ist dem System erlaubt). In der
+  Entwicklungsdatenbank betraf das die Versionen 4, 5, 6, 7, 8, 12 und 13.
+- `[risk.daytrading] capital_share = 0`. Der Swing-Topf bleibt bei 70 %; die Grenzen hebt nur der Nutzer an.
+  Das nicht zugeteilte Geld bleibt als Reserve auf dem Konto. Die Engine führt sie (`set_reserve`), rechnet sie in
+  Gesamtwert, Startkapital und Kontoabgleich ein. Ohne das hätte der Abgleich die 30 % als Abweichung gemeldet und den
+  Handel angehalten.
+- Aus der Konfiguration entfernt: die Day-Trading-Strategien und `momentum_rotation` in `[paper.strategies]`,
+  `[research.blocks.*]` und `[learning.grids.*]`.

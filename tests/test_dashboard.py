@@ -164,5 +164,5 @@ def test_dashboard_renders_a_real_paper_run(tmp_path, monkeypatch, capsys):
     _, headers, _ = login(dash)
     status, _, body = dash.handle("GET", "/", headers)
     html = body.decode()
-    assert status == 200 and "TESTDATEN" in html and "sma_trend" in html and "volatility_squeeze" in html
+    assert status == 200 and "TESTDATEN" in html and "sma_trend" in html and "rsi_reversion" in html
     assert "1,000.00" in html and "Kein Lebenszeichen" not in html

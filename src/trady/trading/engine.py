@@ -49,6 +49,13 @@ class Slot:
     tracker: TargetTracker
 
 
+def reserves(conn: Connection, mode: str, account_id: int) -> dict[str, Decimal]:
+    """Nicht zugeteiltes Guthaben je Waehrung (siehe ``TradingEngine.set_reserve``)."""
+    prefix = f"{mode}:{account_id}:reserve:"
+    rows = conn.execute("SELECT key, value FROM kv WHERE account_id = ? AND starts_with(key, ?)", (account_id, prefix)).fetchall()
+    return {row["key"][len(prefix):]: dec(row["value"]) for row in rows}
+
+
 class TradingEngine:
     def __init__(
         self,
@@ -185,17 +192,17 @@ class TradingEngine:
     def pot_equity(self, pot: str) -> Decimal:
         rows = self.conn.execute("SELECT strategy FROM sleeves WHERE account_id = ? AND mode = ? AND pot = ?",
                                  (self.account_id, self.mode, pot)).fetchall()
-        return sum(self.sleeve_equity(r["strategy"]) for r in rows)
+        return sum((self.sleeve_equity(r["strategy"]) for r in rows), ZERO)
 
     def total_equity(self) -> Decimal:
         rows = self.conn.execute("SELECT strategy FROM sleeves WHERE account_id = ? AND mode = ?",
                                  (self.account_id, self.mode)).fetchall()
-        return sum(self.sleeve_equity(r["strategy"]) for r in rows)
+        return sum((self.sleeve_equity(r["strategy"]) for r in rows), ZERO) + sum(self._reserves().values(), ZERO)
 
     def initial_capital(self) -> Decimal:
         row = self.conn.execute("SELECT COALESCE(SUM(allocated), 0) FROM sleeves WHERE account_id = ? AND mode = ?",
                                 (self.account_id, self.mode)).fetchone()
-        return dec(row[0])
+        return dec(row[0]) + sum(self._reserves().values(), ZERO)
 
     @property
     def halted(self) -> bool:
@@ -274,6 +281,26 @@ class TradingEngine:
                 return False
         self._set_status(row["id"], "cancelled", reason)
         return True
+
+    def _reserve_key(self, asset: str) -> str:
+        return self._key("reserve", asset)
+
+    def reserve(self, asset: str) -> Decimal:
+        """Guthaben auf dem Konto, das keiner Strategie zugeteilt ist (z. B. Topf mit Kapitalanteil 0)."""
+        return dec(self._get(self._reserve_key(asset), "0"))
+
+    def set_reserve(self, asset: str, amount: Decimal) -> None:
+        """Haelt fest, wie viel vom eingezahlten Guthaben keiner Strategie gehoert. Nur beim Einrichten."""
+        self._writable()
+        amount = dec(amount)
+        if amount < 0:
+            raise ValueError(f"Den Strategien ist mehr Kapital zugeteilt als eingezahlt ({asset}: {amount})")
+        if amount != self.reserve(asset):
+            self._put(self._reserve_key(asset), str(amount))
+            audit(self.conn, "reserve_set", {"asset": asset, "amount": amount}, actor="setup", account_id=self.account_id)
+
+    def _reserves(self) -> dict[str, Decimal]:
+        return reserves(self.conn, self.mode, self.account_id)
 
     def _dust_key(self, asset: str) -> str:
         return self._key("dust", asset)
@@ -719,6 +746,8 @@ class TradingEngine:
                                      (self.account_id, prefix)).fetchall():
             asset = row["key"][len(prefix):]
             expected[asset] = expected.get(asset, ZERO) + dec(row["value"])
+        for asset, amount in self._reserves().items():
+            expected[asset] = expected.get(asset, ZERO) + amount
         quotes = self.conn.execute(
             "SELECT strategy, cash FROM sleeves WHERE account_id = ? AND mode = ?", (self.account_id, self.mode)).fetchall()
         for row in quotes:

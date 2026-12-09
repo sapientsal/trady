@@ -31,6 +31,7 @@ from trady.core import db
 from trady.core.costs import ConstantFx, CostModel, FxSeries
 from trady.research.runner import evaluate_strategy, final_exam
 from trady.research.controls import run_engine_controls
+from trady.core.retired import retired_reason
 from trady.research import costrule, critic, registry
 from trady.research.gates import GateConfig, refresh_gates, run_exam, run_gates
 from trady.research.runs import RunContext, rerun
@@ -116,8 +117,9 @@ def _parse_params(items: list[str]) -> dict[str, Any]:
 
 
 def cmd_strategies(args, cfg: Config) -> int:
-    for cls in all_strategies().values():
-        print(cls.profile(), end="\n\n")
+    for name, cls in all_strategies().items():
+        why = retired_reason(name)
+        print(cls.profile() + (f"\nSTILLGELEGT (Retired): {why}" if why else ""), end="\n\n")
     return 0
 
 
@@ -270,6 +272,7 @@ def cmd_register(args, cfg: Config) -> int:
 
 def cmd_versions(args, cfg: Config) -> int:
     conn = db.connect()
+    _apply_retired(conn)
     versions = registry.list_versions(conn, args.family)
     if not versions:
         print("Noch keine Version im Register. Anmelden: trady register <Lauf>")
@@ -817,7 +820,14 @@ def cmd_db(args, cfg: Config) -> int:
         db.upgrade()
     conn = db.connect()
     print(f"Datenbank bereit: Umgebung {conn.environment}, Schema {db.SCHEMA_HEAD}")
+    _apply_retired(conn)
     return 0
+
+
+def _apply_retired(conn) -> None:
+    """Versionen stillgelegter Familien (core/retired.py) im Register auf Retired setzen."""
+    for vid in registry.apply_retired_families(conn):
+        print(f"Version {vid}: Familie stillgelegt, Status jetzt retired ({registry.retired_reason_of(conn, vid)})")
 
 
 def build_parser() -> argparse.ArgumentParser:

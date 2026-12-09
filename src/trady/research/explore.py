@@ -31,6 +31,7 @@ from trady.core.strategies.base import Strategy, get_strategy
 from trady.core.strategies.vol_filter import VolatilityFilter
 from trady.intelligence.dataset import Dataset
 from trady.research import registry
+from trady.core.retired import retired_reason
 from trady.research.engine import Fx
 from trady.research.runs import RunContext
 from trady.research.walkforward import TooLittleData, walk_forward
@@ -102,6 +103,8 @@ def candidates(blocks: dict[str, dict[str, list[Any]]], addons: list[str] | None
             raise ExploreError(str(exc)) from exc
         if cls.benchmark:
             raise ExploreError(f"{name} ist die Messlatte und kein Baustein")
+        if retired_reason(name):
+            raise ExploreError(f"{name} ist stillgelegt (Retired) und kein Baustein mehr: {retired_reason(name)}")
         if not cls.counterparty or cls.stop_loss is None and "stop" not in cls.default_params:
             raise ExploreError(f"{name} hat keinen vollstaendigen Steckbrief (Gegenseite und Stop)")
         options = blocks[name]

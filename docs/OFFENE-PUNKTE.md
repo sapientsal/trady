@@ -80,6 +80,7 @@ Ergänzung ab Phase 1 (Vorgabe vom 09.12.2026):
 | 46 | Nachprüfung Phase 2, L5 | Die Code-Prüfsumme einer Strategie deckt `core/regimes.py` und künftige Importe nicht ab (heute ohne Wirkung) | Vollprüfung Ende Phase 3 |
 | 47 | Nachprüfung Phase 2, L7 | `trady rerun` meldet für Kraken-Läufe „ERGEBNIS WEICHT AB“, obwohl alle Kennzahlen gleich sind: die Prüfsumme rechnet über die Schreibweise von Dezimalzahlen (`8730.0` gegen `8730`). Bitvavo-Läufe sind identisch | Phase 3, früh (Reproduzierbarkeit) |
 | 48 | Nachprüfung Phase 2 | Sechs Mutationen an den Korrekturen bemerkt kein Test (Code-Prüfung in `run_exam`, frühere Einwände in `refresh_gates`, Approved trotz nicht bestandenem Prüfprogramm, Nachtrag aus F04) | Vollprüfung Ende Phase 3 |
+| 49 | Entscheidung vom 09.12.2026 | Day Trading pausiert: der Day-Trading-Topf ist 0, die 30 % bleiben als Reserve ungenutzt (DECISIONS.md #228). Frage an dich: Soll der Swing-Topf über 70 % steigen, solange Day Trading pausiert? Ohne deine Entscheidung bleibt er bei 70 % | deine Entscheidung (Risikogrenze) |
 
 ## Vermerk für Phase 4: Nachrichtenquellen und Quellenverwaltung (Vorgabe vom 09.12.2026)
 

@@ -57,7 +57,8 @@ def test_limits_are_seeded_once_from_config(conn):
     assert limits.total_loss_pct == D("0.30")
     assert limits.pots["swing"].daily_loss_pct == D("0.05") and limits.pots["daytrading"].daily_loss_pct == D("0.03")
     assert limits.pots["daytrading"].max_trades_per_day == 10 and limits.pots["swing"].max_trades_per_day is None
-    assert limits.pots["swing"].capital_share + limits.pots["daytrading"].capital_share == 1
+    # Day Trading pausiert (Entscheidung des Nutzers vom 09.12.2026): Topf 0, der Rest bleibt Reserve
+    assert limits.pots["swing"].capital_share == D("0.70") and limits.pots["daytrading"].capital_share == 0
     assert seed_limits(conn, load_config()) is False        # zweites Mal aendert nichts
 
 

@@ -8,7 +8,7 @@ from typing import Any, Callable
 
 from trady.intelligence.agents.service import build_agents
 from trady.core.costs import CostModel
-from trady.core.config import Config
+from trady.core.config import Config, ConfigError
 from trady.intelligence.store import CandleStore
 from trady.core.db import DEFAULT_ACCOUNT_ID, kv_get, kv_set
 from trady.trading.exchange.paper import PaperExecutor
@@ -20,6 +20,7 @@ from trady.trading.risk import config as risk_config
 from trady.trading.risk.limits import load_limits, seed_limits
 from trady.trading.risk.manager import RiskManager
 from trady.core.strategies.base import Strategy, get_strategy
+from trady.core.retired import retired_reason
 from trady.trading.engine import TradingEngine
 from trady.trading.runner import LiveRunner
 
@@ -42,6 +43,8 @@ def strategy_factories(cfg: Config, conn: Connection | None = None) -> dict[str,
     markets = [f"{coin}/{quote}" for coin in cfg.require("general.coins")]
     out = {}
     for name, timeframe in cfg.require("paper.strategies").items():
+        if retired_reason(name):
+            raise ConfigError(f"[paper.strategies] nennt {name}, diese Familie ist stillgelegt: {retired_reason(name)}")
         cls = get_strategy(name)
         params = active_params(conn, name) if conn is not None else {}
         out[name] = (timeframe, (lambda c=cls, p=params: c(markets, **p)))
@@ -89,6 +92,10 @@ def build_paper(conn: Connection, cfg: Config, *, source: Any = None, prices: An
         for name in names:
             timeframe, factory = factories[name]
             engine.add_strategy(factory(), timeframe=timeframe, capital=share, pot=pot)
+    if not read_only:       # was keinem Topf zugeteilt ist (z. B. Day Trading mit Anteil 0), bleibt als Reserve liegen
+        allocated = dec(conn.execute("SELECT COALESCE(SUM(allocated), 0) FROM sleeves WHERE account_id = ? AND mode = ?",
+                                     (account_id, engine.mode)).fetchone()[0])
+        engine.set_reserve(quote, dec(kv_get(conn, funded, account_id=account_id)) - allocated)
 
     if source is None:
         return engine, None

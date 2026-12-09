@@ -108,7 +108,7 @@ daily_loss_pct = 0.05
 exchange_stop_pct = 0.15         # Stop-Loss an der Boerse: so weit unter dem Einstand
 
 [risk.daytrading]
-capital_share = 0.30             # Bauplan: max. 30-40 %
+capital_share = 0.0              # Day Trading pausiert (Entscheidung des Nutzers vom 09.12.2026); Bauplan: max. 30-40 %
 max_position_pct = 0.20
 daily_loss_pct = 0.03
 max_trades_per_day = 10
@@ -132,12 +132,9 @@ deviation_tolerance = 0.02       # Paper gegen Backtest: ab 2 Prozentpunkten Abw
 [paper.strategies]
 sma_trend = "1d"
 breakout = "1d"
-momentum_rotation = "1d"
 rsi_reversion = "1h"
-vwap_reversion = "15m"
-opening_range_breakout = "15m"
-intraday_momentum = "15m"
-volatility_squeeze = "15m"
+# Stillgelegt (Retired) am 09.12.2026 auf Entscheidung des Nutzers: momentum_rotation und alle vier
+# Day-Trading-Strategien (siehe src/trady/core/retired.py, docs/BAUPLAN-AENDERUNGEN.md).
 
 # KI-Agenten im Schattenmodus. Der Zugang zum Sprachmodell kommt nur aus der Umgebung (siehe .env.example).
 [agents]
@@ -181,14 +178,11 @@ exit_lookback = [10, 20]
 entry = [25, 30]
 exit = [50, 55]
 
-[learning.grids.momentum_rotation]
-lookback = [20, 30, 60]
-
 # Einfache Research-Funktion (Bauplan K): kombiniert nur vorhandene Bausteine. Kein freier Code.
 [research]
 max_variants_per_month = 20      # im Code fest auf hoechstens 20 begrenzt; hier nur senkbar
 variants_per_day = 1             # so viele neue Varianten rechnet der Research-Prozess je Tag
-area = "swing"                   # Day Trading nur von Hand (trady research --area daytrading), siehe docs/PHASE2-ERGEBNISSE.md
+area = "swing"                   # Day Trading pausiert; neue Day-Trading-Ideen nur ueber diese Funktion mit Versuchsbudget
 addons = ["volfilter"]
 train_days = 730
 test_days = 180
@@ -207,17 +201,3 @@ entry = [25, 30]
 exit = [50, 55]
 max_bars = [5, 10]
 
-[research.blocks.momentum_rotation]
-lookback = [20, 30, 60, 90]
-hold_bars = [7, 14]
-
-[research.blocks.vwap_reversion]
-entry_dev = [0.01, 0.015]
-stop = [0.015, 0.02]
-
-[research.blocks.opening_range_breakout]
-range_minutes = [30, 60]
-
-[research.blocks.volatility_squeeze]
-squeeze_ratio = [0.4, 0.5]
-window = [20, 30]

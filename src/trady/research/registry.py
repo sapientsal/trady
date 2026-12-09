@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
 
+from trady.core.retired import retired_reason
 from trady.core.db import Connection, audit, now_ms
 from trady.core.models import MS_PER_YEAR
 from trady.core.strategies.base import NotRepeatable, Strategy, build_from_recipe
@@ -122,6 +123,9 @@ def register_version(conn: Connection, run_id: int) -> Version:
         raise RegistryError("Die Messlatte (Kaufen und Halten) ist keine Strategie fuer das Register")
     if strategy.variant_key != row[1]:
         raise RegistryError(f"Lauf {run_id}: gespeicherte Angaben ergeben eine andere Variante")
+    why = retired_reason(base.name)
+    if why:
+        raise RegistryError(f"Die Familie {base.name} ist stillgelegt (Retired), keine neue Version. {why}")
     exam_key = exam_key_of(strategy, row[6])
     version_key = _digest(exam_key, row[2], row[8])
     found = conn.execute(f"SELECT {_COLUMNS} FROM strategy_versions WHERE version_key = ?", (version_key,)).fetchone()
@@ -312,6 +316,25 @@ def record_exam(conn: Connection, version: Version, *, run_id: int | None, set_i
         for row in conn.execute("SELECT id FROM strategy_versions WHERE exam_key = ? ORDER BY id", (version.exam_key,)).fetchall():
             if status(conn, int(row[0])) != RETIRED:
                 _retire(conn, int(row[0]), "Abschlusspruefung nicht bestanden")
+
+
+def apply_retired_families(conn: Connection) -> list[int]:
+    """Setzt jede Version einer stillgelegten Familie (``core/retired.py``) auf Retired, mit dem Grund von dort.
+    Gibt die Nummern der geaenderten Versionen zurueck."""
+    changed = []
+    for row in conn.execute("SELECT id, family FROM strategy_versions ORDER BY id").fetchall():
+        why = retired_reason(row[1])
+        if why and status(conn, int(row[0])) != RETIRED:
+            _retire(conn, int(row[0]), why)
+            changed.append(int(row[0]))
+    return changed
+
+
+def retired_reason_of(conn: Connection, version_id: int) -> str:
+    row = conn.execute("SELECT family FROM strategy_versions WHERE id = ?", (version_id,)).fetchone()
+    if row is None:
+        raise RegistryError(f"Version {version_id} gibt es nicht")
+    return retired_reason(row[0]) or ""
 
 
 def _retire(conn: Connection, version_id: int, reason: str) -> None:

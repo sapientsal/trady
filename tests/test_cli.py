@@ -1,3 +1,5 @@
+from decimal import Decimal
+
 import pytest
 
 from trady.apps import cli
@@ -106,8 +108,9 @@ def test_paper_loop_status_kill_and_resume(env, capsys):
     assert "TESTDATEN" in out and "Modus paper, Kapital 1000.00" in out and "vor 0 s" in out
     conn = db.connect()
     sleeves = {r["strategy"]: r["cash"] for r in conn.execute("SELECT strategy, cash FROM sleeves")}
-    assert len(sleeves) == 8 and sum(sleeves.values()) == pytest.approx(1000.0)
-    assert sleeves["sma_trend"] == pytest.approx(700 / 4) and sleeves["vwap_reversion"] == pytest.approx(300 / 4)
+    # Day Trading pausiert (09.12.2026): drei Swing-Strategien teilen 70 %, die 30 % des Day-Trading-Topfs bleiben Reserve
+    assert len(sleeves) == 3 and abs(sum(sleeves.values()) - 700) < Decimal("0.000001")
+    assert abs(sleeves["sma_trend"] - Decimal(700) / 3) < Decimal("0.000001")
     # zweiter Start bucht das virtuelle Startkapital nicht noch einmal ein
     assert cli.main(["--synthetic", "status"]) == 0
     assert "Kapital 1000.00" in capsys.readouterr().out
