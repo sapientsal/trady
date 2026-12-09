@@ -65,3 +65,45 @@ def test_walkforward_and_final_exam_commands(env, capsys):
     assert "ABSCHLUSSPRUEFUNG" in out and "JETZT VERBRAUCHT" in out
     with pytest.raises(Exception, match="bereits verbraucht"):
         cli.main(exam + ["--confirm-once"])
+
+
+def test_paper_loop_status_kill_and_resume(env, capsys):
+    assert cli.main(["--synthetic", "paper", "--ticks", "2"]) == 0
+    out = capsys.readouterr().out
+    assert "TESTDATEN" in out and "Modus paper, Kapital 1000.00" in out and "vor 0 s" in out
+    conn = db.connect(env / "synthetic.sqlite")
+    sleeves = {r["strategy"]: r["cash"] for r in conn.execute("SELECT strategy, cash FROM sleeves")}
+    assert len(sleeves) == 8 and sum(sleeves.values()) == pytest.approx(1000.0)
+    assert sleeves["sma_trend"] == pytest.approx(700 / 4) and sleeves["vwap_reversion"] == pytest.approx(300 / 4)
+    # zweiter Start bucht das virtuelle Startkapital nicht noch einmal ein
+    assert cli.main(["--synthetic", "status"]) == 0
+    assert "Kapital 1000.00" in capsys.readouterr().out
+    assert conn.execute("SELECT amount FROM paper_balances WHERE asset = 'EUR'").fetchone()[0] == pytest.approx(1000.0)
+
+    assert cli.main(["--synthetic", "kill", "--reason", "Test"]) == 0
+    assert cli.main(["--synthetic", "status"]) == 0
+    assert "NOTABSCHALTUNG aktiv: Test" in capsys.readouterr().out
+    assert cli.main(["--synthetic", "resume", "--actor", "bot"]) == 2       # nur Menschen duerfen freigeben
+    assert cli.main(["--synthetic", "resume", "--actor", "admin"]) == 0
+    assert cli.main(["--synthetic", "status"]) == 0
+    assert "NOTABSCHALTUNG" not in capsys.readouterr().out
+
+
+def test_risk_limits_only_change_with_a_human_actor(env, capsys):
+    assert cli.main(["--synthetic", "risk", "show"]) == 0
+    out = capsys.readouterr().out
+    assert "Gesamtverlust-Stopp 30%" in out and "Tagesverlust 3%" in out and "Stop an der Boerse 15% unter Einstand" in out
+    assert cli.main(["--synthetic", "risk", "set", "swing", "max_position_pct", "0.25", "--actor", "bot"]) == 2
+    assert "Abgelehnt" in capsys.readouterr().out
+    assert cli.main(["--synthetic", "risk", "set", "swing", "max_position_pct", "0.25", "--actor", "admin"]) == 0
+    assert "je Trade 25%" in capsys.readouterr().out
+    conn = db.connect(env / "synthetic.sqlite")
+    assert conn.execute("SELECT actor FROM audit_log WHERE event = 'risk_limit_changed'").fetchone()[0] == "admin"
+
+
+def test_watchdog_and_journal_commands(env, capsys):
+    assert cli.main(["--synthetic", "watchdog", "--once"]) == 1             # noch nie ein Lebenszeichen
+    assert "KEIN LEBENSZEICHEN" in capsys.readouterr().out
+    assert cli.main(["--synthetic", "paper", "--ticks", "1"]) == 0
+    assert cli.main(["--synthetic", "watchdog", "--once"]) == 0
+    assert cli.main(["--synthetic", "journal"]) == 0

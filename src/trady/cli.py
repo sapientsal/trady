@@ -9,11 +9,19 @@ Beispiele::
     trady --synthetic backtest breakout -p entry_lookback=30
     trady record-spread --minutes 10080   # eine Woche Spread aufzeichnen
     trady spread-report
+    trady paper                        # Paper Trading als Dauerschleife (virtuelles Geld)
+    trady status
+    trady kill --reason "..."          # Notabschaltung
+    trady risk show
+    trady risk set swing max_position_pct 0.25 --actor admin
+    trady journal
+    trady watchdog --url https://.../health
 """
 
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 import time
 from datetime import datetime, timezone
@@ -33,6 +41,13 @@ from trady.data.store import CandleStore
 from trady.models import MS_PER_YEAR, iso, timeframe_ms
 from trady.strategies.base import all_strategies, get_strategy
 from trady.strategies.vol_filter import VolatilityFilter
+from trady.ops import heartbeat
+from trady.ops.notify import Notifier
+from trady.risk.limits import GLOBAL, RiskLimitError, load_limits, seed_limits, set_limit
+from trady.risk.manager import RiskManager
+from trady.trading.journal import journal_entries, journal_stats
+from trady.trading.runner import CcxtPrices, LastClosePrices, status_text
+from trady.trading.setup import build_paper
 
 
 def _now_ms() -> int:
@@ -235,6 +250,113 @@ def cmd_spread_report(args, cfg: Config) -> int:
     return 0
 
 
+def _conn(args, cfg: Config):
+    return db.connect(_db_path(cfg, args.synthetic))
+
+
+def cmd_paper(args, cfg: Config) -> int:
+    """Paper Trading: echte Kurse, virtuelles Geld. Sendet nie eine Order an die Boerse."""
+    conn = _conn(args, cfg)
+    now = _now_ms()
+    if args.synthetic:
+        source = SyntheticSource(start=now - 400 * 86_400_000, end=now)
+        prices = LastClosePrices(CandleStore(conn), source.name)
+        print("TESTDATEN: Zufallskurse, keine echten Maerkte.")
+    else:
+        source = CcxtSource(cfg.get("general.exchange", "bitvavo"))
+        prices = CcxtPrices(source._client)
+    url = os.environ.get("HEALTHCHECK_URL")
+    engine, runner = build_paper(conn, cfg, source=source, prices=prices, ping=heartbeat.url_ping(url) if url else None)
+    interval = float(cfg.get("paper.interval_seconds", 15))
+    if args.ticks is None:
+        runner.run_forever(interval)
+        return 0
+    runner.start()
+    for _ in range(args.ticks):
+        runner.tick()
+    print(status_text(engine))
+    return 0
+
+
+def cmd_status(args, cfg: Config) -> int:
+    engine, _ = build_paper(_conn(args, cfg), cfg)
+    print(status_text(engine))
+    for row in engine._positions():
+        print(f"  {row['strategy']:<24} {row['market']:<10} Menge {row['qty']:.8f} Einstand {row['avg_price']:.4f}")
+    return 0
+
+
+def cmd_kill(args, cfg: Config) -> int:
+    """Setzt die Notabschaltung. Die laufende Schleife schliesst im naechsten Durchlauf alle Positionen."""
+    conn = _conn(args, cfg)
+    seed_limits(conn, cfg)
+    RiskManager(conn).activate_kill_switch(args.reason, actor=f"{args.actor} (cli)")
+    Notifier.from_env(conn).send("stopp", f"Notabschaltung ausgeloest: {args.reason}")
+    print("Notabschaltung aktiv. Der Bot schliesst alle Positionen und handelt nicht mehr.")
+    return 0
+
+
+def cmd_resume(args, cfg: Config) -> int:
+    engine, _ = build_paper(_conn(args, cfg), cfg)
+    try:
+        if engine.risk.killed:
+            engine.risk.reset_kill_switch(args.actor)
+        engine.resume(args.actor)
+    except RiskLimitError as exc:
+        print(f"Abgelehnt: {exc}")
+        return 2
+    print("Freigegeben. Der Bot handelt ab der naechsten Kerze wieder.")
+    return 0
+
+
+def cmd_risk(args, cfg: Config) -> int:
+    conn = _conn(args, cfg)
+    seed_limits(conn, cfg)
+    if args.action == "set":
+        if not (args.pot and args.name and args.value is not None and args.actor):
+            raise SystemExit("Aufruf: trady risk set <topf|global> <grenze> <wert> --actor <name>")
+        try:
+            set_limit(conn, args.pot, args.name, args.value, actor=args.actor)
+        except (RiskLimitError, ValueError) as exc:
+            print(f"Abgelehnt: {exc}")
+            return 2
+        print(f"Geaendert: {args.pot}.{args.name} = {args.value} (durch {args.actor}, im Protokoll vermerkt)")
+    limits = load_limits(conn)
+    print(f"{GLOBAL}: Gesamtverlust-Stopp {limits.total_loss_pct:.0%}, hoechstens {limits.max_orders_per_minute} Orders/Minute, "
+          f"Kurssprung {limits.max_price_jump:.0%}, Daten hoechstens {limits.max_data_age_candles} Kerzen alt")
+    for pot, p in limits.pots.items():
+        trades = "unbegrenzt" if p.max_trades_per_day is None else p.max_trades_per_day
+        stop = "keiner" if not p.exchange_stop_pct else f"{p.exchange_stop_pct:.0%} unter Einstand"
+        print(f"{pot}: Kapitalanteil {p.capital_share:.0%}, je Trade {p.max_position_pct:.0%}, Tagesverlust {p.daily_loss_pct:.0%}, "
+              f"Trades/Tag {trades}, Stop an der Boerse {stop}")
+    return 0
+
+
+def cmd_journal(args, cfg: Config) -> int:
+    conn = _conn(args, cfg)
+    for key, st in sorted(journal_stats(conn, mode=args.mode, group_by=args.group_by).items()):
+        print(f"{key:<26} Trades {st['trades']:>4}  Trefferquote {st['win_rate']:.0%}  Ergebnis {st['pnl']:+.2f}  "
+              f"Schnitt {st['avg_pct']:+.2%}")
+    for row in journal_entries(conn, mode=args.mode, strategy=args.strategy, limit=args.limit):
+        print(f"{iso(row['exit_ts'])}  {row['strategy']:<22} {row['market']:<9} {row['pnl']:+9.2f} ({row['pnl_pct']:+.2%})  "
+              f"{row['market_phase'] or '-':<10} {row['exit_reason'] or ''}")
+    return 0
+
+
+def cmd_watchdog(args, cfg: Config) -> int:
+    """Waechter: schlaegt per Telegram Alarm, wenn das Lebenszeichen des Bots ausbleibt."""
+    conn = _conn(args, cfg)
+    notifier = Notifier.from_env(conn)
+    read = heartbeat.http_age_reader(args.url) if args.url else (lambda: heartbeat.age_seconds(conn))
+    dog = heartbeat.Watchdog(read, notifier.send)
+    while True:
+        alive = dog.check()
+        if args.once:
+            print("Bot lebt." if alive else "KEIN LEBENSZEICHEN.")
+            return 0 if alive else 1
+        time.sleep(args.interval)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="trady", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--synthetic", action="store_true", help="Testdaten statt Boerse, eigene Datenbank")
@@ -287,6 +409,42 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("spread-report", help="USDC gegen Euro: Gesamtkosten vergleichen")
     p.add_argument("--notional", type=float, default=250.0)
     p.set_defaults(func=cmd_spread_report)
+
+    p = sub.add_parser("paper", help="Paper Trading als Dauerschleife (virtuelles Geld)")
+    p.add_argument("--ticks", type=int, help="nur so viele Durchlaeufe, dann Status ausgeben (zum Testen)")
+    p.set_defaults(func=cmd_paper)
+
+    sub.add_parser("status", help="Kapital, Positionen, Stopps, Lebenszeichen").set_defaults(func=cmd_status)
+
+    p = sub.add_parser("kill", help="Notabschaltung: alles verkaufen, Bot stoppt")
+    p.add_argument("--reason", default="Notabschaltung per Kommandozeile")
+    p.add_argument("--actor", default="admin")
+    p.set_defaults(func=cmd_kill)
+
+    p = sub.add_parser("resume", help="Betrieb nach Notabschaltung oder Halt wieder freigeben (nur Menschen)")
+    p.add_argument("--actor", required=True)
+    p.set_defaults(func=cmd_resume)
+
+    p = sub.add_parser("risk", help="Risikogrenzen anzeigen oder aendern (Aenderung nur mit --actor)")
+    p.add_argument("action", choices=["show", "set"])
+    p.add_argument("pot", nargs="?")
+    p.add_argument("name", nargs="?")
+    p.add_argument("value", nargs="?", type=float)
+    p.add_argument("--actor")
+    p.set_defaults(func=cmd_risk)
+
+    p = sub.add_parser("journal", help="Trade-Tagebuch und Auswertung")
+    p.add_argument("--mode", default="paper")
+    p.add_argument("--strategy")
+    p.add_argument("--group-by", default="strategy", choices=["strategy", "market_phase", "market"])
+    p.add_argument("--limit", type=int, default=20)
+    p.set_defaults(func=cmd_journal)
+
+    p = sub.add_parser("watchdog", help="Waechter: Alarm, wenn der Bot sich nicht mehr meldet")
+    p.add_argument("--url", help="/health-Adresse des Dashboards (fuer einen Waechter auf einem anderen Rechner)")
+    p.add_argument("--interval", type=float, default=60)
+    p.add_argument("--once", action="store_true")
+    p.set_defaults(func=cmd_watchdog)
     return parser
 
 

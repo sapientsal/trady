@@ -1,0 +1,79 @@
+"""Verdrahtet den Paper-Betrieb aus der Konfiguration."""
+
+from __future__ import annotations
+
+import sqlite3
+import time
+from typing import Any, Callable
+
+from trady.backtest.costs import CostModel
+from trady.config import Config
+from trady.data.store import CandleStore
+from trady.db import DEFAULT_ACCOUNT_ID, kv_get, kv_set
+from trady.execution.paper import PaperExecutor
+from trady.ops import heartbeat
+from trady.ops.notify import Notifier
+from trady.risk.limits import load_limits, seed_limits
+from trady.risk.manager import RiskManager
+from trady.strategies.base import Strategy, get_strategy
+from trady.trading.compare import compare_paper_to_backtest
+from trady.trading.engine import TradingEngine
+from trady.trading.runner import LiveRunner
+
+
+def strategy_factories(cfg: Config) -> dict[str, tuple[str, Callable[[], Strategy]]]:
+    """Name -> (Zeitrahmen, Fabrik) fuer alle Strategien aus ``[paper.strategies]``."""
+    quote = cfg.get("paper.quote", "EUR")
+    markets = [f"{coin}/{quote}" for coin in cfg.get("general.coins")]
+    out = {}
+    for name, timeframe in (cfg.get("paper.strategies") or {}).items():
+        cls = get_strategy(name)
+        out[name] = (timeframe, (lambda c=cls: c(markets)))
+    return out
+
+
+def build_paper(conn: sqlite3.Connection, cfg: Config, *, source: Any = None, prices: Any = None,
+                notifier: Notifier | None = None, clock: Callable[[], float] = time.time,
+                sleep: Callable[[float], None] = time.sleep, ping: Callable[[], None] | None = None,
+                account_id: int = DEFAULT_ACCOUNT_ID) -> tuple[TradingEngine, LiveRunner | None]:
+    """Baut Engine und (falls eine Datenquelle uebergeben wird) die Dauerschleife."""
+    seed_limits(conn, cfg, account_id)
+    limits = load_limits(conn, account_id)
+    notifier = notifier or Notifier.from_env(conn)
+    quote = cfg.get("paper.quote", "EUR")
+    costs = CostModel.from_config(cfg, quote)
+    capital = float(cfg.get("paper.capital_eur", 1000.0))
+    executor = PaperExecutor(conn, costs, account_id=account_id)
+    funded = f"paper_funded:{account_id}"
+    if kv_get(conn, funded) is None:        # virtuelles Startkapital genau einmal einbuchen
+        executor.deposit(quote, capital)
+        kv_set(conn, funded, repr(capital))
+    risk = RiskManager(conn, account_id, clock=clock, on_alert=lambda text: notifier.send("stopp", text))
+    stop_pct = {pot: p.exchange_stop_pct for pot, p in limits.pots.items() if p.exchange_stop_pct}
+    engine = TradingEngine(conn, executor, risk, account_id=account_id, notify=notifier, stop_pct=stop_pct, clock=clock)
+
+    factories = strategy_factories(cfg)
+    by_pot: dict[str, list[str]] = {}
+    for name, (_, factory) in factories.items():
+        by_pot.setdefault(factory().area, []).append(name)
+    for pot, names in by_pot.items():
+        share = capital * limits.pots[pot].capital_share / len(names)
+        for name in names:
+            timeframe, factory = factories[name]
+            engine.add_strategy(factory(), timeframe=timeframe, capital=share, pot=pot)
+
+    if source is None:
+        return engine, None
+    store = CandleStore(conn)
+
+    def daily() -> None:
+        compare_paper_to_backtest(engine, store, source.name, {n: f for n, (_, f) in factories.items()}, costs,
+                                  tolerance=cfg.get("paper.deviation_tolerance", 0.02), notify=notifier)
+
+    runner = LiveRunner(engine, source, prices, store, notifier, clock=clock, sleep=sleep, ping=ping, daily=daily)
+    return engine, runner
+
+
+def health(conn: sqlite3.Connection, *, clock: Callable[[], float] = time.time) -> dict[str, Any]:
+    age = heartbeat.age_seconds(conn, clock=clock)
+    return {"alive": age is not None and age <= heartbeat.MAX_AGE_S, "heartbeat_age_seconds": age}

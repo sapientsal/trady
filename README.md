@@ -22,7 +22,16 @@ trady backtest sma_trend         # Prüflauf auf den Entwicklungsdaten, Euro-Paa
 trady backtest breakout --quote USDC -p entry_lookback=30
 trady record-spread --minutes 10080   # eine Woche Spread aufzeichnen (USDC gegen Euro)
 trady spread-report
+trady walkforward sma_trend -g fast=20,50 -g slow=100,200   # nur ungesehene Abschnitte zählen
+trady final-exam sma_trend --confirm-once                   # unberührter Datensatz, genau einmal
+trady paper                      # Paper Trading als Dauerschleife (virtuelles Geld)
+trady status
+trady kill --reason "..."        # Notabschaltung
+trady risk show
+trady journal
 ```
+
+Betrieb auf dem Server: [docs/DEPLOY.md](docs/DEPLOY.md).
 
 Ohne Netzzugang lässt sich die ganze Kette mit Testdaten durchspielen. Sie liegen
 in einer eigenen Datenbank und sind in jeder Ausgabe als Testdaten markiert:
@@ -40,6 +49,10 @@ trady --synthetic backtest sma_trend
 | `src/trady/data/` | Datenquellen, Download, Datenprüfung, unberührter Datensatz, Spread-Messung |
 | `src/trady/strategies/` | Strategien als Plugins (Daten rein, Signal raus) |
 | `src/trady/backtest/` | Engine, Kosten, Kennzahlen, Marktphasen, Misstrauens-Alarm, Prüflauf |
+| `src/trady/risk/` | Risk Manager: Grenzen, Tages-Stopp, Gesamt-Stopp, Notabschaltung |
+| `src/trady/execution/` | Ausführung: Paper (virtuell) und Bitvavo (vorbereitet, gesperrt) |
+| `src/trady/trading/` | Handels-Engine, Dauerschleife, Trade-Tagebuch, Abgleich Paper gegen Backtest |
+| `src/trady/ops/` | Telegram-Meldungen, Lebenszeichen, Wächter |
 | `config/default.toml` | Annahmen und Schwellen. Eigene Werte in `config/local.toml` |
 
 ## Sicherheitsregeln
@@ -48,3 +61,5 @@ trady --synthetic backtest sma_trend
 - Jeder Prüflauf zählt als Versuch. Mit jedem Versuch steigt die Hürde für ein gutes Ergebnis.
 - Zu gute Ergebnisse werden als „erst prüfen“ markiert, nicht als Gewinner.
 - Schlüssel stehen nur in Umgebungsvariablen (siehe `.env.example`), nie im Repo.
+- Risikogrenzen ändert nur ein Mensch. Bot, Agenten und Lernkreislauf werden abgewiesen, jede Änderung steht im Protokoll.
+- Echte Orders sind doppelt gesperrt (Konfiguration und Umgebungsvariable). Auszahlungen kennt der Code nicht.

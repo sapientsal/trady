@@ -19,7 +19,7 @@ POTS = ("swing", "daytrading")
 FORBIDDEN_ACTORS = {"bot", "system", "agent", "strategy", "learning", ""}
 
 GLOBAL_KEYS = ("total_loss_pct", "max_orders_per_minute", "max_price_jump", "max_data_age_candles", "vol_target_atr")
-POT_KEYS = ("capital_share", "max_position_pct", "daily_loss_pct", "max_trades_per_day")
+POT_KEYS = ("capital_share", "max_position_pct", "daily_loss_pct", "max_trades_per_day", "exchange_stop_pct")
 
 
 class RiskLimitError(PermissionError):
@@ -32,6 +32,7 @@ class PotLimits:
     max_position_pct: float
     daily_loss_pct: float
     max_trades_per_day: int | None = None
+    exchange_stop_pct: float | None = None      # Stop-Loss an der Boerse, Anteil unter dem Einstand
 
 
 @dataclass(frozen=True)
@@ -97,7 +98,7 @@ def load_limits(conn: sqlite3.Connection, account_id: int = DEFAULT_ACCOUNT_ID) 
             raise RiskLimitError(f"Risikogrenzen fuer Topf {pot!r} unvollstaendig")
         trades = p.get("max_trades_per_day")
         pots[pot] = PotLimits(p["capital_share"], p["max_position_pct"], p["daily_loss_pct"],
-                              int(trades) if trades is not None else None)
+                              int(trades) if trades is not None else None, p.get("exchange_stop_pct"))
     return RiskLimits(g["total_loss_pct"], int(g["max_orders_per_minute"]), g["max_price_jump"],
                       g["max_data_age_candles"], g["vol_target_atr"], pots)
 

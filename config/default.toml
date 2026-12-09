@@ -54,9 +54,36 @@ vol_target_atr = 0.05            # ab dieser Schwankung (ATR/Kurs) werden Positi
 capital_share = 0.70
 max_position_pct = 0.20          # je Trade, Anteil am Topf (Bauplan: 20-25 %)
 daily_loss_pct = 0.05
+exchange_stop_pct = 0.15         # Stop-Loss an der Boerse: so weit unter dem Einstand
 
 [risk.daytrading]
 capital_share = 0.30             # Bauplan: max. 30-40 %
 max_position_pct = 0.20
 daily_loss_pct = 0.03
 max_trades_per_day = 10
+exchange_stop_pct = 0.05
+
+# Echtes Geld. Bleibt aus, bis du es ausdruecklich einschaltest (config/local.toml
+# UND Umgebungsvariable TRADY_LIVE, siehe docs/DEPLOY.md).
+[live]
+enabled = false
+operator_id = 1
+
+# Paper Trading (virtuelles Geld).
+[paper]
+capital_eur = 1000.0
+quote = "EUR"                    # bis die Spread-Messung zwischen USDC und Euro entschieden hat
+interval_seconds = 15
+deviation_tolerance = 0.02       # Paper gegen Backtest: ab 2 Prozentpunkten Abweichung wird markiert
+
+# Welche Strategie auf welchem Zeitrahmen laeuft. Das Kapital eines Topfs wird
+# gleichmaessig auf seine Strategien verteilt (der Lernkreislauf verschiebt es spaeter).
+[paper.strategies]
+sma_trend = "1d"
+breakout = "1d"
+momentum_rotation = "1d"
+rsi_reversion = "1h"
+vwap_reversion = "15m"
+opening_range_breakout = "15m"
+intraday_momentum = "15m"
+volatility_squeeze = "15m"

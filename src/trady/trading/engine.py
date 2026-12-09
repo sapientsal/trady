@@ -78,7 +78,8 @@ class TradingEngine:
         self._atr: dict[tuple[str, str], Atr] = {}
         self._regime: dict[str, RegimeClassifier] = {}
         self.phase: dict[str, str] = {}
-        self.connection_ok = True
+        self.connection_ok = True      # Verbindung zur Boerse (Orders, Kontostand)
+        self.data_ok = True            # Verbindung zur Datenquelle (Kerzen, Kurse)
         self.signal_hooks: list[Callable[[int, Slot, Signal, dict[str, Any]], None]] = []
 
     # -- Einrichtung --------------------------------------------------------
@@ -444,7 +445,7 @@ class TradingEngine:
             initial_capital=self.initial_capital(),
             position_value=pos["qty"] * self.last_close[market] if pos else 0.0,
             data_age_ms=max(0, now - close_time), candle_ms=step, last_return=self.last_return.get(market, 0.0),
-            connection_ok=self.connection_ok, trades_today=trades_today, atr_rel=atr.relative if atr else None,
+            connection_ok=self.connection_ok and self.data_ok, trades_today=trades_today, atr_rel=atr.relative if atr else None,
         )
 
     def _handle_signal(self, slot: Slot, sig: Signal, ts: int, step: int, now: int) -> None:

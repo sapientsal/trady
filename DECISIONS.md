@@ -128,3 +128,18 @@ unter `[risk]` und sind unten im Etappenbericht als offene Frage an dich aufgef�
 | 75 | Der Wächter meldet einmal beim Ausfall und einmal bei der Rückkehr | Kein Alarm im Minutentakt |
 | 76 | Marktphasen-Filter und Volatilitätsfilter sind Hüllen um eine Strategie und zählen als eigene Variante | Ein Filter ist eine Änderung an der Strategie und muss dieselbe Prüfung bestehen. Im Chaos handelt nichts |
 | 77 | Ein zentraler Begrenzer (Token-Bucket) sitzt vor allen Anfragen an die Börse | Robustheit 3 |
+
+## Modul 10: Betrieb
+
+| # | Entscheidung | Warum |
+|---|---|---|
+| 78 | Der Bitvavo-Adapter ist fertig, aber doppelt gesperrt: `[live] enabled = true` in der lokalen Konfiguration und die Umgebungsvariable `TRADY_LIVE=ICH_WILL_ECHTES_GELD`. Fehlt eines, wird keine Order gesendet | Keine echten Trades ohne ausdrückliche Freigabe durch den Admin. Ein einzelner Tippfehler kann die Sperre nicht aufheben |
+| 79 | Der Adapter kennt keine Auszahlung. Die Funktion gibt es im Code nicht | Der Schlüssel soll nur Handelsrechte haben. Was nicht existiert, kann nicht missbraucht werden |
+| 80 | Die Felder `clientOrderId` und `operatorId` im Bitvavo-Adapter sind gegen einen nachgebauten Client getestet, nicht gegen die echte Börse | Ohne Schlüssel nicht prüfbar. Vor Mikro-Live gegen die echte API prüfen |
+| 81 | Paper Trading startet mit allen acht Start-Strategien. Das Kapital eines Topfs wird gleichmäßig auf seine Strategien verteilt | Paper Trading kostet nichts und liefert die Daten für den Vergleich mit dem Backtest. Für echtes Geld zählt weiter nur, was die Abschlussprüfung bestanden hat |
+| 82 | Paper Trading rechnet bis zur Entscheidung aus der Spread-Messung mit den Euro-Paaren | Teurere Gebühren, also die vorsichtigere Annahme. Umstellen ist eine Zeile in der Konfiguration |
+| 83 | Stop-Loss an der Börse ist eine Risikogrenze je Topf: Swing 15 % unter dem Einstand, Day-Trading 5 %. **Vorschlag, bitte bestätigen** | Der Bauplan verlangt den Stop, nennt aber keinen Wert. Der Stop ist das Sicherheitsnetz für den Fall, dass der Bot ausfällt, nicht der normale Ausstieg |
+| 84 | Notabschaltung von außen (Kommandozeile, Dashboard) setzt nur den Schalter in der Datenbank. Die Dauerschleife verkauft im nächsten Durchlauf, spätestens nach 15 Sekunden | Nur ein Prozess handelt. Kein zweiter Prozess, der gleichzeitig Orders sendet |
+| 85 | Verbindungsstatus getrennt nach Datenquelle und Börsenkonto | Ein gelungener Kontoabgleich darf einen Ausfall der Kursdaten nicht überdecken |
+| 86 | Abgleich Paper gegen Backtest läuft einmal täglich in der Dauerschleife | Bauplan 5.6: Abweichungen ab 2 Prozentpunkten werden gemeldet |
+| 87 | Betrieb als Docker-Container mit einem Volume für die Datenbank, Bot und Wächter als getrennte Dienste | Passt zu Coolify. Der Wächter überlebt einen Absturz des Bots |
