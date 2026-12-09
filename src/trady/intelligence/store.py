@@ -6,7 +6,7 @@ from trady.core.db import Connection
 from typing import Iterable
 
 from trady.core.models import Candle
-from trady.intelligence.holdout import HoldoutError, HoldoutGrant, locked_from, log_access
+from trady.intelligence.holdout import HoldoutError, HoldoutGrant, locked_from, log_access, use_exam_grant
 
 FULL_ACCESS = ("trading", "ingest")     # Handelsprozess und Daten-Download brauchen die juengsten Kerzen
 
@@ -25,13 +25,16 @@ class CandleStore:
         self.conn = conn
         self.full_access = full_access
 
-    def _check_lock(self, exchange: str, market: str, timeframe: str, end: int | None, grant: HoldoutGrant | None) -> None:
+    def _check_lock(self, exchange: str, market: str, timeframe: str, end: int | None, grant: HoldoutGrant | None,
+                    internal: bool = False) -> None:
         if self.full_access is not None:
             return
         limit = locked_from(self.conn)
         detail = f"{exchange} {market} {timeframe} bis {end}"
         if isinstance(grant, HoldoutGrant):
             if grant.covers(exchange, market):
+                if limit is not None and (end is None or end > limit):       # nur ein Zugriff auf gesperrte Kerzen zaehlt
+                    use_exam_grant(self.conn, grant, detail, internal=internal)
                 return
             log_access(self.conn, "research", False, f"{detail}: Freigabe {grant.access_id} gilt nicht fuer diesen Markt")
             raise HoldoutError(f"Die Freigabe gilt nicht fuer {exchange} {market}.")
@@ -56,9 +59,14 @@ class CandleStore:
         return len(rows)
 
     def load(self, exchange: str, market: str, timeframe: str,
-             start: int | None = None, end: int | None = None, *, grant: HoldoutGrant | None = None) -> list[Candle]:
-        """Kerzen mit ``start <= ts < end``, aufsteigend."""
-        self._check_lock(exchange, market, timeframe, end, grant)
+             start: int | None = None, end: int | None = None, *, grant: HoldoutGrant | None = None,
+             _exam_internal: bool = False) -> list[Candle]:
+        """Kerzen mit ``start <= ts < end``, aufsteigend.
+
+        Gesperrte Kerzen gibt es mit der Freigabe einer Pruefung nur fuer ``load_dataset`` (``_exam_internal``):
+        es prueft die Daten, verbraucht den Versuch und gibt sie dann heraus. Direktes Lesen wird abgelehnt.
+        """
+        self._check_lock(exchange, market, timeframe, end, grant, _exam_internal)
         sql = "SELECT ts, open, high, low, close, volume FROM candles WHERE exchange = ? AND market = ? AND timeframe = ?"
         args: list = [exchange, market, timeframe]
         if start is not None:

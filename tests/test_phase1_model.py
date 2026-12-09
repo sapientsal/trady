@@ -164,7 +164,10 @@ def test_only_exam_and_rerun_get_a_grant(conn):
     with pytest.raises(HoldoutError, match="braucht die Strategie"):
         guard.grant("exam", "ohne Strategie")
     grant = guard.grant("exam", "Pruefung", strategy="sma_trend", exchange="x", markets=["BTC/EUR"])
-    assert CandleStore(conn).load("x", "BTC/EUR", "1d", grant=grant)[-1].ts == T0 + 399 * DAY
+    with pytest.raises(HoldoutError, match="nur ueber load_dataset"):           # direkt lesen geht auch mit Freigabe nicht
+        CandleStore(conn).load("x", "BTC/EUR", "1d", grant=grant)
+    assert log(conn)[-1][:2] == ("exam", False)
+    assert CandleStore(conn).load("x", "BTC/EUR", "1d", grant=grant, _exam_internal=True)[-1].ts == T0 + 399 * DAY
     # eine nachgemachte Freigabe (kein HoldoutGrant) zaehlt nicht
     with pytest.raises(HoldoutError):
         CandleStore(conn).load("x", "BTC/EUR", "1d", grant=("exam", 1))
@@ -232,6 +235,11 @@ def test_only_one_open_exam_grant_per_strategy(conn):
     again = guard.grant("exam", "dritte", strategy="s1", exchange="x", markets=["BTC/EUR"])
     with pytest.raises(HoldoutError, match="gilt nicht"):
         CandleStore(conn).load("x", "ETH/EUR", "1d", grant=again)
+    with pytest.raises(HoldoutError, match="nur ueber load_dataset"):         # auch der eigene Markt: nicht direkt
+        CandleStore(conn).load("x", "BTC/EUR", "1d", grant=again)
+    guard.release(again, "zurueck")
+    with pytest.raises(ValueError, match="bereits zurueckgegeben"):
+        guard.release(again, "nochmal")
 
 
 def test_holdout_tables_are_append_only(conn):

@@ -13,7 +13,7 @@ from dataclasses import dataclass
 
 from trady.core.db import Connection, now_ms
 from trady.core.models import Candle, timeframe_ms
-from trady.intelligence.holdout import HoldoutError, HoldoutGrant, locked_from, log_access
+from trady.intelligence.holdout import HoldoutError, HoldoutGrant, locked_from, log_access, use_exam_grant
 
 LEVELS = ("venue", "research", "synthetic")
 SYNTHETIC = "synthetic"
@@ -89,7 +89,9 @@ def thaw(conn: Connection, dataset_id: int, *, grant: HoldoutGrant | None = None
         raise KeyError(f"Datensatz {dataset_id} gibt es nicht")
     meta = Frozen(dataset_id, row[0], row[1], row[2], row[3], int(row[4]), int(row[5]), int(row[6]), int(row[7]), row[8])
     limit = locked_from(conn)
-    covered = isinstance(grant, HoldoutGrant) and grant.covers(meta.exchange, meta.market)
+    covered = isinstance(grant, HoldoutGrant) and grant.covers_dataset(dataset_id, meta.exchange, meta.market)
+    if limit is not None and meta.end > limit and covered and grant.purpose == "exam":
+        use_exam_grant(conn, grant, f"Datensatz {dataset_id}", internal=False)
     if limit is not None and meta.end > limit and not covered:
         log_access(conn, "research", False, f"Datensatz {dataset_id} ({meta.market}) reicht bis {meta.end}: gesperrt ab {limit}")
         raise HoldoutError(f"Datensatz {dataset_id} enthaelt Kerzen aus dem unberuehrten Datensatz und ist gesperrt.")

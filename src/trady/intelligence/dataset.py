@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from trady.intelligence.quality import QualityReport, check_candles, fill_small_gaps
 from trady.intelligence.store import CandleStore
 from trady.intelligence.holdout import HoldoutError, HoldoutGrant, HoldoutGuard, locked_from, months_before  # noqa: F401  (hier weiter importierbar)
+from trady.core.costs import FxSeries
 from trady.core.models import Candle, iso, timeframe_ms
 
 
@@ -40,6 +41,7 @@ class Dataset:
     reports: dict[str, QualityReport] = field(default_factory=dict)
     filled: dict[str, int] = field(default_factory=dict)   # je Markt: als "kein Handel" aufgefuellte Kerzen
     grant: HoldoutGrant | None = field(default=None, repr=False, compare=False)   # nur bei segment='holdout'
+    fx_candles: list[Candle] | None = field(default=None, repr=False, compare=False)   # Euro-Kurs der Pruefung
 
     @property
     def markets(self) -> list[str]:
@@ -77,15 +79,18 @@ def load_dataset(
     max_gap_bars: int = 3,
     quality_kwargs: dict | None = None,
     claim: bool = True,
-    also: list[str] | None = None,
+    fx_market: str | None = None,
 ) -> Dataset:
     """Laedt geprueften Datensatz. ``segment='holdout'`` verbraucht den unberuehrten Datensatz.
 
     ``warmup_bars``: so viele Kerzen VOR dem unberuehrten Abschnitt werden mitgeladen,
     damit Indikatoren Vorlauf haben. Gemessen wird erst ab der Grenze.
-    ``claim=False``: der Aufrufer verbraucht (``guard.claim``) oder gibt zurueck (``guard.release``) selbst; bis dahin
-    bekommt die Strategie keine zweite Freigabe. ``also``: weitere Maerkte, fuer die die Freigabe gilt (Euro-Kurs).
+    ``fx_market``: Markt fuer den Euro-Kurs (z. B. ``USDC/EUR``). Er wird mit derselben Freigabe geladen und muss
+    den Zeitraum decken; sonst findet die Pruefung nicht statt und der Versuch bleibt erhalten.
+    Laden ohne Verbrauchen (``claim=False``) gibt es nicht: wer den unberuehrten Datensatz bekommt, hat ihn verbraucht.
     """
+    if not claim:
+        raise HoldoutError("Der unberuehrte Datensatz laesst sich nicht laden, ohne den Versuch zu verbrauchen.")
     if segment not in ("dev", "holdout"):
         raise ValueError("segment muss 'dev' oder 'holdout' sein")
     step = timeframe_ms(timeframe)
@@ -109,7 +114,7 @@ def load_dataset(
             raise HoldoutError("Der unberuehrte Datensatz braucht Strategie und Variante (wird protokolliert)")
         # schon verbraucht: gar nicht erst laden (die Freigabe prueft das, die Ablehnung wird protokolliert)
         grant = guard.grant("exam", f"{strategy} [{variant_key}] {exchange} {','.join(markets)} {timeframe}", strategy=strategy,
-                            exchange=exchange, markets=[*markets, *(also or [])])
+                            exchange=exchange, markets=[*markets, *([fx_market] if fx_market else [])])
         lo, hi = h_start - warmup_bars * step, h_end
     else:
         grant = None
@@ -121,7 +126,7 @@ def load_dataset(
     reports: dict[str, QualityReport] = {}
     filled: dict[str, int] = {}
     for market in markets:
-        raw = store.load(exchange, market, timeframe, lo, hi, grant=grant)
+        raw = store.load(exchange, market, timeframe, lo, hi, grant=grant, _exam_internal=True)
         candles, n_filled = fill_small_gaps(raw, timeframe, max_gap_bars)
         kwargs = dict(quality_kwargs or {})
         kwargs.setdefault("max_gap_bars", 0)  # nach dem Fuellen darf keine Luecke mehr offen sein
@@ -140,8 +145,20 @@ def load_dataset(
                 guard.release(grant, f"Datenpruefung {market} nicht bestanden")
             raise DataQualityError(f"Datenpruefung fehlgeschlagen, kein Backtest:\n{rep.summary()}{hint}")
         data[market], reports[market], filled[market] = candles, rep, n_filled
-    if segment == "holdout" and claim:
-        # Verbraucht wird erst jetzt: die Daten sind geladen und geprueft, die Auswertung findet wirklich statt.
-        # Scheitert vorher die Datenpruefung, bleibt der einmalige Versuch erhalten.
+    fx_candles = None
+    if segment == "holdout":
+        if fx_market is not None:
+            fx_candles = store.load(exchange, fx_market, timeframe, None, hi, grant=grant, _exam_internal=True)
+            try:
+                if not fx_candles:
+                    raise ValueError(f"Kein Euro-Kurs {fx_market} gespeichert")
+                first = min(c[0].ts for c in data.values())
+                last = max(c[-1].ts for c in data.values()) + step
+                FxSeries(fx_candles, timeframe, market=fx_market).require_coverage(first, last)
+            except ValueError as exc:
+                guard.release(grant, f"Euro-Kurs nicht brauchbar: {exc}")
+                raise
+        # Verbraucht wird erst jetzt: Kerzen und Euro-Kurs sind geladen und geprueft, die Auswertung findet wirklich
+        # statt. Scheitert vorher eine Pruefung, bleibt der einmalige Versuch erhalten (mit Grund im Protokoll).
         guard.claim(strategy, variant_key)
-    return Dataset(exchange, timeframe, data, segment, reports, filled, grant)
+    return Dataset(exchange, timeframe, data, segment, reports, filled, grant, fx_candles)

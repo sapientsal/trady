@@ -107,7 +107,8 @@ def test_frozen_dataset_in_locked_range_needs_a_grant(conn):
     with pytest.raises(HoldoutError, match="gesperrt"):
         thaw(conn, inside.id)
     assert conn.execute("SELECT allowed FROM holdout_access_log ORDER BY id DESC LIMIT 1").fetchone()[0] is False
-    assert len(thaw(conn, inside.id, grant=guard.grant("exam", "test", strategy="s", exchange="x", markets=["BTC/EUR"]))[1]) == 400
+    with pytest.raises(HoldoutError, match="nur ueber load_dataset"):       # die Freigabe einer Pruefung oeffnet keine Ablage
+        thaw(conn, inside.id, grant=guard.grant("exam", "test", strategy="s", exchange="x", markets=["BTC/EUR"]))
 
 
 # --- Datenebenen --------------------------------------------------------------
