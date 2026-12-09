@@ -253,8 +253,8 @@ def test_strategy_with_real_edge_meets_one_to_eight_and_becomes_challenger_after
 
     # Abschlusspruefung: genau einmal, Ergebnis im Register
     ev, outcome = run_exam(conn, research, guard, v, COSTS, ctx=CTX, cfg=CFG)
-    assert outcome["divisor"] == 1 and outcome["alpha"] == pytest.approx(0.05)
-    assert outcome["passed"] and outcome["lower_bound"] > 0
+    assert outcome["divisor"] == 1 and outcome["quantile"] == pytest.approx(0.05)
+    assert outcome["passed"] and outcome["net_return"] > 0 and outcome["net_return"] >= outcome["lower_bound"]
     with pytest.raises(RegistryError, match="schon abgelegt"):
         run_exam(conn, research, guard, v, COSTS, ctx=CTX, cfg=CFG)
     assert guard.exams_so_far() == 1
@@ -361,11 +361,9 @@ def test_failed_exam_retires_the_version_and_blocks_everything_after(conn, clean
     twin = registry.register_version(conn, evaluate_strategy(conn, lambda: cls(MARKETS), data.slice(None, data.end - 30 * DAY),
                                                              COSTS, ctx=CTX).run_id)
     assert twin.exam_key == v.exam_key
-    # strengere Schwelle, die niemand besteht
-    impossible = GateConfig(bootstrap_draws=200, exam_alpha=1e-9)
-    monkeypatch.setattr(gates.stats, "block_bootstrap",
-                        lambda days, block, **kw: type("B", (), {"lower": -0.01, "to_dict": lambda self: {"lower": -0.01}})())
-    ev, outcome = run_exam(conn, research, guard, v, COSTS, ctx=CTX, cfg=impossible)
+    # Erwartung, die niemand erfuellt: das 5. Perzentil liegt bei +1000 %
+    monkeypatch.setattr(gates.stats, "expected_quantile", lambda *a, **kw: 10.0)
+    ev, outcome = run_exam(conn, research, guard, v, COSTS, ctx=CTX, cfg=CFG)
     assert not outcome["passed"]
     assert registry.status(conn, v.id) == "retired" and registry.status(conn, twin.id) == "retired"
     assert registry.history(conn, v.id)[-1]["reason"] == "Abschlusspruefung nicht bestanden"
@@ -376,18 +374,20 @@ def test_failed_exam_retires_the_version_and_blocks_everything_after(conn, clean
             call()
 
 
-def test_exam_threshold_is_divided_by_the_number_of_exams(conn, clean_git):
+def test_exam_threshold_is_not_divided_by_the_number_of_exams(conn, clean_git):
+    """BAUPLAN-AENDERUNGEN 09.12.2026: die Abschlusspruefung ist eine Konsistenzpruefung. Die Zahl der Pruefungen auf
+    dem Datensatz wird festgehalten, teilt aber keine Schwelle mehr."""
     guard, research, data, v = setup(conn)
     gate(conn, v, data, guard, llm=NO_OBJECTION)
     # eine fremde Pruefung auf demselben Datensatz verbraucht einen der fuenf Versuche
     from trady.research.runner import final_exam
     final_exam(conn, research, guard, "bitvavo", get_strategy("sma_trend"), ["BTC/EUR"], {"fast": 10, "slow": 40}, "1d", COSTS, ctx=CTX)
     ev, outcome = run_exam(conn, research, guard, v, COSTS, ctx=CTX, cfg=CFG)
-    assert outcome["divisor"] == 2 and outcome["alpha"] == pytest.approx(0.025)
+    assert outcome["divisor"] == 2 and outcome["quantile"] == pytest.approx(0.05)
     row = conn.execute("SELECT divisor, alpha, passed, run_id FROM exam_results WHERE exam_key = ?", (v.exam_key,)).fetchone()
-    assert (int(row[0]), float(row[1]), int(row[3])) == (2, 0.025, ev.run_id)
-    level = json.loads(conn.execute("SELECT detail_json FROM exam_results").fetchone()[0])["bootstrap"]["level"]
-    assert level == pytest.approx(0.95)
+    assert (int(row[0]), float(row[1]), int(row[3])) == (2, 0.05, ev.run_id)
+    detail = json.loads(conn.execute("SELECT detail_json FROM exam_results").fetchone()[0])
+    assert detail["rule"] == "Konsistenz" and "bootstrap" not in detail
 
 
 def test_technical_error_after_consuming_the_exam_counts_as_failed(conn, clean_git, monkeypatch):

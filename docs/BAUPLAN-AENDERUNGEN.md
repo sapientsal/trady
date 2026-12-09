@@ -15,6 +15,10 @@ Abweichungen werden vorgeschlagen und erst nach Zustimmung umgesetzt.
 | 09.12.2026 | **Server früher, zunächst nur für Daten:** Aufzeichnung von Spread, Orderbuchtiefe und Kerzen sowie Ablage der Datensätze (Bitvavo, Kraken) laufen auf dem Server, bevor Phase 4 beginnt. Ohne Handel, ohne Börsenschlüssel | Die Woche Spread-Messung braucht einen Dauerprozess; die Daten sollen nicht nur in einer Sitzung liegen | Etappenbericht Phase 1; Vorgabe des Nutzers vom 09.12.2026 | gilt |
 | 09.12.2026 | **Bis 7 Tage Spread gemessen sind:** Backtests rechnen mit vorsichtig geschätztem Spread und weisen jedes Ergebnis zusätzlich mit doppeltem Spread aus. Kein Lauf zählt als Handelsplatz-Validierung. Die Marktwahl (Swing auf Euro, Day Trading auf USDC) bleibt vorläufig | Messung fehlt noch | Vorgabe des Nutzers vom 09.12.2026; DECISIONS #203 | gilt |
 | 09.12.2026 | **Bitvavo-Gebühren:** Die Werte aus Bauplan J wurden vom Nutzer am 09.12.2026 an der offiziellen Gebührenseite geprüft und gelten als Kostenmodell | Die Gebührenseite war aus der Arbeitsumgebung nicht erreichbar | Mitteilung des Nutzers vom 09.12.2026 | gilt |
+| 09.12.2026 | **Abschlussprüfung als Konsistenzprüfung (Bauplan F):** Die Abschlussprüfung auf dem unberührten Datensatz ist kein eigener Signifikanztest. Bestanden, wenn das Nettoergebnis nach Kosten über null liegt UND nicht unter dem 5. Perzentil der Verteilung, die aus der Validation für diesen Zeitraum zu erwarten war. Die strengen Schwellen (Bootstrap, Deflated Sharpe, Zufallsvergleich) gelten weiter nur in der Validation. „Sicherheitsniveau durch Zahl der Prüfungen teilen“ entfällt für die Abschlussprüfung; die Grenze von 5 Prüfungen je Datensatz und der Versuchszähler bleiben | Rechnung: 6 Monate reichen statistisch nicht, um allein Sicherheit zu zeigen (eine Strategie mit wahrer Sharpe Ratio 1,5 bestünde die strenge Lesart nur in etwa 28 % der Fälle) | Vorschlag unten; Entscheidung des Nutzers vom 09.12.2026 | gilt |
+| 09.12.2026 | **Kriterium 7 (Robustheit) um verschobenen Starttag ergänzt:** Das Ergebnis muss positiv bleiben, wenn der Beginn der Daten um 1 bis 6 Kerzen verschoben wird. Der Test zählt nicht als neuer Versuch. Alle anderen Freigabekriterien bleiben unverändert | Testergebnis: `momentum_rotation` ergibt je nach Starttag −34,9 % bis +657,1 % | `docs/PHASE2-ERGEBNISSE.md`; Entscheidung des Nutzers vom 09.12.2026 | gilt |
+| 09.12.2026 | **Day Trading pausiert:** Die vier Day-Trading-Strategien sind Retired, der Day-Trading-Topf im Portfolio Manager ist 0, keine Day-Trading-spezifische Arbeit in Phase 3. Die Aufzeichnung von Spread und Tiefe der USDC-Paare läuft weiter, sobald der Server steht. Neue Day-Trading-Ideen nur über die Research-Funktion mit Versuchsbudget | Ergebnis Phase 2: alle vier verlieren nach Kosten auf USDC; auf Euro-Paaren ist die Kostenregel praktisch nicht erfüllbar | `docs/PHASE2-ERGEBNISSE.md`; Entscheidung des Nutzers vom 09.12.2026 | gilt |
+| 09.12.2026 | **`momentum_rotation` Retired** wegen Abhängigkeit vom Starttag | wie oben | wie oben | gilt |
 
 ## Offene Vorschläge
 
@@ -23,7 +27,7 @@ Keine offenen Vorschläge.
 Die Prüfung von Phase 0 (`REVIEW.md`, `REVIEW-NACHPRUEFUNG.md`) hat keine Änderung am Bauplan nötig
 gemacht. Was aus der Prüfung bewusst in spätere Phasen gehört, steht in `docs/OFFENE-PUNKTE.md`.
 
-## 09.12.2026: Vorschlag (nicht umgesetzt): Maßstab der Abschlussprüfung
+## 09.12.2026: Vorschlag (angenommen am 09.12.2026, in der Fassung des Nutzers, siehe Tabelle): Maßstab der Abschlussprüfung
 
 **Anlass.** Der Bauplan (F) verlangt „Abschlussprüfung bestanden“ und „Das Sicherheitsniveau wird durch die
 Zahl bisheriger Prüfungen geteilt“, nennt aber nicht, was „bestanden“ heißt.
@@ -45,7 +49,7 @@ gute Swing-Strategie fiele also meist durch und wäre danach Retired.
 
 Bis zur ersten Prüfung vergeht ohnehin Zeit: Punkt 8 (gemessener Spread) ist vorher nicht erfüllbar.
 
-## 09.12.2026: Vorschlag (nicht umgesetzt): Robustheit gegen verschobenen Starttag
+## 09.12.2026: Vorschlag (angenommen am 09.12.2026, siehe Tabelle): Robustheit gegen verschobenen Starttag
 
 **Anlass (Testergebnis).** `momentum_rotation` schichtet alle 7 Tage um. Auf den Kraken-Daten ergibt derselbe Lauf
 je nach Starttag zwischen −34,9 % und +657,1 % (Start 13. bis 18.01.2018, Tabelle in `docs/PHASE2-ERGEBNISSE.md`).

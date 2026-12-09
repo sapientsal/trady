@@ -349,3 +349,16 @@ Ab hier gilt die V1.1-Ergänzung des Bauplans. Frühere Entscheidungen, die ihr 
   Protokoll gebucht; ein Abbruch gibt sie nicht zurück. „ANSEHEN“ ist nur ein Hinweis (ungesehen und bei doppelten
   Kosten positiv, kein Alarm, besser als die Messlatte), keine Freigabe. Im Prozess läuft nur der Bereich Swing;
   Day Trading von Hand, weil der Prozess nur die Märkte des Paper-Betriebs lädt.
+
+## 227. Abschlussprüfung als Konsistenzprüfung, Starttag in Kriterium 7 (09.12.2026, Entscheidung des Nutzers)
+
+- Die Erwartung kommt aus den Tagesergebnissen der ungesehenen Walk-Forward-Abschnitte des letzten Prüfprogramms
+  der Version (Forschungsdaten). Sie stehen im Prüfprogramm (`gate_runs.summary_json`, `oos_daily_returns`). Daraus
+  wird per Block-Bootstrap (gleiche Blocklänge wie in Kriterium 3, fester Seed) die Verteilung der Nettorendite über
+  genau so viele Tage gezogen, wie die Prüfung hat; das 5. Perzentil ist die Untergrenze.
+- Bestanden: Nettoergebnis nach Kosten (Euro) > 0 UND ≥ diese Untergrenze. In `exam_results` steht die Untergrenze in
+  `lower_bound`, das Quantil (0,05) in `alpha`, die laufende Nummer der Prüfung auf dem Datensatz in `divisor`
+  (nur festgehalten, teilt nichts mehr).
+- Fehlen die Tagesergebnisse (Prüfprogramm von vor der Änderung), wird die Prüfung vor dem Verbrauch abgelehnt.
+- Kriterium 7: je ein Backtest mit um 1 bis 6 Kerzen später beginnenden Daten (`[gates] start_shifts`), alle müssen
+  positiv sein. Reine Backtests, kein Eintrag im Versuchszähler.

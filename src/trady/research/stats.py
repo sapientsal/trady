@@ -167,6 +167,39 @@ def block_bootstrap(returns: Sequence[float], block_days: int, *, level: float =
                      level=level, block_days=block, draws=draws, seed=seed, n_days=n)
 
 
+def expected_quantile(returns: Sequence[float], horizon_days: int, block_days: int, *, q: float = 0.05,
+                      draws: int = BOOTSTRAP_DRAWS, seed: int = SEED) -> float:
+    """``q``-Quantil der Nettorendite ueber ``horizon_days`` Tage, wie sie die Tagesergebnisse ``returns`` erwarten
+    lassen: Bloecke von ``block_days`` Tagen werden kreisfoermig gezogen und aneinandergehaengt, bis der Zeitraum
+    voll ist. Grundlage der Abschlusspruefung als Konsistenzpruefung (BAUPLAN-AENDERUNGEN 09.12.2026)."""
+    n = len(returns)
+    if n < 2:
+        raise ValueError("Die Erwartung braucht mindestens zwei Tagesergebnisse")
+    if horizon_days < 1:
+        raise ValueError("Der Zeitraum muss mindestens einen Tag haben")
+    if not 0 < q < 1:
+        raise ValueError("q muss zwischen 0 und 1 liegen")
+    block = max(1, min(int(block_days), n, int(horizon_days)))
+    logs = [math.log(max(1 + r, 1e-12)) for r in returns]
+    prefix = [0.0]
+    for x in logs + logs:
+        prefix.append(prefix[-1] + x)
+    rng = random.Random(seed)
+    full, rest = divmod(int(horizon_days), block)
+    results = []
+    for _ in range(draws):
+        total = 0.0
+        for _ in range(full):
+            s = rng.randrange(n)
+            total += prefix[s + block] - prefix[s]
+        if rest:
+            s = rng.randrange(n)
+            total += prefix[s + rest] - prefix[s]
+        results.append(math.exp(total) - 1)
+    results.sort()
+    return _quantile(results, q)
+
+
 def _quantile(sorted_values: Sequence[float], q: float) -> float:
     if not sorted_values:
         raise ValueError("leer")

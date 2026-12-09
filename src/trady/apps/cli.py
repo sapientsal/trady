@@ -343,9 +343,10 @@ def cmd_final_exam(args, cfg: Config) -> int:
                            initial_capital=cfg.require("backtest.initial_capital_eur"))
     print("ABSCHLUSSPRUEFUNG auf dem unberuehrten Datensatz\n")
     print(ev.render().replace("BESTANDEN (vorlaeufig, Walk-Forward steht aus)", "siehe unten"))
-    lower = "nicht berechenbar" if outcome["lower_bound"] is None else f"{outcome['lower_bound']:.1%}"
-    print(f"\n{outcome['divisor']}. Pruefung auf diesem Datensatz, Irrtumsschwelle {outcome['alpha']:.3%}. "
-          f"Untere Grenze der Nettorendite: {lower}.")
+    floor = "nicht berechenbar" if outcome["lower_bound"] is None else f"{outcome['lower_bound']:.1%}"
+    print(f"\n{outcome['divisor']}. Pruefung auf diesem Datensatz (Konsistenzpruefung). Nettoergebnis nach Kosten "
+          f"{outcome['net_return']:.1%}; noetig: ueber 0 und nicht unter {floor} "
+          f"({outcome['quantile']:.0%}-Perzentil der Erwartung aus der Validation fuer diesen Zeitraum).")
     print("ERGEBNIS: BESTANDEN" if outcome["passed"] else "ERGEBNIS: NICHT BESTANDEN. Die Version ist Retired.")
     _holdout_note(guard, used=True)
     return 0 if outcome["passed"] else 1

@@ -64,7 +64,8 @@ similar_return = 0.9             # "aehnliche Rendite": mindestens 90 % der Mess
 clearly_lower_drawdown = 0.7     # "deutlich geringerer Drawdown": hoechstens 70 % der Messlatte
 param_shift = 0.2
 seed = 20261209
-exam_alpha = 0.05                # Irrtumsschwelle der Abschlusspruefung, wird durch die Zahl der Pruefungen geteilt
+exam_quantile = 0.05             # Abschlusspruefung (Konsistenz): Nettoergebnis > 0 und nicht unter dem 5. Perzentil der Erwartung
+start_shifts = 6                 # Kriterium 7: Ergebnis bleibt positiv bei um 1 bis 6 Kerzen verschobenem Beginn
 paper_weeks_without_exam = 12
 
 [suspicion]

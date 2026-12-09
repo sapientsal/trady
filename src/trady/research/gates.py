@@ -79,7 +79,8 @@ class GateConfig:
     clearly_lower_drawdown: float = 0.7
     param_shift: float = 0.2
     seed: int = stats.SEED
-    exam_alpha: float = 0.05
+    exam_quantile: float = 0.05      # Abschlusspruefung: nicht unter diesem Quantil der Erwartung aus der Validation
+    start_shifts: int = 6            # Kriterium 7: Beginn der Daten um 1 bis so viele Kerzen verschieben
     paper_weeks_without_exam: int = 12
 
     @classmethod
@@ -342,12 +343,22 @@ def run_gates(
         run = run_backtest(strategy, research, costs, initial_capital=initial_capital, fx=fx,
                            eval_start=research.start + strategy.warmup * step, protective_stop=strategy.stop_distance())
         shifted.append({"params": p, "return": compute_metrics(run).total_return})
+    # Verschobener Beginn der Daten (BAUPLAN-AENDERUNGEN 09.12.2026). Nur Backtests, kein Eintrag im Versuchszaehler.
+    start_shifted = []
+    for k in range(1, cfg.start_shifts + 1):
+        part = research.slice(start=research.start + k * step)
+        strategy = make()
+        run = run_backtest(strategy, part, costs, initial_capital=initial_capital, fx=fx,
+                           eval_start=part.start + strategy.warmup * step, protective_stop=strategy.stop_distance())
+        start_shifted.append({"bars": k, "return": compute_metrics(run).total_return})
     folds_pos = sum(1 for f in wf.folds if f.test.total_return > 0)
     parts = {
         "doppelte Kosten nicht negativ": wf.stressed.total_return >= 0,
         f"ohne die besten 5 % der Trades ({dropped}) nicht negativ": bool(result.trades) and rest >= ZERO,
         f"positiv bei um {cfg.param_shift:.0%} verschobenen Parametern": bool(shifted) and all(s["return"] > 0 for s in shifted),
         "Mehrheit der Walk-Forward-Fenster positiv": folds_pos * 2 > len(wf.folds),
+        f"positiv bei um 1 bis {cfg.start_shifts} Kerzen verschobenem Beginn":
+            bool(start_shifted) and all(s["return"] > 0 for s in start_shifted),
     }
     if not params or not stats.shifted_params({k: v for k, v in params.items() if k != "order_type"}, cfg.param_shift):
         parts[f"positiv bei um {cfg.param_shift:.0%} verschobenen Parametern"] = full.metrics.total_return > 0
@@ -356,7 +367,8 @@ def run_gates(
         + f" (doppelte Kosten {wf.stressed.total_return:.1%}, Rest ohne Beste {rest:.2f}, Fenster {folds_pos}/{len(wf.folds)})",
         {"stressed_return": wf.stressed.total_return, "double_spread_return": wf.spread_stress.total_return,
          "pnl_without_best": str(rest), "dropped": dropped, "shifted": shifted, "skipped": skipped,
-         "folds_positive": folds_pos, "folds": len(wf.folds), "eval_start": eval_start}))
+         "folds_positive": folds_pos, "folds": len(wf.folds), "eval_start": eval_start,
+         "start_shifted": start_shifted}))
 
     # 8) Handelsmarkt
     venue_run_id = None
@@ -408,6 +420,7 @@ def run_gates(
     report = GateReport(version, criteria, research_run_id=wf.run_id, venue_run_id=venue_run_id)
     report.gate_run_id = _store(conn, report, {"bootstrap": cfg.seed, "random": cfg.seed, "controls": controls.seeds},
                                 {"gap_bars": gap, "block_days": block, "grid": grid, "train_bars": train_bars,
+                                 "oos_daily_returns": [repr(d) for d in days],
                                  "test_bars": test_bars, "full_run": full.run_id, "oos_from": oos_start, "oos_to": oos_end})
     _advance(conn, version.id, report)
     return report
@@ -538,10 +551,12 @@ def run_exam(
     cls, params, wrap, order_type = _parts(version)
     if order_type != "market":
         params = {**params, "order_type": order_type}
-    divisor = guard.significance_divisor()
-    alpha = cfg.exam_alpha / divisor
+    # Erwartung aus der Validation: Tagesergebnisse der ungesehenen Abschnitte des letzten Pruefprogramms.
+    # Wird VOR dem Verbrauch gelesen: fehlt sie, findet die Pruefung nicht statt und der Versuch bleibt erhalten.
+    expected = _validation_expectation(conn, version)
+    divisor = guard.significance_divisor()      # wievielte Pruefung auf diesem Datensatz (nur festgehalten)
     key = exam_name(version)
-    common = dict(set_id=holdout.id, divisor=divisor, alpha=alpha)
+    common = dict(set_id=holdout.id, divisor=divisor, alpha=cfg.exam_quantile)
     own = cls(list(version.markets), **params)
     _same_code(wrap(own) if wrap else own, version)
     try:
@@ -556,18 +571,38 @@ def run_exam(
             registry.record_exam(conn, version, run_id=None, lower_bound=None, net_return=None, passed=False,
                                  detail={"fehler": f"{type(exc).__name__}: {exc}"}, **common)
         raise
+    # Konsistenzpruefung (BAUPLAN-AENDERUNGEN 09.12.2026): kein eigener Signifikanztest. Bestanden, wenn das
+    # Nettoergebnis nach Kosten ueber null liegt UND nicht unter dem 5. Perzentil dessen, was die Validation fuer
+    # einen Zeitraum dieser Laenge erwarten liess.
     days = stats.daily_returns(ev.result)
-    block = block_days(stats.longest_holding_days(ev.result.trades), version.area, cfg)
-    detail: dict[str, Any] = {"n_days": len(days), "trades": len(ev.result.trades), "markets": markets}
-    lower = None
-    if len(days) >= 2:
-        boot = stats.block_bootstrap(days, block, level=1 - 2 * alpha, draws=cfg.bootstrap_draws, seed=cfg.seed)
-        lower = boot.lower
-        detail["bootstrap"] = boot.to_dict()
-    passed = lower is not None and lower > 0
-    registry.record_exam(conn, version, run_id=ev.run_id, lower_bound=lower, net_return=ev.metrics.total_return,
+    net = ev.metrics.total_return
+    detail: dict[str, Any] = {"n_days": len(days), "trades": len(ev.result.trades), "markets": markets,
+                              "rule": "Konsistenz", "gate_run": expected["gate_run"], "block_days": expected["block_days"],
+                              "validation_days": len(expected["returns"])}
+    floor = None
+    if days:
+        floor = stats.expected_quantile(expected["returns"], len(days), expected["block_days"], q=cfg.exam_quantile,
+                                        draws=cfg.bootstrap_draws, seed=cfg.seed)
+    passed = floor is not None and net > 0 and net >= floor
+    detail["expected_quantile"] = floor
+    registry.record_exam(conn, version, run_id=ev.run_id, lower_bound=floor, net_return=net,
                          passed=passed, detail=detail, **common)
-    return ev, {"passed": passed, "lower_bound": lower, "alpha": alpha, "divisor": divisor}
+    return ev, {"passed": passed, "lower_bound": floor, "net_return": net, "quantile": cfg.exam_quantile,
+                "divisor": divisor}
+
+
+def _validation_expectation(conn: Connection, version: registry.Version) -> dict[str, Any]:
+    """Tagesergebnisse der ungesehenen Abschnitte aus dem letzten Pruefprogramm der Version."""
+    gate = registry.latest_gate_run(conn, version.id)
+    if gate is None:
+        raise registry.RegistryError("Fuer diese Version ist noch kein Pruefprogramm gelaufen")
+    summary = json.loads(conn.execute("SELECT summary_json FROM gate_runs WHERE id = ?", (gate[0],)).fetchone()[0])
+    raw = summary.get("oos_daily_returns")
+    if not raw or len(raw) < 2 or not summary.get("block_days"):
+        raise registry.RegistryError("Das letzte Pruefprogramm enthaelt keine Tagesergebnisse der Validation (aelterer "
+                                     "Stand). Erst 'trady validate' neu laufen lassen; der Versuch bleibt erhalten.")
+    return {"returns": [float(x) for x in raw], "block_days": int(summary["block_days"]),
+            "gate_run": summary.get("derived_from", gate[0])}
 
 
 def _same_code(strategy: Strategy, version: registry.Version) -> None:
