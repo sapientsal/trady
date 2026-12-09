@@ -12,3 +12,39 @@ Entscheidungen in [DECISIONS.md](DECISIONS.md).
 pip install -e ".[dev]"
 python -m pytest
 ```
+
+## Benutzen
+
+```bash
+trady strategies                 # Steckbriefe aller Strategien
+trady download                   # 5 Jahre Kerzen von Bitvavo laden und prüfen (öffentlich, kein Schlüssel)
+trady backtest sma_trend         # Prüflauf auf den Entwicklungsdaten, Euro-Paare
+trady backtest breakout --quote USDC -p entry_lookback=30
+trady record-spread --minutes 10080   # eine Woche Spread aufzeichnen (USDC gegen Euro)
+trady spread-report
+```
+
+Ohne Netzzugang lässt sich die ganze Kette mit Testdaten durchspielen. Sie liegen
+in einer eigenen Datenbank und sind in jeder Ausgabe als Testdaten markiert:
+
+```bash
+trady --synthetic download
+trady --synthetic backtest sma_trend
+```
+
+## Aufbau
+
+| Pfad | Inhalt |
+|---|---|
+| `src/trady/db.py` | Datenbank, Konto-ID in allen fachlichen Tabellen, unveränderbares Protokoll |
+| `src/trady/data/` | Datenquellen, Download, Datenprüfung, unberührter Datensatz, Spread-Messung |
+| `src/trady/strategies/` | Strategien als Plugins (Daten rein, Signal raus) |
+| `src/trady/backtest/` | Engine, Kosten, Kennzahlen, Marktphasen, Misstrauens-Alarm, Prüflauf |
+| `config/default.toml` | Annahmen und Schwellen. Eigene Werte in `config/local.toml` |
+
+## Sicherheitsregeln
+
+- Die letzten 6 Monate der Historie sind gesperrt. Sie lassen sich je Strategie genau einmal laden.
+- Jeder Prüflauf zählt als Versuch. Mit jedem Versuch steigt die Hürde für ein gutes Ergebnis.
+- Zu gute Ergebnisse werden als „erst prüfen“ markiert, nicht als Gewinner.
+- Schlüssel stehen nur in Umgebungsvariablen (siehe `.env.example`), nie im Repo.
