@@ -8,7 +8,7 @@ oeffentliche Marktdaten, keinen Schluessel.
 from __future__ import annotations
 
 import json
-import sqlite3
+from trady.core.db import Connection
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -38,7 +38,7 @@ class CcxtOrderBook:
                 "asks": [[float(p), float(q)] for p, q, *_ in book["asks"]]}
 
 
-def record_sample(conn: sqlite3.Connection, source: OrderBookSource, market: str, *, depth: int = 25,
+def record_sample(conn: Connection, source: OrderBookSource, market: str, *, depth: int = 25,
                   ts: int | None = None) -> bool:
     """Speichert einen Orderbuch-Schnappschuss. Liefert False bei leerem oder gekreuztem Buch."""
     book = source.fetch_order_book(market, depth)
@@ -89,7 +89,7 @@ class SpreadStats:
         return 2 * (self.taker_fee + self.mean_half_spread_impact)
 
 
-def analyze(conn: sqlite3.Connection, exchange: str, market: str, *, taker_fee: float,
+def analyze(conn: Connection, exchange: str, market: str, *, taker_fee: float,
             order_notional: float = 250.0) -> SpreadStats | None:
     rows = conn.execute(
         "SELECT bid, ask, depth_json FROM spread_samples WHERE exchange = ? AND market = ? ORDER BY ts",

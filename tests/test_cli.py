@@ -7,7 +7,6 @@ from trady.core import db
 
 @pytest.fixture
 def env(tmp_path, monkeypatch):
-    monkeypatch.setenv("TRADY_DB_PATH", str(tmp_path / "trady.sqlite"))
     return tmp_path
 
 
@@ -20,8 +19,6 @@ def test_strategies_command_prints_profiles(capsys):
 def test_synthetic_download_and_backtest(env, capsys):
     assert cli.main(["--synthetic", "download", "--timeframes", "1d", "--quotes", "EUR", "USDC", "--years", "3"]) == 0
     assert "Alle Daten geladen und geprueft." in capsys.readouterr().out
-    # Testdaten landen in einer eigenen Datenbank, nie in der echten
-    assert (env / "synthetic.sqlite").exists() and not (env / "trady.sqlite").exists()
 
     assert cli.main(["--synthetic", "backtest", "sma_trend", "-p", "fast=10", "-p", "slow=40"]) == 0
     out = capsys.readouterr().out
@@ -31,7 +28,7 @@ def test_synthetic_download_and_backtest(env, capsys):
     assert cli.main(["--synthetic", "backtest", "breakout", "--quote", "USDC"]) == 0
     assert "BTC/USDC" in capsys.readouterr().out
 
-    conn = db.connect(env / "synthetic.sqlite")
+    conn = db.connect()
     assert conn.execute("SELECT COUNT(*) FROM experiments").fetchone()[0] == 2
     assert conn.execute("SELECT COUNT(*) FROM holdout_usage").fetchone()[0] == 0
 
@@ -59,7 +56,7 @@ def test_walkforward_and_final_exam_commands(env, capsys):
     exam = ["--synthetic", "final-exam", "sma_trend", "-p", "fast=10", "-p", "slow=30"]
     assert cli.main(exam) == 2                                  # ohne Bestaetigung passiert nichts
     assert "genau einmal" in capsys.readouterr().out
-    conn = db.connect(env / "synthetic.sqlite")
+    conn = db.connect()
     assert conn.execute("SELECT COUNT(*) FROM holdout_usage").fetchone()[0] == 0
 
     assert cli.main(exam + ["--confirm-once"]) == 0
@@ -73,7 +70,7 @@ def test_paper_loop_status_kill_and_resume(env, capsys):
     assert cli.main(["--synthetic", "paper", "--ticks", "2"]) == 0
     out = capsys.readouterr().out
     assert "TESTDATEN" in out and "Modus paper, Kapital 1000.00" in out and "vor 0 s" in out
-    conn = db.connect(env / "synthetic.sqlite")
+    conn = db.connect()
     sleeves = {r["strategy"]: r["cash"] for r in conn.execute("SELECT strategy, cash FROM sleeves")}
     assert len(sleeves) == 8 and sum(sleeves.values()) == pytest.approx(1000.0)
     assert sleeves["sma_trend"] == pytest.approx(700 / 4) and sleeves["vwap_reversion"] == pytest.approx(300 / 4)
@@ -99,7 +96,7 @@ def test_risk_limits_only_change_with_a_human_actor(env, capsys):
     assert "Abgelehnt" in capsys.readouterr().out
     assert cli.main(["--synthetic", "risk", "set", "swing", "max_position_pct", "0.25", "--actor", "admin"]) == 0
     assert "je Trade 25%" in capsys.readouterr().out
-    conn = db.connect(env / "synthetic.sqlite")
+    conn = db.connect()
     assert conn.execute("SELECT actor FROM audit_log WHERE event = 'risk_limit_changed'").fetchone()[0] == "admin"
 
 

@@ -1,5 +1,4 @@
 import json
-import sqlite3
 
 import pytest
 
@@ -149,7 +148,7 @@ def test_trade_journal_and_drift_are_recorded():
     assert entry["pnl_pct"] > 0 and json.loads(entry["agent_opinion_json"]) == {}
     assert journal_stats(conn)["scripted"] == pytest.approx({"trades": 1, "win_rate": 1.0, "pnl": entry["pnl"],
                                                              "avg_pct": entry["pnl_pct"]})
-    with pytest.raises(sqlite3.DatabaseError):
+    with pytest.raises(db.Error):
         conn.execute("UPDATE journal SET pnl = 0")
     signals = conn.execute("SELECT strategy, target_weight, mode FROM signals ORDER BY id").fetchall()
     assert [tuple(s) for s in signals] == [("scripted", 1.0, "paper"), ("scripted", 0.0, "paper")]

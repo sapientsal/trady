@@ -1,423 +1,190 @@
-"""Datenbank (SQLite). Jede fachliche Tabelle traegt eine Konto-ID (Bauplan 2).
+"""Datenbank: PostgreSQL, Schema ueber Alembic (Bauplan V1.1, A).
 
-Das Protokoll (``audit_log``) und das Trade-Tagebuch sind unveraenderbar:
-Trigger verhindern UPDATE und DELETE.
+Jede Tabelle traegt eine Konto-ID. Gemeinsame Daten (Kerzen, Nachrichten)
+gehoeren dem Systemkonto 0. Protokoll, Trades, Tagebuch und Holdout-Nutzung
+sind unveraenderbar: Trigger verhindern UPDATE, DELETE und TRUNCATE.
+
+Jede Umgebung (dev, paper, live) hat ihre eigene Datenbank. Die Datenbank
+merkt sich, zu welcher Umgebung sie gehoert. Passt das nicht zu ``TRADY_ENV``,
+wird die Verbindung abgelehnt.
 """
 
 from __future__ import annotations
 
 import json
-import sqlite3
+import os
+import re
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterable, Sequence
 
-SCHEMA_VERSION = 1
+import psycopg
+
+SCHEMA_HEAD = "0001"            # muss der neuesten Migration entsprechen (Test prueft das)
+SYSTEM_ACCOUNT_ID = 0
 DEFAULT_ACCOUNT_ID = 1
+ENVIRONMENTS = ("dev", "paper", "live")
+MIGRATIONS = Path(__file__).resolve().parent / "migrations"
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS meta (
-    key TEXT PRIMARY KEY,
-    value TEXT NOT NULL
-);
+IntegrityError = psycopg.errors.IntegrityError
+Error = psycopg.Error
 
-CREATE TABLE IF NOT EXISTS accounts (
-    id INTEGER PRIMARY KEY,
-    name TEXT NOT NULL UNIQUE,
-    base_currency TEXT NOT NULL DEFAULT 'EUR',
-    created_ts INTEGER NOT NULL
-);
 
--- Marktdaten gehoeren keinem Konto, sie werden einmal zentral gehalten.
-CREATE TABLE IF NOT EXISTS candles (
-    exchange TEXT NOT NULL,
-    market TEXT NOT NULL,
-    timeframe TEXT NOT NULL,
-    ts INTEGER NOT NULL,
-    open REAL NOT NULL,
-    high REAL NOT NULL,
-    low REAL NOT NULL,
-    close REAL NOT NULL,
-    volume REAL NOT NULL,
-    PRIMARY KEY (exchange, market, timeframe, ts)
-) WITHOUT ROWID;
+class DatabaseError(RuntimeError):
+    """Die Datenbank ist nicht in dem Zustand, den der Bot braucht. Der Bot startet dann nicht."""
 
-CREATE TABLE IF NOT EXISTS data_quality_reports (
-    id INTEGER PRIMARY KEY,
-    exchange TEXT NOT NULL,
-    market TEXT NOT NULL,
-    timeframe TEXT NOT NULL,
-    created_ts INTEGER NOT NULL,
-    ok INTEGER NOT NULL,
-    report_json TEXT NOT NULL
-);
 
-CREATE TABLE IF NOT EXISTS spread_samples (
-    id INTEGER PRIMARY KEY,
-    exchange TEXT NOT NULL,
-    market TEXT NOT NULL,
-    ts INTEGER NOT NULL,
-    bid REAL NOT NULL,
-    ask REAL NOT NULL,
-    depth_json TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_spread_market_ts ON spread_samples (exchange, market, ts);
+class Row(tuple):
+    """Zeile mit Zugriff ueber Position und Spaltenname."""
 
--- Signale entstehen einmal zentral (ohne Konto), die Ausfuehrung laeuft pro Konto.
-CREATE TABLE IF NOT EXISTS signals (
-    id INTEGER PRIMARY KEY,
-    ts INTEGER NOT NULL,
-    strategy TEXT NOT NULL,
-    market TEXT NOT NULL,
-    target_weight REAL NOT NULL,
-    order_type TEXT NOT NULL,
-    limit_price REAL,
-    reason TEXT NOT NULL DEFAULT '',
-    meta_json TEXT NOT NULL DEFAULT '{}',
-    mode TEXT NOT NULL            -- backtest | paper | live
-);
-CREATE INDEX IF NOT EXISTS idx_signals_ts ON signals (ts);
+    __slots__ = ()
+    _names: tuple[str, ...] = ()
+    _index: dict[str, int] = {}
 
-CREATE TABLE IF NOT EXISTS capital_pots (
-    id INTEGER PRIMARY KEY,
-    account_id INTEGER NOT NULL REFERENCES accounts(id),
-    name TEXT NOT NULL,           -- swing | daytrading
-    capital REAL NOT NULL,
-    currency TEXT NOT NULL DEFAULT 'EUR',
-    updated_ts INTEGER NOT NULL,
-    UNIQUE (account_id, name)
-);
+    def __getitem__(self, key):                      # type: ignore[override]
+        if isinstance(key, str):
+            return tuple.__getitem__(self, self._index[key])
+        return tuple.__getitem__(self, key)
 
-CREATE TABLE IF NOT EXISTS risk_limits (
-    id INTEGER PRIMARY KEY,
-    account_id INTEGER NOT NULL REFERENCES accounts(id),
-    pot TEXT NOT NULL,
-    name TEXT NOT NULL,
-    value REAL NOT NULL,
-    updated_ts INTEGER NOT NULL,
-    UNIQUE (account_id, pot, name)
-);
+    def keys(self) -> tuple[str, ...]:
+        return self._names
 
--- Zustand des Risk Managers (Notabschaltung, Tages-Stopps). Ueberlebt Neustarts.
-CREATE TABLE IF NOT EXISTS risk_state (
-    account_id INTEGER NOT NULL REFERENCES accounts(id),
-    key TEXT NOT NULL,
-    value TEXT NOT NULL,
-    updated_ts INTEGER NOT NULL,
-    PRIMARY KEY (account_id, key)
-);
 
-CREATE TABLE IF NOT EXISTS orders (
-    id INTEGER PRIMARY KEY,
-    account_id INTEGER NOT NULL REFERENCES accounts(id),
-    client_order_id TEXT NOT NULL UNIQUE,   -- vom Bot vergeben, verhindert Doppel-Orders
-    signal_id INTEGER REFERENCES signals(id),
-    ts INTEGER NOT NULL,
-    strategy TEXT NOT NULL,
-    market TEXT NOT NULL,
-    side TEXT NOT NULL,
-    order_type TEXT NOT NULL,
-    qty REAL NOT NULL,             -- Stueckzahl (bei Market-Kauf nach Betrag: Schaetzung)
-    notional REAL NOT NULL DEFAULT 0,   -- Market-Kauf: Betrag in Quote-Waehrung
-    limit_price REAL,
-    expected_price REAL,
-    status TEXT NOT NULL,          -- new | filled | partially_filled | missed | rejected | cancelled
-    mode TEXT NOT NULL,            -- backtest | paper | live
-    pot TEXT NOT NULL DEFAULT '',
-    timeframe TEXT NOT NULL DEFAULT '',
-    ttl INTEGER NOT NULL DEFAULT 1,
-    reason TEXT NOT NULL DEFAULT '',
-    exchange_order_id TEXT,
-    error TEXT
-);
-CREATE INDEX IF NOT EXISTS idx_orders_account_ts ON orders (account_id, ts);
+def _row_factory(cursor):
+    names = tuple(c.name for c in cursor.description or ())
+    cls = type("Row", (Row,), {"__slots__": (), "_names": names, "_index": {n: i for i, n in enumerate(names)}})
+    return cls
 
-CREATE TABLE IF NOT EXISTS trades (
-    id INTEGER PRIMARY KEY,
-    account_id INTEGER NOT NULL REFERENCES accounts(id),
-    order_id INTEGER REFERENCES orders(id),
-    ts INTEGER NOT NULL,
-    strategy TEXT NOT NULL,
-    market TEXT NOT NULL,
-    side TEXT NOT NULL,
-    qty REAL NOT NULL,
-    price REAL NOT NULL,
-    expected_price REAL NOT NULL,  -- Drift-Ueberwachung
-    fee REAL NOT NULL,
-    fee_currency TEXT NOT NULL,
-    mode TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_trades_account_ts ON trades (account_id, ts);
 
-CREATE TABLE IF NOT EXISTS positions (
-    id INTEGER PRIMARY KEY,
-    account_id INTEGER NOT NULL REFERENCES accounts(id),
-    strategy TEXT NOT NULL,
-    market TEXT NOT NULL,
-    qty REAL NOT NULL,
-    avg_price REAL NOT NULL,       -- Einstand je Stueck inklusive Gebuehren
-    mode TEXT NOT NULL,
-    updated_ts INTEGER NOT NULL,
-    entry_ts INTEGER NOT NULL DEFAULT 0,
-    qty_bought REAL NOT NULL DEFAULT 0,
-    cost REAL NOT NULL DEFAULT 0,
-    qty_sold REAL NOT NULL DEFAULT 0,
-    proceeds REAL NOT NULL DEFAULT 0,
-    entry_reason TEXT NOT NULL DEFAULT '',
-    entry_signal_id INTEGER,
-    entry_phase TEXT,
-    stop_price REAL,               -- Stop-Loss, der an der Boerse liegt
-    UNIQUE (account_id, strategy, market, mode)
-);
+_PLACEHOLDER = re.compile(r"\?")
 
--- Kapital je Strategie ("Scheibe"): eigenes Cash, eigene Positionen.
-CREATE TABLE IF NOT EXISTS sleeves (
-    account_id INTEGER NOT NULL REFERENCES accounts(id),
-    strategy TEXT NOT NULL,
-    mode TEXT NOT NULL,            -- paper | live
-    pot TEXT NOT NULL,
-    timeframe TEXT NOT NULL,
-    allocated REAL NOT NULL,       -- zugeteiltes Startkapital (Quote-Waehrung)
-    cash REAL NOT NULL,
-    status TEXT NOT NULL DEFAULT 'active',
-    updated_ts INTEGER NOT NULL,
-    PRIMARY KEY (account_id, strategy, mode)
-);
 
-CREATE TABLE IF NOT EXISTS equity_snapshots (
-    account_id INTEGER NOT NULL REFERENCES accounts(id),
-    strategy TEXT NOT NULL,
-    mode TEXT NOT NULL,
-    ts INTEGER NOT NULL,
-    equity REAL NOT NULL,          -- Quote-Waehrung
-    PRIMARY KEY (account_id, strategy, mode, ts)
-) WITHOUT ROWID;
+def _sql(query: str) -> str:
+    """Abfragen stehen im Code mit ``?``. Werte werden immer getrennt uebergeben, nie in den Text gebaut."""
+    return _PLACEHOLDER.sub("%s", query.replace("%", "%%"))
 
--- Eigenes Kontobuch der Paper-Boerse, damit der Abgleich etwas zum Abgleichen hat.
-CREATE TABLE IF NOT EXISTS paper_balances (
-    account_id INTEGER NOT NULL REFERENCES accounts(id),
-    asset TEXT NOT NULL,
-    amount REAL NOT NULL,
-    PRIMARY KEY (account_id, asset)
-);
 
-CREATE TABLE IF NOT EXISTS notifications (
-    id INTEGER PRIMARY KEY,
-    ts INTEGER NOT NULL,
-    kind TEXT NOT NULL,            -- trade | fehler | stopp | alarm | bericht | info
-    text TEXT NOT NULL,
-    delivered INTEGER NOT NULL,    -- 1 = per Telegram zugestellt
-    error TEXT
-);
+class Connection:
+    """Duenne Huelle um die psycopg-Verbindung.
 
-CREATE TABLE IF NOT EXISTS kv (
-    key TEXT PRIMARY KEY,
-    value TEXT NOT NULL,
-    updated_ts INTEGER NOT NULL
-);
+    Schlaegt eine Anweisung fehl, wird die laufende Transaktion zurueckgerollt und der
+    Fehler weitergereicht. So bleibt die Verbindung benutzbar, und nichts Halbes wird gespeichert.
+    """
 
--- Trade-Tagebuch: jeder abgeschlossene Trade mit Begruendung (Bauplan 7).
-CREATE TABLE IF NOT EXISTS journal (
-    id INTEGER PRIMARY KEY,
-    account_id INTEGER NOT NULL REFERENCES accounts(id),
-    ts INTEGER NOT NULL,
-    strategy TEXT NOT NULL,
-    market TEXT NOT NULL,
-    mode TEXT NOT NULL,
-    entry_ts INTEGER NOT NULL,
-    exit_ts INTEGER,
-    entry_price REAL NOT NULL,
-    exit_price REAL,
-    qty REAL NOT NULL,
-    pnl REAL,
-    pnl_pct REAL,
-    signal_reason TEXT NOT NULL DEFAULT '',
-    exit_reason TEXT NOT NULL DEFAULT '',
-    signal_id INTEGER,
-    market_phase TEXT,
-    agent_opinion_json TEXT NOT NULL DEFAULT '{}',
-    notes TEXT NOT NULL DEFAULT ''
-);
-CREATE INDEX IF NOT EXISTS idx_journal_account_ts ON journal (account_id, ts);
+    def __init__(self, raw: psycopg.Connection, environment: str) -> None:
+        self._raw, self.environment = raw, environment
 
-CREATE TABLE IF NOT EXISTS agent_evaluations (
-    id INTEGER PRIMARY KEY,
-    ts INTEGER NOT NULL,
-    agent TEXT NOT NULL,
-    signal_id INTEGER REFERENCES signals(id),
-    verdict TEXT NOT NULL,
-    importance REAL,
-    reasoning TEXT NOT NULL DEFAULT '',
-    payload_json TEXT NOT NULL DEFAULT '{}',
-    cost_usd REAL NOT NULL DEFAULT 0
-);
+    def execute(self, query: str, params: Sequence[Any] = ()):
+        try:
+            return self._raw.execute(_sql(query), tuple(params))
+        except psycopg.Error:
+            self._raw.rollback()
+            raise
 
--- Anmeldung am Dashboard. Rollen von Anfang an (in V1 nur admin).
-CREATE TABLE IF NOT EXISTS users (
-    id INTEGER PRIMARY KEY,
-    account_id INTEGER NOT NULL REFERENCES accounts(id),
-    username TEXT NOT NULL UNIQUE,
-    password_hash TEXT NOT NULL,       -- scrypt, nie das Passwort selbst
-    salt TEXT NOT NULL,
-    role TEXT NOT NULL DEFAULT 'admin',
-    created_ts INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS sessions (
-    token_hash TEXT PRIMARY KEY,       -- nur der Hash; der Token selbst liegt allein im Browser
-    user_id INTEGER NOT NULL REFERENCES users(id),
-    csrf TEXT NOT NULL,
-    expires_ts INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS login_attempts (
-    id INTEGER PRIMARY KEY,
-    ts INTEGER NOT NULL,
-    username TEXT NOT NULL,
-    ok INTEGER NOT NULL
-);
+    def executemany(self, query: str, rows: Iterable[Sequence[Any]]) -> int:
+        try:
+            with self._raw.cursor() as cur:
+                cur.executemany(_sql(query), [tuple(r) for r in rows])
+                return cur.rowcount
+        except psycopg.Error:
+            self._raw.rollback()
+            raise
 
--- Vorschlaege des Lernkreislaufs (Stufe 2). Nichts davon wirkt ohne bestandenen Test.
-CREATE TABLE IF NOT EXISTS proposals (
-    id INTEGER PRIMARY KEY,
-    account_id INTEGER NOT NULL REFERENCES accounts(id),
-    ts INTEGER NOT NULL,
-    kind TEXT NOT NULL,                -- parameter | strategie
-    strategy TEXT NOT NULL,
-    payload_json TEXT NOT NULL DEFAULT '{}',
-    status TEXT NOT NULL,              -- offen | im_test | bestanden | verworfen | uebernommen
-    result_json TEXT NOT NULL DEFAULT '{}',
-    decided_by TEXT,
-    decided_ts INTEGER
-);
+    def commit(self) -> None:
+        self._raw.commit()
 
--- Jeder Aufruf eines Sprachmodells mit Kosten (Bauplan 8: API-Kosten pro Tag mitloggen).
-CREATE TABLE IF NOT EXISTS agent_costs (
-    id INTEGER PRIMARY KEY,
-    ts INTEGER NOT NULL,
-    agent TEXT NOT NULL,
-    model TEXT NOT NULL,
-    input_tokens INTEGER NOT NULL DEFAULT 0,
-    output_tokens INTEGER NOT NULL DEFAULT 0,
-    cost_usd REAL NOT NULL DEFAULT 0
-);
-CREATE INDEX IF NOT EXISTS idx_agent_costs_ts ON agent_costs (ts);
+    def rollback(self) -> None:
+        self._raw.rollback()
 
--- Gelesene Nachrichten. Jede Meldung wird nur einmal bewertet.
-CREATE TABLE IF NOT EXISTS news_items (
-    id INTEGER PRIMARY KEY,
-    ts INTEGER NOT NULL,
-    kind TEXT NOT NULL,                 -- 'krypto' oder 'makro'
-    source TEXT NOT NULL,
-    title TEXT NOT NULL,
-    summary TEXT NOT NULL DEFAULT '',
-    url TEXT NOT NULL DEFAULT '',
-    hash TEXT NOT NULL UNIQUE,
-    rated INTEGER NOT NULL DEFAULT 0,
-    coin TEXT,
-    sentiment TEXT,
-    importance REAL
-);
-CREATE INDEX IF NOT EXISTS idx_news_items_ts ON news_items (kind, ts);
+    def close(self) -> None:
+        self._raw.close()
 
--- Ereignisse des Makro-Agenten. confirmed = von zwei unabhaengigen Quellen gemeldet.
-CREATE TABLE IF NOT EXISTS macro_events (
-    id INTEGER PRIMARY KEY,
-    ts INTEGER NOT NULL,
-    topic TEXT NOT NULL,
-    direction TEXT NOT NULL,
-    importance REAL NOT NULL,
-    recommendation TEXT NOT NULL,
-    summary TEXT NOT NULL DEFAULT '',
-    sources_json TEXT NOT NULL DEFAULT '[]',
-    confirmed INTEGER NOT NULL DEFAULT 0
-);
+    def __enter__(self) -> "Connection":
+        return self
 
--- Jeder Backtest-Lauf zaehlt als Versuch (Bauplan 5: Zahl der Versuche mitzaehlen).
-CREATE TABLE IF NOT EXISTS experiments (
-    id INTEGER PRIMARY KEY,
-    ts INTEGER NOT NULL,
-    strategy TEXT NOT NULL,
-    params_json TEXT NOT NULL,
-    variant_key TEXT NOT NULL,     -- Strategie + Parameter + Maerkte + Zeitrahmen
-    kind TEXT NOT NULL,            -- backtest | walkforward | holdout
-    data_from INTEGER,
-    data_to INTEGER,
-    metrics_json TEXT NOT NULL DEFAULT '{}',
-    flags_json TEXT NOT NULL DEFAULT '[]'
-);
-CREATE INDEX IF NOT EXISTS idx_experiments_variant ON experiments (variant_key);
-
--- Der unberuehrte Datensatz darf je Strategie genau einmal benutzt werden.
-CREATE TABLE IF NOT EXISTS holdout_usage (
-    id INTEGER PRIMARY KEY,
-    ts INTEGER NOT NULL,
-    strategy TEXT NOT NULL UNIQUE,
-    variant_key TEXT NOT NULL,
-    holdout_from INTEGER NOT NULL,
-    holdout_to INTEGER NOT NULL,
-    note TEXT NOT NULL DEFAULT ''
-);
-
--- Unveraenderbares Protokoll fuer Orders und Einstellungsaenderungen.
-CREATE TABLE IF NOT EXISTS audit_log (
-    id INTEGER PRIMARY KEY,
-    ts INTEGER NOT NULL,
-    account_id INTEGER,
-    actor TEXT NOT NULL,
-    event TEXT NOT NULL,
-    payload_json TEXT NOT NULL DEFAULT '{}'
-);
-
-CREATE TRIGGER IF NOT EXISTS audit_log_no_update BEFORE UPDATE ON audit_log
-BEGIN SELECT RAISE(ABORT, 'audit_log ist unveraenderbar'); END;
-CREATE TRIGGER IF NOT EXISTS audit_log_no_delete BEFORE DELETE ON audit_log
-BEGIN SELECT RAISE(ABORT, 'audit_log ist unveraenderbar'); END;
-CREATE TRIGGER IF NOT EXISTS trades_no_update BEFORE UPDATE ON trades
-BEGIN SELECT RAISE(ABORT, 'trades sind unveraenderbar'); END;
-CREATE TRIGGER IF NOT EXISTS trades_no_delete BEFORE DELETE ON trades
-BEGIN SELECT RAISE(ABORT, 'trades sind unveraenderbar'); END;
-CREATE TRIGGER IF NOT EXISTS journal_no_update BEFORE UPDATE ON journal
-BEGIN SELECT RAISE(ABORT, 'journal ist unveraenderbar'); END;
-CREATE TRIGGER IF NOT EXISTS journal_no_delete BEFORE DELETE ON journal
-BEGIN SELECT RAISE(ABORT, 'journal ist unveraenderbar'); END;
-CREATE TRIGGER IF NOT EXISTS holdout_no_update BEFORE UPDATE ON holdout_usage
-BEGIN SELECT RAISE(ABORT, 'holdout_usage ist unveraenderbar'); END;
-CREATE TRIGGER IF NOT EXISTS holdout_no_delete BEFORE DELETE ON holdout_usage
-BEGIN SELECT RAISE(ABORT, 'holdout_usage ist unveraenderbar'); END;
-"""
+    def __exit__(self, *exc) -> None:
+        self.close()
 
 
 def now_ms() -> int:
     return int(time.time() * 1000)
 
 
-def connect(path: str | Path = ":memory:") -> sqlite3.Connection:
-    """Oeffnet die Datenbank und legt Schema und Standardkonto an."""
-    if str(path) != ":memory:":
-        Path(path).parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(path), timeout=30)      # Bot und Dashboard teilen sich die Datei
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA foreign_keys = ON")
-    if str(path) != ":memory:":
-        conn.execute("PRAGMA journal_mode = WAL")
-    conn.executescript(SCHEMA)
-    conn.execute(
-        "INSERT OR IGNORE INTO meta (key, value) VALUES ('schema_version', ?)",
-        (str(SCHEMA_VERSION),),
-    )
-    conn.execute(
-        "INSERT OR IGNORE INTO accounts (id, name, base_currency, created_ts) VALUES (?, 'eigenes Konto', 'EUR', ?)",
-        (DEFAULT_ACCOUNT_ID, now_ms()),
-    )
-    conn.commit()
-    return conn
+def environment() -> str:
+    """Umgebung aus ``TRADY_ENV``. Es gibt bewusst keinen Standardwert."""
+    env = os.environ.get("TRADY_ENV")
+    if env not in ENVIRONMENTS:
+        raise DatabaseError(f"TRADY_ENV muss eine von {ENVIRONMENTS} sein, ist aber {env!r}.")
+    return env
 
 
-def kv_get(conn: sqlite3.Connection, key: str, default: str | None = None) -> str | None:
+def database_url(url: str | None = None) -> str:
+    url = url or os.environ.get("TRADY_DATABASE_URL")
+    if not url:
+        raise DatabaseError("TRADY_DATABASE_URL ist nicht gesetzt.")
+    if not url.startswith(("postgresql://", "postgres://")):
+        raise DatabaseError("TRADY_DATABASE_URL muss mit postgresql:// beginnen.")
+    return url
+
+
+def _open(url: str) -> psycopg.Connection:
+    raw = psycopg.connect(url, row_factory=_row_factory, options="-c timezone=UTC")
+    raw.adapters.register_loader("numeric", psycopg.types.numeric.FloatLoader)   # entfaellt mit der Decimal-Umstellung
+    return raw
+
+
+def upgrade(url: str | None = None, env: str | None = None) -> None:
+    """Bringt das Schema auf den neuesten Stand und bindet die Datenbank an die Umgebung."""
+    from alembic import command
+    from alembic.config import Config as AlembicConfig
+    from sqlalchemy import create_engine
+
+    url, env = database_url(url), env or environment()
+    engine = create_engine(url.replace("postgres://", "postgresql://", 1).replace("postgresql://", "postgresql+psycopg://", 1))
+    try:
+        with engine.connect() as connection:
+            cfg = AlembicConfig()
+            cfg.set_main_option("script_location", str(MIGRATIONS))
+            cfg.attributes["connection"] = connection
+            command.upgrade(cfg, "head")
+            connection.commit()
+    finally:
+        engine.dispose()
+    with _open(url) as raw:
+        row = raw.execute("SELECT value FROM meta WHERE key = 'environment'").fetchone()
+        if row is None:
+            raw.execute("INSERT INTO meta (key, value) VALUES ('environment', %s)", (env,))
+        elif row[0] != env:
+            raise DatabaseError(f"Diese Datenbank gehoert zur Umgebung '{row[0]}', nicht zu '{env}'.")
+
+
+def connect(url: str | None = None, env: str | None = None) -> Connection:
+    """Oeffnet die Datenbank der Umgebung. Prueft Schema-Stand und Umgebung, legt selbst nichts an."""
+    url, env = database_url(url), env or environment()
+    raw = _open(url)
+    try:
+        try:
+            version = raw.execute("SELECT version_num FROM alembic_version").fetchone()
+            marker = raw.execute("SELECT value FROM meta WHERE key = 'environment'").fetchone()
+        except psycopg.errors.UndefinedTable:
+            raise DatabaseError("Die Datenbank hat noch kein Schema. Erst 'trady db upgrade' ausfuehren.") from None
+        if version is None or version[0] != SCHEMA_HEAD:
+            raise DatabaseError(f"Schema-Stand {version[0] if version else None}, erwartet {SCHEMA_HEAD}. Erst 'trady db upgrade' ausfuehren.")
+        if marker is None or marker[0] != env:
+            raise DatabaseError(f"Diese Datenbank gehoert zur Umgebung '{marker[0] if marker else None}', nicht zu '{env}'.")
+        raw.rollback()
+    except BaseException:
+        raw.close()
+        raise
+    return Connection(raw, env)
+
+
+def kv_get(conn: Connection, key: str, default: str | None = None) -> str | None:
     row = conn.execute("SELECT value FROM kv WHERE key = ?", (key,)).fetchone()
     return row[0] if row else default
 
 
-def kv_set(conn: sqlite3.Connection, key: str, value: str) -> None:
+def kv_set(conn: Connection, key: str, value: str) -> None:
     conn.execute(
         "INSERT INTO kv (key, value, updated_ts) VALUES (?, ?, ?)"
         " ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_ts = excluded.updated_ts",
@@ -427,7 +194,7 @@ def kv_set(conn: sqlite3.Connection, key: str, value: str) -> None:
 
 
 def audit(
-    conn: sqlite3.Connection,
+    conn: Connection,
     event: str,
     payload: dict[str, Any] | None = None,
     *,
@@ -435,10 +202,12 @@ def audit(
     account_id: int | None = None,
     ts: int | None = None,
 ) -> int:
-    """Schreibt einen unveraenderbaren Protokolleintrag."""
+    """Schreibt einen unveraenderbaren Protokolleintrag. Ohne Konto: Systemkonto 0."""
     cur = conn.execute(
-        "INSERT INTO audit_log (ts, account_id, actor, event, payload_json) VALUES (?, ?, ?, ?, ?)",
-        (ts if ts is not None else now_ms(), account_id, actor, event, json.dumps(payload or {}, sort_keys=True)),
+        "INSERT INTO audit_log (ts, account_id, actor, event, payload_json) VALUES (?, ?, ?, ?, ?) RETURNING id",
+        (ts if ts is not None else now_ms(), SYSTEM_ACCOUNT_ID if account_id is None else account_id, actor, event,
+         json.dumps(payload or {}, sort_keys=True)),
     )
+    new_id = int(cur.fetchone()[0])
     conn.commit()
-    return int(cur.lastrowid)
+    return new_id

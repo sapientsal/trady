@@ -9,7 +9,7 @@ Die fruehere automatische Kapital-Umverteilung ist mit Bauplan V1.1 (C) entfalle
 from __future__ import annotations
 
 import json
-import sqlite3
+from trady.core.db import Connection
 from typing import Any
 
 
@@ -18,9 +18,9 @@ DAY = 86_400_000
 
 # -- Marktphasen lernen ------------------------------------------------------
 
-def phase_stats(conn: sqlite3.Connection, account_id: int = 1, mode: str = "paper") -> dict[tuple[str, str], dict[str, float]]:
+def phase_stats(conn: Connection, account_id: int = 1, mode: str = "paper") -> dict[tuple[str, str], dict[str, float]]:
     rows = conn.execute(
-        "SELECT strategy, COALESCE(market_phase, 'unbekannt') AS phase, COUNT(*) AS n, SUM(pnl > 0) AS wins, AVG(pnl_pct) AS avg,"
+        "SELECT strategy, COALESCE(market_phase, 'unbekannt') AS phase, COUNT(*) AS n, COUNT(*) FILTER (WHERE pnl > 0) AS wins, AVG(pnl_pct) AS avg,"
         " SUM(pnl) AS pnl FROM journal WHERE account_id = ? AND mode = ? AND pnl IS NOT NULL GROUP BY strategy, phase",
         (account_id, mode)).fetchall()
     return {(r["strategy"], r["phase"]): {"trades": r["n"], "win_rate": r["wins"] / r["n"], "avg_pct": r["avg"], "pnl": r["pnl"]}
@@ -37,7 +37,7 @@ def phase_factor(stats: dict[tuple[str, str], dict[str, float]], strategy: str, 
 
 # -- Agenten bewerten --------------------------------------------------------
 
-def agent_scores(conn: sqlite3.Connection, account_id: int = 1, mode: str = "paper", since: int = 0) -> dict[str, dict[str, Any]]:
+def agent_scores(conn: Connection, account_id: int = 1, mode: str = "paper", since: int = 0) -> dict[str, dict[str, Any]]:
     """Je Agent: wie oft lag er richtig, und wie waere das Ergebnis gewesen, wenn er als Filter Trades blockiert haette."""
     out: dict[str, dict[str, Any]] = {}
     rows = conn.execute("SELECT pnl, agent_opinion_json FROM journal WHERE account_id = ? AND mode = ? AND pnl IS NOT NULL AND ts >= ?",

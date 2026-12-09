@@ -42,7 +42,8 @@ class LiveTradingDisabled(RuntimeError):
 
 def live_allowed(cfg: Config, env: dict[str, str] | None = None) -> bool:
     env = os.environ if env is None else env
-    return bool(cfg.get("live.enabled", False)) and env.get(LIVE_ENV) == LIVE_PHRASE
+    return (cfg.get("general.environment") == "live" and env.get("TRADY_ENV") == "live"
+            and cfg.get("live.enabled", False) is True and env.get(LIVE_ENV) == LIVE_PHRASE)
 
 
 def exchange_uuid(client_order_id: str) -> str:
@@ -59,7 +60,7 @@ class BitvavoExecutor:
                  clock: Callable[[], float] = time.time) -> None:
         if not live_allowed(cfg, env):
             raise LiveTradingDisabled(
-                "Echtes Geld ist nicht freigegeben. Noetig sind [live] enabled = true in config/local.toml "
+                "Echtes Geld ist nicht freigegeben. Noetig sind die Umgebung live, [live] enabled = true in config/live.toml "
                 f"und die Umgebungsvariable {LIVE_ENV}={LIVE_PHRASE}. Das entscheidet nur ein Mensch.")
         self._client = client
         self._limiter = limiter or RateLimiter(rate=5, burst=10)

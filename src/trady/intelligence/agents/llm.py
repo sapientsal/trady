@@ -7,7 +7,7 @@ Schluessel gibt es kein Urteil; es wird nichts erfunden.
 from __future__ import annotations
 
 import json
-import sqlite3
+from trady.core.db import Connection
 import time
 from dataclasses import dataclass
 from typing import Any, Callable, Protocol
@@ -101,16 +101,16 @@ class _Costly(AgentUnavailable):
         self.result = result
 
 
-def spent_today(conn: sqlite3.Connection, ts: int) -> float:
+def spent_today(conn: Connection, ts: int) -> float:
     day = (ts // 86_400_000) * 86_400_000
     return float(conn.execute("SELECT COALESCE(SUM(cost_usd), 0) FROM agent_costs WHERE ts >= ? AND ts < ?",
                               (day, day + 86_400_000)).fetchone()[0])
 
 
-def daily_costs(conn: sqlite3.Connection, days: int = 30) -> list[tuple[str, float, int]]:
+def daily_costs(conn: Connection, days: int = 30) -> list[tuple[str, float, int]]:
     """(Tag, Kosten in USD, Aufrufe), neuester Tag zuerst."""
     rows = conn.execute(
-        "SELECT date(ts / 1000, 'unixepoch') AS d, SUM(cost_usd), COUNT(*) FROM agent_costs GROUP BY d ORDER BY d DESC LIMIT ?",
+        "SELECT to_char(to_timestamp(ts / 1000) AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS d, SUM(cost_usd), COUNT(*) FROM agent_costs GROUP BY d ORDER BY d DESC LIMIT ?",
         (days,)).fetchall()
     return [(r[0], float(r[1]), int(r[2])) for r in rows]
 
@@ -118,7 +118,7 @@ def daily_costs(conn: sqlite3.Connection, days: int = 30) -> list[tuple[str, flo
 class MeteredLLM:
     """Huelle um ein Modell: schreibt jeden Aufruf mit Kosten mit und haelt das Tagesbudget ein."""
 
-    def __init__(self, conn: sqlite3.Connection, inner: LLM, agent: str, *, max_cost_per_day: float | None = None,
+    def __init__(self, conn: Connection, inner: LLM, agent: str, *, max_cost_per_day: float | None = None,
                  clock: Callable[[], float] = time.time) -> None:
         self.conn, self.inner, self.agent = conn, inner, agent
         self.max_cost_per_day = max_cost_per_day

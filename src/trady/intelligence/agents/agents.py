@@ -9,7 +9,7 @@ feste Werte geprueft, bevor sie gespeichert wird.
 from __future__ import annotations
 
 import json
-import sqlite3
+from trady.core.db import Connection, Row
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -47,7 +47,7 @@ def _obj(props: dict[str, Any]) -> dict[str, Any]:
     return {"type": "object", "properties": props, "required": list(props), "additionalProperties": False}
 
 
-def store_news(conn: sqlite3.Connection, kind: str, sources: list[NewsSource], now: int, max_age: int = 48 * HOUR) -> int:
+def store_news(conn: Connection, kind: str, sources: list[NewsSource], now: int, max_age: int = 48 * HOUR) -> int:
     """Holt die Feeds und speichert neue Meldungen. Eine ausgefallene Quelle haelt die anderen nicht auf."""
     added = 0
     for source in sources:
@@ -60,14 +60,15 @@ def store_news(conn: sqlite3.Connection, kind: str, sources: list[NewsSource], n
             if item.ts < now - max_age:
                 continue
             cur = conn.execute(
-                "INSERT OR IGNORE INTO news_items (ts, kind, source, title, summary, url, hash) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO news_items (ts, kind, source, title, summary, url, hash) VALUES (?, ?, ?, ?, ?, ?, ?)"
+                " ON CONFLICT (hash) DO NOTHING",
                 (item.ts, kind, item.source, item.title, item.summary, item.url, f"{kind}:{item.hash}"))
             added += cur.rowcount
     conn.commit()
     return added
 
 
-def _listing(rows: list[sqlite3.Row]) -> str:
+def _listing(rows: list[Row]) -> str:
     return "\n".join(json.dumps({"id": r["id"], "quelle": r["source"], "titel": r["title"], "text": r["summary"]},
                                 ensure_ascii=False) for r in rows)
 
@@ -85,7 +86,7 @@ class NewsAgent:
               "(BTC, ETH, XRP, MARKT fuer den ganzen Kryptomarkt, KEINE falls belanglos), ob sie fuer den Kurs "
               "positiv, negativ oder neutral ist, und die Wichtigkeit von 0 bis 1. " + GUARD)
 
-    def __init__(self, conn: sqlite3.Connection, llm: LLM, sources: list[NewsSource], *, window: int = 24 * HOUR,
+    def __init__(self, conn: Connection, llm: LLM, sources: list[NewsSource], *, window: int = 24 * HOUR,
                  threshold: float = 0.6, batch: int = 30) -> None:
         self.conn, self.llm, self.sources = conn, llm, sources
         self.window, self.threshold, self.batch = window, threshold, batch
@@ -178,7 +179,7 @@ class MacroAgent:
               "Thema, Richtung fuer Krypto, Wichtigkeit von 0 bis 1 und eine Empfehlung: keine, risiko_runter oder "
               "daytrading_pausieren. Du bist ein Risikofilter und gibst nie eine Kaufempfehlung. " + GUARD)
 
-    def __init__(self, conn: sqlite3.Connection, llm: LLM, sources: list[NewsSource], *, window: int = 12 * HOUR,
+    def __init__(self, conn: Connection, llm: LLM, sources: list[NewsSource], *, window: int = 12 * HOUR,
                  active_for: int = 12 * HOUR, min_importance: float = 0.5, batch: int = 40) -> None:
         self.conn, self.llm, self.sources = conn, llm, sources
         self.window, self.active_for, self.min_importance, self.batch = window, active_for, min_importance, batch
@@ -215,7 +216,7 @@ class MacroAgent:
                 self.conn.execute("UPDATE macro_events SET confirmed = ?, sources_json = ?, ts = CASE WHEN ? THEN ? ELSE ts END"
                                   " WHERE id = ?",
                                   (int(is_confirmed), json.dumps({"ids": ids, "quellen": sources}, ensure_ascii=False),
-                                   int(is_confirmed and not prior["confirmed"]), now, prior["id"]))
+                                   bool(is_confirmed and not prior["confirmed"]), now, prior["id"]))
                 confirmed += int(is_confirmed and not prior["confirmed"])
                 continue
             self.conn.execute(
@@ -228,13 +229,13 @@ class MacroAgent:
         self.conn.commit()
         return confirmed
 
-    def _overlap(self, ids: list[int]) -> sqlite3.Row | None:
+    def _overlap(self, ids: list[int]) -> Row | None:
         for row in self.conn.execute("SELECT * FROM macro_events ORDER BY id DESC LIMIT 100").fetchall():
             if set(json.loads(row["sources_json"]).get("ids", [])) & set(ids):
                 return row
         return None
 
-    def warnings(self, now: int) -> list[sqlite3.Row]:
+    def warnings(self, now: int) -> list[Row]:
         return self.conn.execute(
             "SELECT * FROM macro_events WHERE confirmed = 1 AND recommendation != 'keine' AND importance >= ? AND ts > ? AND ts <= ?"
             " ORDER BY importance DESC", (self.min_importance, now - self.active_for, now)).fetchall()

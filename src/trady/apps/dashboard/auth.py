@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import secrets
-import sqlite3
+from trady.core.db import Connection
 from dataclasses import dataclass
 
 from trady.core.db import DEFAULT_ACCOUNT_ID, audit
@@ -37,7 +37,7 @@ def _digest(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-def create_user(conn: sqlite3.Connection, username: str, password: str, *, role: str = "admin", now: int,
+def create_user(conn: Connection, username: str, password: str, *, role: str = "admin", now: int,
                 account_id: int = DEFAULT_ACCOUNT_ID) -> None:
     if role not in ROLES:
         raise AuthError(f"Unbekannte Rolle {role!r}")
@@ -46,17 +46,16 @@ def create_user(conn: sqlite3.Connection, username: str, password: str, *, role:
     if not username or not username.replace("_", "").replace("-", "").isalnum():
         raise AuthError("Benutzername: nur Buchstaben, Ziffern, - und _")
     salt = secrets.token_bytes(16)
-    try:
-        conn.execute("INSERT INTO users (account_id, username, password_hash, salt, role, created_ts) VALUES (?, ?, ?, ?, ?, ?)",
-                     (account_id, username, _hash(password, salt), salt.hex(), role, now))
-    except sqlite3.IntegrityError:
-        conn.rollback()         # sonst bleibt die Schreibsperre stehen und blockiert den Bot
+    cur = conn.execute("INSERT INTO users (account_id, username, password_hash, salt, role, created_ts) VALUES (?, ?, ?, ?, ?, ?)"
+                       " ON CONFLICT (username) DO NOTHING", (account_id, username, _hash(password, salt), salt.hex(), role, now))
+    if not cur.rowcount:
+        conn.rollback()
         raise AuthError(f"Benutzer {username!r} gibt es schon") from None
     conn.commit()
     audit(conn, "user_created", {"username": username, "role": role}, actor="setup", account_id=account_id)
 
 
-def set_password(conn: sqlite3.Connection, username: str, password: str) -> None:
+def set_password(conn: Connection, username: str, password: str) -> None:
     if len(password) < MIN_PASSWORD:
         raise AuthError(f"Passwort zu kurz: mindestens {MIN_PASSWORD} Zeichen")
     salt = secrets.token_bytes(16)
@@ -68,7 +67,7 @@ def set_password(conn: sqlite3.Connection, username: str, password: str) -> None
     audit(conn, "password_changed", {"username": username}, actor="setup")
 
 
-def login(conn: sqlite3.Connection, username: str, password: str, now: int) -> str:
+def login(conn: Connection, username: str, password: str, now: int) -> str:
     """Liefert den Sitzungs-Token. Nach 5 Fehlversuchen in 15 Minuten ist der Benutzer voruebergehend gesperrt."""
     username = username[:64]
     failures = conn.execute("SELECT COUNT(*) FROM login_attempts WHERE username = ? AND ok = 0 AND ts > ?",
@@ -93,7 +92,7 @@ def login(conn: sqlite3.Connection, username: str, password: str, now: int) -> s
     return token
 
 
-def session(conn: sqlite3.Connection, token: str | None, now: int) -> Session | None:
+def session(conn: Connection, token: str | None, now: int) -> Session | None:
     if not token:
         return None
     row = conn.execute("SELECT s.csrf, u.id, u.username, u.role FROM sessions s JOIN users u ON u.id = s.user_id"
@@ -101,7 +100,7 @@ def session(conn: sqlite3.Connection, token: str | None, now: int) -> Session | 
     return Session(row["id"], row["username"], row["role"], row["csrf"]) if row else None
 
 
-def logout(conn: sqlite3.Connection, token: str | None) -> None:
+def logout(conn: Connection, token: str | None) -> None:
     if token:
         conn.execute("DELETE FROM sessions WHERE token_hash = ?", (_digest(token),))
         conn.commit()

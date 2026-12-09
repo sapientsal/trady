@@ -8,7 +8,7 @@ dahinter laesst sich je Strategie genau einmal laden (Abschlusspruefung).
 
 from __future__ import annotations
 
-import sqlite3
+from trady.core.db import Connection
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
@@ -35,7 +35,7 @@ def months_before(ts: int, months: int) -> int:
 
 
 class HoldoutGuard:
-    def __init__(self, conn: sqlite3.Connection, months: int = 6) -> None:
+    def __init__(self, conn: Connection, months: int = 6) -> None:
         self.conn = conn
         self.months = months
 

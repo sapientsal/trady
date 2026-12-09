@@ -124,9 +124,16 @@ def test_macro_pause_applies_to_daytrading_only_and_never_recommends_buying(conn
     assert agent.opinion("BTC/EUR", NOW, "swing").verdict == NEUTRAL
     assert AGREE not in {agent.opinion("BTC/EUR", NOW, p).verdict for p in ("swing", "daytrading")}
 
-    conn2 = db.connect()
-    bad = MacroAgent(conn2, MockLLM(one_event("alles_kaufen")), [a, b])
-    assert bad.refresh(NOW) == 0 and conn2.execute("SELECT COUNT(*) FROM macro_events").fetchone()[0] == 0
+    # eine Kauf-Empfehlung ist keine erlaubte Antwort: sie wird verworfen, es entsteht kein neues Ereignis
+    c, d = StaticNews("c", [NewsItem(NOW, "c", "Zoll faellt")]), StaticNews("d", [NewsItem(NOW, "d", "Zoll weg")])
+    calls = []
+
+    def buy(system, user):
+        calls.append(user)
+        return one_event("alles_kaufen")(system, user)
+    bad = MacroAgent(conn, MockLLM(buy), [c, d])
+    assert bad.refresh(NOW) == 0 and calls
+    assert conn.execute("SELECT COUNT(*) FROM macro_events").fetchone()[0] == 1
 
 
 def test_metered_llm_logs_costs_and_enforces_daily_budget(conn):
@@ -186,8 +193,8 @@ def test_service_evaluates_entries_only_and_survives_agent_failures(conn):
     service = AgentService(conn, news=NewsAgent(conn, MockLLM(rate_by_title), [StaticNews("a")]), sentiment=SentimentAgent(fg),
                            macro=MacroAgent(conn, MockLLM(one_event()), [StaticNews("a")]),
                            analyse=AnalyseAgent(MockLLM(broken)), clock=lambda: clock["t"])
-    sid = conn.execute("INSERT INTO signals (ts, strategy, market, target_weight, order_type, mode) VALUES (?, 'sma_trend', 'BTC/EUR', 1.0, 'market', 'paper')",
-                       (NOW,)).lastrowid
+    sid = conn.execute("INSERT INTO signals (ts, strategy, market, target_weight, order_type, mode) VALUES (?, 'sma_trend', 'BTC/EUR', 1.0, 'market', 'paper') RETURNING id",
+                       (NOW,)).fetchone()[0]
     buy = SimpleNamespace(market="BTC/EUR", target_weight=1.0, reason="Kreuzung")
     sell = SimpleNamespace(market="BTC/EUR", target_weight=0.0, reason="Ausstieg")
     service.hook(sid, fake_slot(), buy, {"phase": "bulle", "price": 100.0})
@@ -207,8 +214,8 @@ def test_without_api_key_model_agents_give_no_verdict(conn):
     service.sentiment = None
     service._last_refresh = NOW / 1000
     service._clock = lambda: NOW / 1000
-    sid = conn.execute("INSERT INTO signals (ts, strategy, market, target_weight, order_type, mode) VALUES (?, 's', 'BTC/EUR', 1.0, 'market', 'paper')",
-                       (NOW,)).lastrowid
+    sid = conn.execute("INSERT INTO signals (ts, strategy, market, target_weight, order_type, mode) VALUES (?, 's', 'BTC/EUR', 1.0, 'market', 'paper') RETURNING id",
+                       (NOW,)).fetchone()[0]
     ops = {o.agent: o for o in service.evaluate(sid, {"markt": "BTC/EUR", "bereich": "swing"}, NOW)}
     assert ops["analyse"].verdict == NONE and "kein API-Schluessel" in ops["analyse"].reasoning
     assert conn.execute("SELECT COUNT(*) FROM agent_costs").fetchone()[0] == 0

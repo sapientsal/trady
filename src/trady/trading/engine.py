@@ -18,7 +18,7 @@ Ablauf je Kerze eines Zeitrahmens:
 from __future__ import annotations
 
 import json
-import sqlite3
+from trady.core.db import Connection, Row
 import time
 from dataclasses import dataclass
 from typing import Any, Callable
@@ -49,7 +49,7 @@ class Slot:
 class TradingEngine:
     def __init__(
         self,
-        conn: sqlite3.Connection,
+        conn: Connection,
         executor: Executor,
         risk: RiskManager,
         *,
@@ -91,8 +91,8 @@ class TradingEngine:
         pot = pot or strategy.area
         self.slots[strategy.name] = Slot(strategy, pot, timeframe, TargetTracker())
         self.conn.execute(
-            "INSERT OR IGNORE INTO sleeves (account_id, strategy, mode, pot, timeframe, allocated, cash, updated_ts)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO sleeves (account_id, strategy, mode, pot, timeframe, allocated, cash, updated_ts)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (account_id, strategy, mode) DO NOTHING",
             (self.account_id, strategy.name, self.mode, pot, timeframe, capital, capital, now_ms()),
         )
         self.conn.commit()
@@ -127,11 +127,11 @@ class TradingEngine:
     def _last_processed(self, timeframe: str) -> int:
         return int(kv_get(self.conn, self._key("last_close", timeframe), "-1"))
 
-    def _sleeve(self, strategy: str) -> sqlite3.Row:
+    def _sleeve(self, strategy: str) -> Row:
         return self.conn.execute("SELECT * FROM sleeves WHERE account_id = ? AND strategy = ? AND mode = ?",
                                  (self.account_id, strategy, self.mode)).fetchone()
 
-    def _positions(self, strategy: str | None = None) -> list[sqlite3.Row]:
+    def _positions(self, strategy: str | None = None) -> list[Row]:
         sql = "SELECT * FROM positions WHERE account_id = ? AND mode = ?"
         args: list[Any] = [self.account_id, self.mode]
         if strategy:
@@ -139,12 +139,12 @@ class TradingEngine:
             args.append(strategy)
         return self.conn.execute(sql, args).fetchall()
 
-    def _position(self, strategy: str, market: str) -> sqlite3.Row | None:
+    def _position(self, strategy: str, market: str) -> Row | None:
         return self.conn.execute(
             "SELECT * FROM positions WHERE account_id = ? AND mode = ? AND strategy = ? AND market = ?",
             (self.account_id, self.mode, strategy, market)).fetchone()
 
-    def _pending(self, where: str = "", args: tuple = ()) -> list[sqlite3.Row]:
+    def _pending(self, where: str = "", args: tuple = ()) -> list[Row]:
         return self.conn.execute(
             f"SELECT * FROM orders WHERE account_id = ? AND mode = ? AND status = 'new' {where} ORDER BY id",
             (self.account_id, self.mode, *args)).fetchall()
@@ -194,7 +194,7 @@ class TradingEngine:
 
     # -- Orders -------------------------------------------------------------
 
-    def _to_exec(self, row: sqlite3.Row) -> ExecOrder:
+    def _to_exec(self, row: Row) -> ExecOrder:
         return ExecOrder(row["client_order_id"], row["market"], Side(row["side"]), OrderType(row["order_type"]),
                          row["qty"], row["notional"], row["limit_price"], row["expected_price"] or 0.0)
 
@@ -202,7 +202,7 @@ class TradingEngine:
         self.conn.execute("UPDATE orders SET status = ?, error = ? WHERE id = ?", (status, error, order_id))
         self.conn.commit()
 
-    def _reject(self, row: sqlite3.Row, error: str) -> None:
+    def _reject(self, row: Row, error: str) -> None:
         self._set_status(row["id"], "rejected", error)
         audit(self.conn, "order_rejected", {"client_order_id": row["client_order_id"], "error": error},
               account_id=self.account_id)
@@ -214,16 +214,15 @@ class TradingEngine:
                       error: str | None = None, ttl: int = 1) -> int | None:
         """Schreibt eine Order. Dieselbe Order (gleicher Anlass) kann nie zweimal entstehen."""
         cid = new_client_order_id(self.account_id, self.mode, slot.strategy.name, market, ts, side, kind)
-        try:
-            cur = self.conn.execute(
-                "INSERT INTO orders (account_id, client_order_id, signal_id, ts, strategy, market, side, order_type, qty,"
-                " notional, limit_price, expected_price, status, mode, pot, timeframe, ttl, reason, error)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (self.account_id, cid, signal_id, ts, slot.strategy.name, market, side.value, order_type.value, qty,
-                 notional, limit_price, expected, status, self.mode, slot.pot, slot.timeframe, ttl, reason, error),
-            )
-        except sqlite3.IntegrityError:
-            self.conn.rollback()
+        row = self.conn.execute(
+            "INSERT INTO orders (account_id, client_order_id, signal_id, ts, strategy, market, side, order_type, qty,"
+            " notional, limit_price, expected_price, status, mode, pot, timeframe, ttl, reason, error)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+            " ON CONFLICT (client_order_id) DO NOTHING RETURNING id",
+            (self.account_id, cid, signal_id, ts, slot.strategy.name, market, side.value, order_type.value, qty,
+             notional, limit_price, expected, status, self.mode, slot.pot, slot.timeframe, ttl, reason, error),
+        ).fetchone()
+        if row is None:                     # dieselbe Order gibt es schon: nichts wurde geschrieben
             audit(self.conn, "duplicate_order_blocked", {"client_order_id": cid}, account_id=self.account_id)
             return None
         self.conn.commit()
@@ -231,9 +230,9 @@ class TradingEngine:
                                            "side": side.value, "type": order_type.value, "qty": qty,
                                            "notional": notional, "status": status, "reason": reason},
               account_id=self.account_id, ts=ts)
-        return int(cur.lastrowid)
+        return int(row[0])
 
-    def _apply_fill(self, row: sqlite3.Row, fill: ExecFill) -> None:
+    def _apply_fill(self, row: Row, fill: ExecFill) -> None:
         """Verbucht eine Ausfuehrung: Trade, Cash, Position, bei Schliessung Tagebuch."""
         strategy, market, side = row["strategy"], row["market"], Side(row["side"])
         slot = self.slots.get(strategy)
@@ -349,7 +348,8 @@ class TradingEngine:
         self._observe(timeframe, bars)
         self._roll_day(close_time)
         for slot in self._slots(timeframe):
-            self.conn.execute("INSERT OR REPLACE INTO equity_snapshots (account_id, strategy, mode, ts, equity) VALUES (?, ?, ?, ?, ?)",
+            self.conn.execute("INSERT INTO equity_snapshots (account_id, strategy, mode, ts, equity) VALUES (?, ?, ?, ?, ?)"
+                              " ON CONFLICT (account_id, strategy, mode, ts) DO UPDATE SET equity = excluded.equity",
                               (self.account_id, slot.strategy.name, self.mode, close_time, self.sleeve_equity(slot.strategy.name)))
         self.conn.commit()
 
@@ -453,11 +453,11 @@ class TradingEngine:
         name = slot.strategy.name
         cur = self.conn.execute(
             "INSERT INTO signals (ts, strategy, market, target_weight, order_type, limit_price, reason, meta_json, mode)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
             (ts, name, sig.market, sig.target_weight, sig.order_type.value, sig.limit_price, sig.reason,
              json.dumps(sig.meta, default=str), self.mode))
+        signal_id = int(cur.fetchone()[0])
         self.conn.commit()
-        signal_id = int(cur.lastrowid)
         context = {"phase": self.phase.get(slot.timeframe, UNKNOWN), "price": self.last_close.get(sig.market),
                    "last_return": self.last_return.get(sig.market, 0.0), "pot": slot.pot, "timeframe": slot.timeframe}
         for hook in self.signal_hooks:

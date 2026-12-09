@@ -9,7 +9,7 @@ Agenten-Begruendungen sind fremde Inhalte.
 from __future__ import annotations
 
 import json
-import sqlite3
+from trady.core.db import Connection
 import time
 from html import escape
 from http.cookies import SimpleCookie
@@ -69,12 +69,12 @@ def _table(head: list[str], rows: list[str], empty: str) -> str:
 
 # -- Daten ---------------------------------------------------------------------
 
-def _mark_price(conn: sqlite3.Connection, market: str, fallback: float) -> float:
+def _mark_price(conn: Connection, market: str, fallback: float) -> float:
     row = conn.execute("SELECT close FROM candles WHERE market = ? ORDER BY ts DESC LIMIT 1", (market,)).fetchone()
     return float(row[0]) if row else fallback
 
 
-def buy_and_hold_return(conn: sqlite3.Connection, markets: list[str], since: int) -> float | None:
+def buy_and_hold_return(conn: Connection, markets: list[str], since: int) -> float | None:
     """Kaufen und Halten, gleich gewichtet, seit ``since`` (aus den gespeicherten Kerzen)."""
     returns = []
     for market in markets:
@@ -85,7 +85,7 @@ def buy_and_hold_return(conn: sqlite3.Connection, markets: list[str], since: int
     return sum(returns) / len(returns) if returns else None
 
 
-def overview(conn: sqlite3.Connection, cfg: Config, mode: str, now: int, account_id: int = DEFAULT_ACCOUNT_ID) -> dict[str, Any]:
+def overview(conn: Connection, cfg: Config, mode: str, now: int, account_id: int = DEFAULT_ACCOUNT_ID) -> dict[str, Any]:
     sleeves = conn.execute("SELECT * FROM sleeves WHERE account_id = ? AND mode = ? ORDER BY pot, strategy", (account_id, mode)).fetchall()
     positions = conn.execute("SELECT * FROM positions WHERE account_id = ? AND mode = ? AND qty > 0 ORDER BY strategy, market",
                              (account_id, mode)).fetchall()
@@ -103,7 +103,7 @@ def overview(conn: sqlite3.Connection, cfg: Config, mode: str, now: int, account
             "buy_hold": buy_and_hold_return(conn, markets, first) if first else None, "since": first}
 
 
-def latest_experiments(conn: sqlite3.Connection) -> dict[str, dict[str, dict[str, Any]]]:
+def latest_experiments(conn: Connection) -> dict[str, dict[str, dict[str, Any]]]:
     out: dict[str, dict[str, dict[str, Any]]] = {}
     for row in conn.execute("SELECT strategy, kind, metrics_json, flags_json FROM experiments WHERE kind IN ('backtest', 'walkforward', 'holdout')"
                             " ORDER BY id"):
@@ -123,7 +123,7 @@ def render_login(error: str = "") -> str:
             '<button type="submit">Anmelden</button></form></section></main></html>')
 
 
-def render_dashboard(conn: sqlite3.Connection, cfg: Config, sess: auth.Session, now: int, *, synthetic: bool = False) -> str:
+def render_dashboard(conn: Connection, cfg: Config, sess: auth.Session, now: int, *, synthetic: bool = False) -> str:
     seed_limits(conn, cfg)
     risk = RiskManager(conn, clock=lambda: now / 1000)
     status = risk.status(now)
@@ -246,7 +246,7 @@ def render_dashboard(conn: sqlite3.Connection, cfg: Config, sess: auth.Session, 
 # -- Anfragen ------------------------------------------------------------------
 
 class Dashboard:
-    def __init__(self, connect: Callable[[], sqlite3.Connection], cfg: Config, *, clock: Callable[[], float] = time.time,
+    def __init__(self, connect: Callable[[], Connection], cfg: Config, *, clock: Callable[[], float] = time.time,
                  secure_cookie: bool = True, synthetic: bool = False) -> None:
         self._connect, self.cfg, self._clock = connect, cfg, clock
         self.secure_cookie, self.synthetic = secure_cookie, synthetic

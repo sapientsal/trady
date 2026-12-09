@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-import sqlite3
+from trady.core.db import Connection
 
 
-def twr(conn: sqlite3.Connection, account_id: int, mode: str, strategy: str, since: int | None = None,
+def twr(conn: Connection, account_id: int, mode: str, strategy: str, since: int | None = None,
         until: int | None = None) -> float:
     """Rendite der Strategie zwischen ``since`` und ``until`` (ohne Angabe: seit dem Start)."""
     sleeve = conn.execute("SELECT allocated FROM sleeves WHERE account_id = ? AND strategy = ? AND mode = ?",

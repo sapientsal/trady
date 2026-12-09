@@ -4,25 +4,26 @@ from __future__ import annotations
 
 import json
 import math
-import sqlite3
+from trady.core.db import Connection
 from statistics import NormalDist
 
 from trady.core.db import now_ms
 
 
-def record_experiment(conn: sqlite3.Connection, *, strategy: str, params: dict, variant_key: str, kind: str,
+def record_experiment(conn: Connection, *, strategy: str, params: dict, variant_key: str, kind: str,
                       data_from: int | None, data_to: int | None, metrics: dict, flags: list[str]) -> int:
     cur = conn.execute(
         "INSERT INTO experiments (ts, strategy, params_json, variant_key, kind, data_from, data_to, metrics_json, flags_json)"
-        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
         (now_ms(), strategy, json.dumps(params, sort_keys=True), variant_key, kind, data_from, data_to,
          json.dumps(metrics), json.dumps(flags)),
     )
+    new_id = int(cur.fetchone()[0])
     conn.commit()
-    return int(cur.lastrowid)
+    return new_id
 
 
-def count_variants(conn: sqlite3.Connection, strategy: str | None = None) -> int:
+def count_variants(conn: Connection, strategy: str | None = None) -> int:
     """Anzahl verschiedener getesteter Varianten (Strategie + Parameter + Maerkte)."""
     if strategy:
         row = conn.execute("SELECT COUNT(DISTINCT variant_key) FROM experiments WHERE strategy = ?", (strategy,))

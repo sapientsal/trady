@@ -7,7 +7,7 @@ protokolliert. Der Bot, Strategien und Agenten haben keinen Schreibzugriff:
 
 from __future__ import annotations
 
-import sqlite3
+from trady.core.db import Connection
 from dataclasses import dataclass
 
 from trady.core.config import Config
@@ -61,7 +61,7 @@ def _validate(pot: str, name: str, value: float) -> None:
             raise ValueError(f"{name} ist ein Anteil und muss zwischen 0 und 1 liegen")
 
 
-def seed_limits(conn: sqlite3.Connection, cfg: Config, account_id: int = DEFAULT_ACCOUNT_ID) -> bool:
+def seed_limits(conn: Connection, cfg: Config, account_id: int = DEFAULT_ACCOUNT_ID) -> bool:
     """Legt die Startwerte aus der Konfiguration an, falls fuer das Konto noch keine Grenzen existieren."""
     if conn.execute("SELECT 1 FROM risk_limits WHERE account_id = ?", (account_id,)).fetchone():
         return False
@@ -80,7 +80,7 @@ def seed_limits(conn: sqlite3.Connection, cfg: Config, account_id: int = DEFAULT
     return True
 
 
-def load_limits(conn: sqlite3.Connection, account_id: int = DEFAULT_ACCOUNT_ID) -> RiskLimits:
+def load_limits(conn: Connection, account_id: int = DEFAULT_ACCOUNT_ID) -> RiskLimits:
     rows = conn.execute("SELECT pot, name, value FROM risk_limits WHERE account_id = ?", (account_id,)).fetchall()
     if not rows:
         raise RiskLimitError("Keine Risikogrenzen gesetzt. Ohne Grenzen wird nicht gehandelt.")
@@ -103,7 +103,7 @@ def load_limits(conn: sqlite3.Connection, account_id: int = DEFAULT_ACCOUNT_ID) 
                       g["max_data_age_candles"], g["vol_target_atr"], pots)
 
 
-def set_limit(conn: sqlite3.Connection, pot: str, name: str, value: float, *, actor: str,
+def set_limit(conn: Connection, pot: str, name: str, value: float, *, actor: str,
               account_id: int = DEFAULT_ACCOUNT_ID) -> None:
     """Aendert eine Grenze. Nur fuer Menschen (z. B. actor='admin')."""
     if actor.lower() in FORBIDDEN_ACTORS:

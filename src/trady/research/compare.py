@@ -7,7 +7,7 @@ Weicht das Paper-Ergebnis stark ab, wird die Strategie markiert und gemeldet.
 
 from __future__ import annotations
 
-import sqlite3
+from trady.core.db import Connection
 from dataclasses import dataclass
 from typing import Callable
 
@@ -46,7 +46,7 @@ def compare_paper_to_backtest(
     notify: Callable[[str, str], object] | None = None,
 ) -> list[Deviation]:
     """``tolerance``: erlaubte Abweichung der Rendite in Prozentpunkten (0.02 = 2 Punkte)."""
-    conn: sqlite3.Connection = engine.conn
+    conn: Connection = engine.conn
     out = []
     for name, slot in engine.slots.items():
         rows = conn.execute(

@@ -25,14 +25,13 @@ import os
 import sys
 import time
 from datetime import datetime, timezone
-from pathlib import Path
 from typing import Any
 
 from trady.core import db
 from trady.core.costs import ConstantFx, CostModel, FxSeries
 from trady.research.runner import evaluate_strategy, final_exam
 from trady.research.walkforward import expand_grid, walk_forward
-from trady.core.config import Config, load_config
+from trady.core.config import Config, ConfigError, load_config
 from trady.intelligence.dataset import HoldoutGuard, load_dataset
 from trady.intelligence.download import download_history
 from trady.intelligence.sources import CcxtSource, SyntheticSource
@@ -55,9 +54,11 @@ def _now_ms() -> int:
     return int(time.time() * 1000)
 
 
-def _db_path(cfg: Config, synthetic: bool) -> Path:
-    path = cfg.db_path
-    return path.with_name("synthetic.sqlite") if synthetic else path
+def _connect(args, cfg: Config):
+    """Datenbank der Umgebung. Testdaten (--synthetic) sind nur in der Umgebung dev erlaubt."""
+    if getattr(args, "synthetic", False) and cfg.get("general.environment") != "dev":
+        raise SystemExit("--synthetic gibt es nur in der Umgebung dev (TRADY_ENV=dev).")
+    return db.connect()
 
 
 def _source(cfg: Config, synthetic: bool, start: int, end: int):
@@ -98,7 +99,7 @@ def cmd_strategies(args, cfg: Config) -> int:
 
 
 def cmd_download(args, cfg: Config) -> int:
-    conn = db.connect(_db_path(cfg, args.synthetic))
+    conn = _connect(args, cfg)
     store = CandleStore(conn)
     timeframes = args.timeframes or cfg.get("data.timeframes")
     quotes = args.quotes or cfg.get("general.quote_candidates")
@@ -136,7 +137,7 @@ def _fx(cfg: Config, store: CandleStore, exchange: str, quote: str, timeframe: s
 
 
 def _setup(args, cfg: Config):
-    conn = db.connect(_db_path(cfg, args.synthetic))
+    conn = _connect(args, cfg)
     store = CandleStore(conn)
     exchange = "synthetic" if args.synthetic else cfg.get("general.exchange", "bitvavo")
     markets = [f"{c}/{args.quote}" for c in args.coins] if args.coins else _markets(cfg, args.quote)
@@ -215,7 +216,7 @@ def cmd_final_exam(args, cfg: Config) -> int:
 
 
 def cmd_record_spread(args, cfg: Config) -> int:
-    conn = db.connect(cfg.db_path)
+    conn = _connect(args, cfg)
     source = CcxtOrderBook(cfg.get("general.exchange", "bitvavo"))
     markets = [m for q in cfg.get("general.quote_candidates") for m in _markets(cfg, q)]
     deadline = time.time() + args.minutes * 60
@@ -234,7 +235,7 @@ def cmd_record_spread(args, cfg: Config) -> int:
 
 
 def cmd_spread_report(args, cfg: Config) -> int:
-    conn = db.connect(cfg.db_path)
+    conn = _connect(args, cfg)
     exchange = cfg.get("general.exchange", "bitvavo")
     stats = {}
     for quote in cfg.get("general.quote_candidates"):
@@ -256,7 +257,7 @@ def cmd_spread_report(args, cfg: Config) -> int:
 
 
 def _conn(args, cfg: Config):
-    return db.connect(_db_path(cfg, args.synthetic))
+    return _connect(args, cfg)
 
 
 def cmd_paper(args, cfg: Config) -> int:
@@ -376,10 +377,9 @@ def cmd_agents(args, cfg: Config) -> int:
 def cmd_dashboard(args, cfg: Config) -> int:
     from trady.apps.dashboard.app import Dashboard, serve
 
-    path = _db_path(cfg, args.synthetic)
-    db.connect(path).close()
+    _connect(args, cfg).close()
     print(f"Dashboard auf http://{args.host}:{args.port} (Anmeldung noetig)")
-    serve(Dashboard(lambda: db.connect(path), cfg, secure_cookie=not args.insecure_cookie, synthetic=args.synthetic), args.host, args.port)
+    serve(Dashboard(db.connect, cfg, secure_cookie=not args.insecure_cookie, synthetic=args.synthetic), args.host, args.port)
     return 0
 
 
@@ -461,12 +461,25 @@ def cmd_research_jobs(args, cfg: Config) -> int:
     return 0
 
 
+def cmd_db(args, cfg: Config) -> int:
+    """Schema anlegen oder auf den neuesten Stand bringen (Alembic)."""
+    if args.action == "upgrade":
+        db.upgrade()
+    conn = db.connect()
+    print(f"Datenbank bereit: Umgebung {conn.environment}, Schema {db.SCHEMA_HEAD}")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="trady", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--synthetic", action="store_true", help="Testdaten statt Boerse, eigene Datenbank")
+    parser.add_argument("--synthetic", action="store_true", help="Testdaten statt Boerse (nur Umgebung dev)")
     sub = parser.add_subparsers(dest="command", required=True)
 
     sub.add_parser("strategies", help="Steckbriefe aller Strategien").set_defaults(func=cmd_strategies)
+
+    p = sub.add_parser("db", help="Datenbank-Schema anlegen/aktualisieren oder pruefen")
+    p.add_argument("action", choices=["upgrade", "status"])
+    p.set_defaults(func=cmd_db)
 
     p = sub.add_parser("download", help="Historie laden und pruefen")
     p.add_argument("--timeframes", nargs="*")
@@ -589,7 +602,11 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    return args.func(args, load_config())
+    try:
+        return args.func(args, load_config())
+    except (ConfigError, db.DatabaseError) as exc:
+        print(f"FEHLER: {exc}", file=sys.stderr)
+        return 3
 
 
 if __name__ == "__main__":

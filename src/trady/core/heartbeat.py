@@ -11,7 +11,7 @@ Server ausfaellt.
 from __future__ import annotations
 
 import json
-import sqlite3
+from trady.core.db import Connection
 import time
 import urllib.request
 from typing import Callable
@@ -23,7 +23,7 @@ PING_ERROR = "heartbeat_ping_error"
 MAX_AGE_S = 300
 
 
-def beat(conn: sqlite3.Connection, *, clock: Callable[[], float] = time.time,
+def beat(conn: Connection, *, clock: Callable[[], float] = time.time,
          ping: Callable[[], None] | None = None) -> None:
     kv_set(conn, KEY, str(int(clock() * 1000)))
     if ping:
@@ -45,13 +45,13 @@ def url_ping(url: str) -> Callable[[], None]:
     return lambda: urllib.request.urlopen(url, timeout=10).close()
 
 
-def age_seconds(conn: sqlite3.Connection, *, clock: Callable[[], float] = time.time) -> float | None:
+def age_seconds(conn: Connection, *, clock: Callable[[], float] = time.time) -> float | None:
     """Alter des letzten Lebenszeichens oder None, wenn es noch keines gab."""
     last = kv_get(conn, KEY)
     return None if last is None else clock() - int(last) / 1000
 
 
-def is_alive(conn: sqlite3.Connection, *, max_age: float = MAX_AGE_S, clock: Callable[[], float] = time.time) -> bool:
+def is_alive(conn: Connection, *, max_age: float = MAX_AGE_S, clock: Callable[[], float] = time.time) -> bool:
     age = age_seconds(conn, clock=clock)
     return age is not None and age <= max_age
 

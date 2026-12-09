@@ -1,4 +1,6 @@
-"""Konfiguration: config/default.toml, optional ueberlagert von config/local.toml.
+"""Konfiguration: config/default.toml, ueberlagert von config/<umgebung>.toml (dev, paper, live).
+
+Die Umgebung kommt aus ``TRADY_ENV``, das Verzeichnis aus ``TRADY_CONFIG_DIR`` (sonst ``config/`` im Repo).
 
 Geheimnisse (API-Schluessel) kommen ausschliesslich aus Umgebungsvariablen und
 werden hier bewusst nicht geladen oder gespeichert.
@@ -13,8 +15,23 @@ from pathlib import Path
 from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-DEFAULT_CONFIG = REPO_ROOT / "config" / "default.toml"
-LOCAL_CONFIG = REPO_ROOT / "config" / "local.toml"
+ENVIRONMENTS = ("dev", "paper", "live")
+
+
+class ConfigError(RuntimeError):
+    """Die Konfiguration fehlt oder passt nicht. Der Bot startet dann nicht."""
+
+
+def config_dir() -> Path:
+    return Path(os.environ.get("TRADY_CONFIG_DIR") or REPO_ROOT / "config")
+
+
+def environment() -> str:
+    """Umgebung aus ``TRADY_ENV``. Es gibt bewusst keinen Standardwert."""
+    env = os.environ.get("TRADY_ENV")
+    if env not in ENVIRONMENTS:
+        raise ConfigError(f"TRADY_ENV muss eine von {ENVIRONMENTS} sein, ist aber {env!r}.")
+    return env
 
 
 def _merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
@@ -39,21 +56,25 @@ class Config:
             node = node[part]
         return node
 
-    @property
-    def db_path(self) -> Path:
-        path = Path(os.environ.get("TRADY_DB_PATH") or self.get("general.db_path", "data/trady.sqlite"))
-        return path if path.is_absolute() else REPO_ROOT / path
-
     def market(self, coin: str, quote: str) -> str:
         return f"{coin}/{quote}"
 
 
 def load_config(*paths: Path) -> Config:
-    """Laedt die Konfiguration. Ohne Argumente: default.toml + local.toml."""
-    files = list(paths) if paths else [DEFAULT_CONFIG, LOCAL_CONFIG]
+    """Laedt die Konfiguration. Ohne Argumente: default.toml + <umgebung>.toml. Eine fehlende Datei ist ein Fehler."""
+    if paths:
+        files = list(paths)
+    else:
+        env = environment()
+        files = [config_dir() / "default.toml", config_dir() / f"{env}.toml"]
     raw: dict[str, Any] = {}
     for path in files:
-        if path.exists():
-            with path.open("rb") as fh:
-                raw = _merge(raw, tomllib.load(fh))
+        if not path.is_file():
+            raise ConfigError(f"Konfigurationsdatei fehlt: {path}")
+        with path.open("rb") as fh:
+            raw = _merge(raw, tomllib.load(fh))
+    if not paths:
+        declared = raw.get("general", {}).get("environment")
+        if declared != env:
+            raise ConfigError(f"{files[1]} nennt die Umgebung {declared!r}, erwartet {env!r}.")
     return Config(raw)

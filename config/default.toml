@@ -6,7 +6,6 @@ exchange = "bitvavo"
 base_currency = "EUR"            # Alles wird in Euro abgerechnet (Bauplan 2)
 coins = ["BTC", "ETH", "XRP"]
 quote_candidates = ["USDC", "EUR"]  # Offene Entscheidung, Wahl nach Spread-Messung
-db_path = "data/trady.sqlite"
 
 [data]
 history_years = 5

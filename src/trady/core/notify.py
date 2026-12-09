@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import json
 import os
-import sqlite3
+from trady.core.db import Connection
 import urllib.parse
 import urllib.request
 from typing import Any, Callable
@@ -36,13 +36,13 @@ def http_transport(token: str) -> Transport:
 class Notifier:
     """Speichert jede Meldung und verschickt sie, wenn Telegram eingerichtet ist."""
 
-    def __init__(self, conn: sqlite3.Connection, *, transport: Transport | None = None, chat_id: str | None = None) -> None:
+    def __init__(self, conn: Connection, *, transport: Transport | None = None, chat_id: str | None = None) -> None:
         self.conn = conn
         self.transport = transport
         self.chat_id = str(chat_id) if chat_id else None
 
     @classmethod
-    def from_env(cls, conn: sqlite3.Connection) -> "Notifier":
+    def from_env(cls, conn: Connection) -> "Notifier":
         token, chat = os.environ.get("TELEGRAM_BOT_TOKEN"), os.environ.get("TELEGRAM_CHAT_ID")
         if token and chat:
             return cls(conn, transport=http_transport(token), chat_id=chat)

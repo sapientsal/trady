@@ -2,21 +2,22 @@
 
 from __future__ import annotations
 
-import sqlite3
+from trady.core.db import Connection
 from typing import Iterable
 
 from trady.core.models import Candle
 
 
 class CandleStore:
-    def __init__(self, conn: sqlite3.Connection) -> None:
+    def __init__(self, conn: Connection) -> None:
         self.conn = conn
 
     def upsert(self, exchange: str, market: str, timeframe: str, candles: Iterable[Candle]) -> int:
         rows = [(exchange, market, timeframe, c.ts, c.open, c.high, c.low, c.close, c.volume) for c in candles]
         self.conn.executemany(
-            "INSERT OR REPLACE INTO candles (exchange, market, timeframe, ts, open, high, low, close, volume)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO candles (exchange, market, timeframe, ts, open, high, low, close, volume)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (exchange, market, timeframe, ts) DO UPDATE SET"
+            " open = excluded.open, high = excluded.high, low = excluded.low, close = excluded.close, volume = excluded.volume",
             rows,
         )
         self.conn.commit()

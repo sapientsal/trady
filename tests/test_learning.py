@@ -39,7 +39,8 @@ def build(names=("a", "b", "c")):
 
 
 def snapshot(conn, strategy, ts, equity):
-    conn.execute("INSERT OR REPLACE INTO equity_snapshots (account_id, strategy, mode, ts, equity) VALUES (1, ?, 'paper', ?, ?)",
+    conn.execute("INSERT INTO equity_snapshots (account_id, strategy, mode, ts, equity) VALUES (1, ?, 'paper', ?, ?)"
+                 " ON CONFLICT (account_id, strategy, mode, ts) DO UPDATE SET equity = excluded.equity",
                  (strategy, ts, equity))
 
 
@@ -67,7 +68,7 @@ def test_no_automatic_capital_shifting_exists():
     import trady.trading.evaluation as evaluation
     conn, *_ = build()
     assert not hasattr(evaluation, "rebalance") and not hasattr(evaluation, "target_shares")
-    assert conn.execute("SELECT COUNT(*) FROM sqlite_master WHERE name = 'capital_transfers'").fetchone()[0] == 0
+    assert conn.execute("SELECT COUNT(*) FROM information_schema.tables WHERE table_name = 'capital_transfers'").fetchone()[0] == 0
 
 
 def test_phase_learning_needs_evidence():

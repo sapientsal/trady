@@ -1,0 +1,5 @@
+# Umgebung dev: Entwicklung und Tests. Testdaten (--synthetic) sind nur hier erlaubt.
+# Eigene Datenbank ueber TRADY_DATABASE_URL. Werte hier ueberlagern default.toml.
+
+[general]
+environment = "dev"

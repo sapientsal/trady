@@ -686,3 +686,263 @@ Etappenbericht aufgelistet. Wurde nichts gefunden, steht das ausdrücklich im Be
 - Telegram-Befehle nur von der hinterlegten Chat-ID, nur Stoppen und Status.
 - Nichts als fertig melden, was Platzhalter oder TODO enthält.
 
+
+---
+
+# V1.1 final
+
+Stand 09.12.2026. Final geprüft und ab jetzt verbindliche Entwicklungsgrundlage. Enthält die
+V1.1-Ergänzung vollständig. **Bei Widerspruch gilt V1.1 final.** Die Grundarchitektur bleibt.
+Nichts wird neu gebaut, was schon funktioniert.
+
+**Vorgehen.** (1) Vorhandenen Stand analysieren und in `docs/V1.1-MIGRATION.md` festhalten.
+(2) Reihenfolge nach Priorität: (a) Datenmodell und Struktur, (b) Risikokonfiguration,
+(c) Backtest-Korrektheit und Reproduzierbarkeit, (d) alles Weitere in der Phase, in die es
+gehört. (3) Alle bisherigen Tests müssen nach der Migration grün sein.
+
+**Änderungsregel.** Der Bauplan ändert sich nur noch durch eine konkrete technische
+Erkenntnis, ein Testergebnis, eine nachgewiesene Schwachstelle oder eine geänderte äußere
+Tatsache (z. B. Börsen-API). Jede Änderung steht mit Datum, Anlass und Beleg in
+`docs/BAUPLAN-AENDERUNGEN.md`. Abweichungen werden vorgeschlagen, nicht stillschweigend
+umgesetzt.
+
+## A. Struktur
+
+- Ein Repo, eine Datenbank, vier Pakete: `core`, `trading` (Strategie-Laufzeit, Portfolio
+  Manager, Risk Manager, Order State Manager, Börse, Abgleich, Notabschaltung),
+  `intelligence` (Marktdaten, Spread-Aufzeichnung, Marktphasen, News, Sentiment, Makro),
+  `research` (Backtest, Walk-Forward, Statistik, Strategie-Register).
+- Keine Microservices. Research läuft als eigener Prozess, nie im Handelsprozess.
+- Einziger Weg zu einer Order: Strategie → Portfolio Manager → Risk Manager (Veto) → Order
+  State Manager → Börse.
+- PostgreSQL mit Alembic (kein SQLite). Konto-ID in jeder Tabelle. Geld als Decimal, Zeit in
+  UTC, Handelstag = UTC-Tag.
+- Umgebungen `dev` (simulierte Börse), `paper` (echte Daten, simulierte Ausführung), `live`
+  (echte Schlüssel nur hier), je eigene Datenbank und Konfiguration.
+
+## B. Risikogrenzen
+
+Ersetzen alle bisherigen Werte. Zentral in einer Konfiguration, jede Änderung protokolliert,
+kein Agent kann sie ändern.
+
+- Positionsgröße = Risiko / Abstand zum Stop. Risiko = Verlust bei Stop inklusive
+  geschätzter Kosten.
+- Risiko je Trade: Swing 0,5 %, Day Trading 0,25 % des Gesamtkapitals.
+- Offenes Gesamtrisiko: max 1,5 %. BTC, ETH, XRP sind ein Risikoblock.
+- Gebundenes Kapital: max 50 % (Swing max 35 %, Day Trading max 15 %).
+- Tagesverlust 1,5 %: keine neuen Einstiege bis zum nächsten UTC-Tag, Day-Positionen
+  schließen. Swing-Positionen bleiben mit ihren Stops.
+- Wochenverlust 4 %: keine neuen Einstiege bis zur nächsten Woche.
+- Drawdown vom Höchststand 10 %: Pause, nur Stops aktiv.
+- Drawdown 15 %: glattstellen, Stopp, Neustart nur durch den Nutzer.
+- Trade nur, wenn erwartete Kosten ≤ 15 % des Trade-Risikos.
+- Jede Grenze braucht einen Test, der sie auslöst.
+- Risiken außerhalb der Kapitalbindung:
+  - Börsenlimit: auf Bitvavo höchstens das festgelegte Trading-Kapital, Anzeige des
+    betroffenen Betrags im Risk Center.
+  - Ungenutztes USDC höchstens in Höhe des Day-Trading-Topfs.
+  - Stablecoin-Wächter: USDC weicht > 1 % vom Sollwert ab → USDC-Handel pausieren, Alarm.
+  - Börsen-Wächter: Störung oder gesperrte Auszahlungen → Pause, Alarm.
+
+## C. Portfolio Manager
+
+Fester Code, vor dem Risk Manager.
+
+- Töpfe und Zuteilung nach Status: Approved kleiner fester Betrag, Champions teilen ihren
+  Topf nach gleichem Risiko.
+- Feste Rangfolge bei konkurrierenden Signalen, Obergrenze je Coin und je Strategie,
+  gegensätzliche Signale heben sich auf.
+- Jede Entscheidung, auch Ablehnungen, mit Grund ins Journal.
+- Keine automatische Kapitalverschiebung nach kurzfristiger Leistung.
+
+## D. Strategy Lifecycle
+
+- Status: Research, Backtesting, Validation, Challenger (Paper), Approved (live klein),
+  Champion, Suspended, Retired.
+- Version = Code-Stand + Parametersatz + Datenversion. Ergebnisse, Statuswechsel und
+  Freigaben werden gespeichert, nie überschrieben.
+- Neue Versionen treten als Challenger gegen den Champion an. Approved und Champion nur mit
+  Freigabe des Nutzers.
+- Marktphasenfilter und Zuteilungsregel sind eigene Einträge mit eigenem Backtest gegen
+  „Filter aus“ und „gleiche Zuteilung“.
+- Steckbrief je Strategie mit Begründung, wer auf der Gegenseite Geld verliert und warum.
+
+## E. Datenebenen
+
+- Forschungsdaten: lange Historie der Euro-Paare und einer zweiten Börse. Belegen, ob eine
+  Idee grundsätzlich trägt.
+- Handelsplatzdaten: Kerzen, Spread, Tiefe und Gebühren genau des Marktes, auf dem
+  gehandelt wird.
+- Abschließende Validierung immer auf dem Handelsmarkt. Eine Strategie für BTC-USDC besteht
+  nicht allein mit BTC-EUR-Ergebnissen. USDC-Ergebnisse in USDC und in Euro ausweisen.
+- Reicht die Historie des Handelsmarktes nicht für die Mindestzahl an Trades, verlängert
+  sich die Paper-Phase; Status bleibt Challenger.
+- Jedes Ergebnis nennt Datenebene und Markt.
+
+## F. Statistik und Freigabekriterien
+
+Statistische Ergebnisse sind Evidenz, kein Beweis künftiger Profitabilität.
+
+Kennzahlen: Nettorendite, max Drawdown, Sharpe, Sortino, Calmar, Profit Factor,
+Erwartungswert je Trade, Ø Gewinn und Verlust, Trefferquote, Trades, Marktexposition,
+Ergebnis je Marktphase, Handelskosten.
+
+Validation → Challenger nur, wenn ALLE Punkte erfüllt sind:
+
+1. Engine-Kontrolltests grün: Zukunftstest, Kaufen und Halten exakt, Zufallseinstiege
+   ergeben im Mittel die negativen Kosten.
+2. Mindestens 100 unabhängige Trade-Gruppen (Day Trading) bzw. 30 (Swing), über mehrere
+   Marktphasen.
+3. Untere Grenze des 90-%-Bootstrap-Intervalls der Nettorendite nach Kosten > 0
+   (5.000 Ziehungen, fester Seed).
+4. Deflated Sharpe Ratio ≥ 0,90 (für Approved ≥ 0,95). Versuche = alle Varianten der
+   Strategie-Familie im Register, mindestens 10.
+5. Besser als 95 % von 1.000 Zufallsstrategien mit gleicher Trade-Zahl, Haltedauer und
+   Exposition.
+6. Besser als Kaufen und Halten bei GLEICHER durchschnittlicher Exposition (mehr Rendite
+   bei ähnlichem Risiko oder ähnliche Rendite bei deutlich geringerem Drawdown).
+7. Robust: nicht negativ bei doppelten Kosten, nicht negativ ohne die besten 5 % der
+   Trades, positiv bei um 20 % verschobenen Parametern, Mehrheit der Walk-Forward-Fenster
+   positiv.
+8. Handelsplatzspezifische Validierung bestanden (Punkt E).
+9. Abschlussprüfung auf dem unberührten Datensatz bestanden.
+10. Critic-Bericht ohne offenen Einwand.
+
+Abhängige Trades: Trades derselben Strategie am selben UTC-Tag auf BTC/ETH/XRP oder mit
+zeitlicher Überlappung sind EINE Gruppe. Block-Bootstrap der Tagesergebnisse, Blocklänge ≥
+längste Haltedauer (Swing mindestens 5 Tage). Im Walk-Forward eine Lücke ≥ längste
+Haltedauer zwischen Entwicklungs- und Testabschnitt.
+
+Unberührter Datensatz (letzte 6 Monate): technisch gesperrt für Strategie-Code und
+Research, jeder Zugriff protokolliert. Jede Version genau einmal; durchgefallen = Retired,
+keine Nachbesserung auf demselben Datensatz. Das Sicherheitsniveau wird durch die Zahl
+bisheriger Prüfungen geteilt. Nach 5 Prüfungen verbraucht: geht in die Forschungsdaten,
+neuer Datensatz aus neu angefallenen Daten ab 6 Monaten. Solange keiner existiert:
+mindestens 12 Wochen Paper statt Abschlussprüfung.
+
+Weiterhin: Kerze für Kerze, derselbe Code wie live, Signal bei Kerzenschluss und Ausführung
+frühestens zum nächsten Kurs, Limit-Order nur ausgeführt, wenn der Kurs klar durch das Limit
+ging, Versuchszähler, Misstrauens-Alarm (> 30 % Jahresrendite, Sharpe > 2).
+
+## G. Reproduzierbarkeit
+
+Jeder Backtest-Lauf speichert: Commit (Läufe mit ungespeicherten Änderungen sind markiert
+und zählen nicht für Freigaben), Strategie-Version und Parameter, Datenversion als Prüfsumme
+(Datensätze unveränderlich), Risikokonfiguration und Kostenmodell mit Prüfsumme,
+Python-Version, Prüfsumme des Lockfiles, Docker-Image, alle Seeds, Zeitraum, Markt,
+Datenebene, Prüfsumme des Ergebnisses. Ein Befehl wiederholt einen Lauf per Kennung und
+vergleicht. Ein Test prüft, dass derselbe Lauf zweimal dasselbe Ergebnis liefert.
+
+## H. Order State Manager, Abgleich, Notabschaltung
+
+- Zustände je Order: erstellt, gesendet, bestätigt, teilweise ausgeführt, ausgeführt,
+  storniert, abgelehnt, unbekannt.
+- Eine Order-Warteschlange. Eigene Order-ID vor dem Senden speichern. Nach Timeout erst mit
+  dieser ID nachfragen, nie blind neu senden.
+- Position = tatsächlich ausgeführte Menge. „Unbekannt“ blockiert den Markt bis zum
+  Abgleich.
+- Abgleich regelmäßig und nach jedem Neustart oder Abbruch. Die Börse ist die Wahrheit. Bei
+  Abweichung stoppen und melden.
+- Notabschaltung als eigenes Programm, unabhängig vom Bot.
+  - **Stufe Pause:** keine neuen Orders, Einstiegs-Orders stornieren, Positionen und Stops
+    bleiben.
+  - **Stufe Glattstellen**, feste Reihenfolge:
+    1. Dauerhaftes Stopp-Kennzeichen setzen. Die Warteschlange prüft es vor jedem Senden;
+       nicht lesbar = nicht senden.
+    2. Handelsprozess bestätigt den Stopp oder wird beendet. Erst dann weiter, damit kein
+       zweiter Prozess parallel Orders schickt.
+    3. Je Markt: offene Orders stornieren, erneut abfragen, wiederholen, bis mehrere
+       Sekunden keine offene Order mehr erscheint.
+    4. Bestand von der Börse lesen, nicht aus der Datenbank.
+    5. Zum Markt verkaufen. Den Stop eines Marktes erst unmittelbar vor dessen Verkauf
+       stornieren; scheitert der Verkauf, Stop sofort wieder setzen.
+    6. Erneut abgleichen. „Glattstellung bestätigt“ erst, wenn alle Positionen bis auf
+       Reste unter der Mindestordergröße weg sind.
+  - Börse nicht erreichbar: nichts stornieren, Stops bleiben, Meldung, Wiederholung mit
+    wachsendem Abstand, wiederholter Alarm.
+  - Verkauf gescheitert oder teilweise: „Glattstellung unvollständig“ mit Markt und
+    Restmenge, weitere Versuche, Alarm bis zur Bestätigung durch den Nutzer.
+  - Kurze Handanleitung im Repo: API-Schlüssel in Bitvavo löschen, Positionen in der App
+    schließen.
+- Tägliche Datenbanksicherung außerhalb des Servers, Wiederherstellung getestet.
+- Ausfalltests gegen die simulierte Börse: Abbruch, Timeout, Ablehnung, Teilausführung,
+  Neustart mitten im Trade, doppelte Nachricht, Anfragesperre und jeder Fehlerfall der
+  Notabschaltung.
+
+## I. Transaktionsdokumentation
+
+Nur Dokumentation, keine steuerliche Bewertung, keine Steuerberechnung.
+
+- Jeder Vorgang: Käufe, Verkäufe, Tausch Euro↔USDC, Gebühren, Ein- und Auszahlungen.
+- Je Vorgang: Zeit UTC, Markt, Richtung, Menge, Preis, Gebühr mit Währung, Order- und
+  Ausführungs-ID der Börse, Strategie, Konto.
+- Euro-Gegenwert zum Ausführungszeitpunkt mit Kurs und Kursquelle (USDC-EUR-Markt von
+  Bitvavo).
+- Anschaffungskosten und Veräußerungserlöse in Euro, Zuordnung der Verkäufe zu Käufen nach
+  Anschaffungsreihenfolge mit Datum und Haltedauer.
+- Quelle sind bestätigte Ausführungen der Börse. Regelmäßiger Abgleich mit dem
+  Bitvavo-Handelsverlauf. Einträge unveränderlich.
+- CSV-Export für frei wählbaren Zeitraum. Paper-Trades getrennt.
+- Datenmodell jetzt anlegen, Export fertig und geprüft vor Phase 5.
+
+## J. Bitvavo
+
+Geprüft 09.12.2026. Vor dem Bau der Anbindung erneut in der offiziellen Doku prüfen, Fakten
+nach `docs/BITVAVO.md`.
+
+- Gebühren: Euro-Märkte 0,15 % Maker / 0,25 % Taker. USDC-Märkte 0,05 % / 0,05 %. Tausch
+  USDC/EUR 0,10 % je Richtung.
+- Swing auf Euro-Paaren mit Limit-Orders. Day Trading auf BTC-USDC, ETH-USDC, XRP-USDC,
+  Market-Orders erlaubt.
+- USDC-Paare existieren seit Juli 2024 und sind dünner: Spread und Tiefe dauerhaft
+  aufzeichnen, in Phase 1 eine Woche messen.
+- Ordertypen: market, limit, stopLoss, stopLossLimit, takeProfit, takeProfitLimit. Kein
+  kombinierter Stop-und-Ziel-Auftrag gefunden: Stop immer an der Börse, Gewinnziel verwaltet
+  der Bot.
+- operatorId (Zahl) Pflicht bei jeder Handelsanfrage. clientOrderId für eigene Order-IDs.
+- 1000 Gewichtspunkte pro Minute. Offene Orders je Markt abfragen (5 Punkte), nicht für alle
+  Märkte (100). Zentraler Zähler mit Reserve; Stornieren und Stops haben Vorrang.
+- Kerzen: max 1440 je Anfrage, Intervalle ohne Handel fehlen. Lücken erkennen und als „kein
+  Handel“ auffüllen.
+
+## K. Agenten, Research, Kosten
+
+- KI-Agenten nur für Sprache: News, Sentiment-Texte, Makro/Politik, Analyse (alle im
+  Schattenmodus), Critic als Pflichtschritt vor Validation.
+- Normaler Code, keine KI: Performance, System Health, Korrelation, Marktmikrostruktur (in
+  V1 nur aufzeichnen).
+- Einfache Research-Funktion ab bestandenem Prüfpunkt von Phase 2, unabhängig davon, ob
+  eine Start-Strategie besteht oder live handelt: kein freier Code, nur Kombination
+  vorhandener Bausteine mit Steckbrief, höchstens 20 Varianten pro Monat, jede zählt im
+  Versuchszähler, kein Zugriff auf den unberührten Datensatz, läuft im Research-Prozess,
+  Nachrang gegenüber Kapitalschutz und Betrieb.
+- Jeder Agent einzeln schaltbar, feste strukturierte Ausgabe, kein Zugriff auf Schlüssel,
+  Orders oder Konfiguration. Je Aufruf: Quelle, Prompt-Version, feste Modellversion,
+  Antwort, Antwortzeit, Kosten.
+- KI-Tageslimit technisch erzwungen, Startwert 10 € pro Monat. Kleines Modell, Aufruf nur
+  bei neuen Meldungen und Signalen. Keine kostenpflichtigen Daten. Dashboard zeigt Ergebnis
+  vor und nach Betriebskosten.
+
+## L. Dashboard V1
+
+Nur lesend, mit Anmeldung: Overview, Strategies, Risk Center, Journal, Infrastructure.
+Übrige Bereiche nur in der Navigation vorsehen.
+
+## M. Reihenfolge
+
+0 Migration auf V1.1 → 1 Daten und Backtest-Kern → 2 Strategien, Statistik, Register
+(danach einfache Research-Funktion parallel) → 3 Portfolio, Risk, Order State Manager gegen
+simulierte Börse → 4 Paper Trading auf dem Server, Monitoring, Notabschaltung, Backups,
+Dashboard, Agenten im Schattenmodus → 5 Sicherheitsprüfung und Mikro-Live → 6 Approved →
+7 freie Research-Agenten und Weiteres.
+
+Eine Phase ist erst fertig, wenn ihr Prüfpunkt bestanden ist und der unabhängige Prüf-Agent
+seine Funde abgearbeitet sieht.
+
+## Nicht bauen
+
+Kundenoberfläche, Abrechnung, weitere Börsen, frei codierende Research-Agenten, On-Chain,
+Derivate, maschinelles Lernen, Steuerberechnung, übrige Dashboard-Bereiche.
+
+Alle bisherigen Regeln (Tests, Prüf-Agent je Etappe, Sicherheitsregeln, keine echten Trades
+ohne Freigabe des Nutzers) gelten weiter.

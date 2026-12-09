@@ -12,7 +12,7 @@ Grundsaetze:
 
 from __future__ import annotations
 
-import sqlite3
+from trady.core.db import Connection
 import time
 from collections import deque
 from dataclasses import dataclass, field
@@ -67,7 +67,7 @@ class RiskDecision:
 
 
 class RiskManager:
-    def __init__(self, conn: sqlite3.Connection, account_id: int = DEFAULT_ACCOUNT_ID, *,
+    def __init__(self, conn: Connection, account_id: int = DEFAULT_ACCOUNT_ID, *,
                  clock: Callable[[], float] = time.time,
                  on_alert: Callable[[str], None] | None = None) -> None:
         self.conn = conn

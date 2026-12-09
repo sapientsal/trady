@@ -17,7 +17,7 @@ Echtes Geld, Risikogrenzen und das Scharfschalten von Agenten bleiben Stufe 3.
 from __future__ import annotations
 
 import json
-import sqlite3
+from trady.core.db import Connection
 from typing import Any, Callable
 
 from trady.core.costs import CostModel
@@ -89,17 +89,18 @@ def build_variant(spec: dict[str, Any], markets: list[str]) -> Strategy:
 
 # -- Vorschlaege ---------------------------------------------------------------
 
-def create_proposal(conn: sqlite3.Connection, kind: str, spec: dict[str, Any], *, status: str, now: int, result: dict | None = None,
+def create_proposal(conn: Connection, kind: str, spec: dict[str, Any], *, status: str, now: int, result: dict | None = None,
                     account_id: int = DEFAULT_ACCOUNT_ID) -> int:
-    cur = conn.execute("INSERT INTO proposals (account_id, ts, kind, strategy, payload_json, status, result_json) VALUES (?, ?, ?, ?, ?, ?, ?)",
+    cur = conn.execute("INSERT INTO proposals (account_id, ts, kind, strategy, payload_json, status, result_json) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id",
                        (account_id, now, kind, spec["base"], json.dumps(spec, sort_keys=True), status, json.dumps(result or {})))
+    new_id = int(cur.fetchone()[0])
     conn.commit()
-    audit(conn, "proposal_created", {"id": cur.lastrowid, "kind": kind, "strategy": spec["base"], "status": status},
+    audit(conn, "proposal_created", {"id": new_id, "kind": kind, "strategy": spec["base"], "status": status},
           actor="learning", account_id=account_id)
-    return int(cur.lastrowid)
+    return new_id
 
 
-def _update(conn: sqlite3.Connection, proposal_id: int, status: str, result: dict[str, Any]) -> None:
+def _update(conn: Connection, proposal_id: int, status: str, result: dict[str, Any]) -> None:
     row = conn.execute("SELECT result_json FROM proposals WHERE id = ?", (proposal_id,)).fetchone()
     merged = {**json.loads(row["result_json"]), **result}
     conn.execute("UPDATE proposals SET status = ?, result_json = ? WHERE id = ?", (status, json.dumps(merged), proposal_id))
@@ -107,7 +108,7 @@ def _update(conn: sqlite3.Connection, proposal_id: int, status: str, result: dic
     audit(conn, "proposal_status", {"id": proposal_id, "status": status}, actor="learning")
 
 
-def decide(conn: sqlite3.Connection, proposal_id: int, *, accept: bool, actor: str, now: int) -> str:
+def decide(conn: Connection, proposal_id: int, *, accept: bool, actor: str, now: int) -> str:
     """Uebernehmen oder verwerfen. Nur Menschen, und uebernommen wird nur, was den Test bestanden hat."""
     if actor.lower() in FORBIDDEN_ACTORS:
         raise RiskLimitError(f"{actor!r} darf Vorschlaege nicht freigeben. Das braucht einen Menschen.")
@@ -141,7 +142,7 @@ def _wf_passes(wf) -> str | None:
     return None
 
 
-def reoptimize(conn: sqlite3.Connection, strategy: str, markets: list[str], dataset: Dataset, costs: CostModel,
+def reoptimize(conn: Connection, strategy: str, markets: list[str], dataset: Dataset, costs: CostModel,
                grid: list[dict[str, Any]], *, train_bars: int, test_bars: int, now: int, min_trades: int = 30,
                suspicion: dict | None = None) -> int | None:
     """Monatliche Neu-Optimierung. Liefert die Nummer des Vorschlags oder None, wenn sich nichts aendert."""
@@ -181,7 +182,7 @@ def _forward(strategy: Strategy, store: CandleStore, exchange: str, timeframe: s
     return {"rendite": res.final_equity / res.initial_capital - 1, "drawdown": drawdown, "trades": len(res.trades)}
 
 
-def forward_test(conn: sqlite3.Connection, proposal_id: int, store: CandleStore, exchange: str, markets: list[str], costs: CostModel,
+def forward_test(conn: Connection, proposal_id: int, store: CandleStore, exchange: str, markets: list[str], costs: CostModel,
                  now: int, *, min_days: int = 28, max_days: int = 84, margin: float = 0.005) -> str:
     """Vergleicht neu gegen alt auf den Kerzen seit dem Vorschlag. Diese Kerzen hat bei der Auswahl niemand gesehen.
 
@@ -223,7 +224,7 @@ def forward_test(conn: sqlite3.Connection, proposal_id: int, store: CandleStore,
 class Stage2Jobs:
     """Aufgaben des Research-Prozesses: laufende Vorwaertstests pruefen, monatlich neu optimieren. Laeuft nie im Handelsprozess."""
 
-    def __init__(self, conn: sqlite3.Connection, store: CandleStore, exchange: str, markets: list[str], costs: CostModel, *,
+    def __init__(self, conn: Connection, store: CandleStore, exchange: str, markets: list[str], costs: CostModel, *,
                  dataset_for: Callable[[str], Dataset | None], timeframes: dict[str, str], grids: dict[str, list[dict[str, Any]]],
                  clock: Callable[[], float], every_days: int = 30, check_days: int = 7,
                  min_trades: dict[str, int] | None = None, suspicion: dict | None = None) -> None:

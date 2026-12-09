@@ -7,7 +7,7 @@ Halten (je Coin und als Mischung). Jeder Aufruf zaehlt als Versuch.
 
 from __future__ import annotations
 
-import sqlite3
+from trady.core.db import Connection
 from dataclasses import dataclass, field
 from typing import Callable
 
@@ -110,7 +110,7 @@ def run_benchmarks(dataset: Dataset, markets: list[str], costs: CostModel, **eng
 
 
 def evaluate_strategy(
-    conn: sqlite3.Connection | None,
+    conn: Connection | None,
     factory: Callable[[], Strategy],
     dataset: Dataset,
     costs: CostModel,
@@ -160,7 +160,7 @@ def evaluate_strategy(
 
 
 def final_exam(
-    conn: sqlite3.Connection,
+    conn: Connection,
     store: CandleStore,
     guard: HoldoutGuard,
     exchange: str,

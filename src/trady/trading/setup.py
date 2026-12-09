@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import sqlite3
+from trady.core.db import Connection
 import time
 from typing import Any, Callable
 
@@ -22,7 +22,7 @@ from trady.trading.engine import TradingEngine
 from trady.trading.runner import LiveRunner
 
 
-def active_params(conn: sqlite3.Connection, strategy: str, account_id: int = DEFAULT_ACCOUNT_ID) -> dict[str, Any]:
+def active_params(conn: Connection, strategy: str, account_id: int = DEFAULT_ACCOUNT_ID) -> dict[str, Any]:
     """Parameter aus dem zuletzt vom Admin uebernommenen Vorschlag. Ohne Vorschlag: Standardwerte."""
     import json
 
@@ -31,7 +31,7 @@ def active_params(conn: sqlite3.Connection, strategy: str, account_id: int = DEF
     return json.loads(row["payload_json"]).get("params", {}) if row else {}
 
 
-def strategy_factories(cfg: Config, conn: sqlite3.Connection | None = None) -> dict[str, tuple[str, Callable[[], Strategy]]]:
+def strategy_factories(cfg: Config, conn: Connection | None = None) -> dict[str, tuple[str, Callable[[], Strategy]]]:
     """Name -> (Zeitrahmen, Fabrik) fuer alle Strategien aus ``[paper.strategies]``.
 
     Mit ``conn`` gelten die Parameter aus uebernommenen Vorschlaegen des Lernkreislaufs.
@@ -46,7 +46,7 @@ def strategy_factories(cfg: Config, conn: sqlite3.Connection | None = None) -> d
     return out
 
 
-def build_paper(conn: sqlite3.Connection, cfg: Config, *, source: Any = None, prices: Any = None,
+def build_paper(conn: Connection, cfg: Config, *, source: Any = None, prices: Any = None,
                 notifier: Notifier | None = None, clock: Callable[[], float] = time.time,
                 sleep: Callable[[float], None] = time.sleep, ping: Callable[[], None] | None = None,
                 account_id: int = DEFAULT_ACCOUNT_ID, agents: Any = None) -> tuple[TradingEngine, LiveRunner | None]:
@@ -91,6 +91,6 @@ def build_paper(conn: sqlite3.Connection, cfg: Config, *, source: Any = None, pr
     return engine, runner
 
 
-def health(conn: sqlite3.Connection, *, clock: Callable[[], float] = time.time) -> dict[str, Any]:
+def health(conn: Connection, *, clock: Callable[[], float] = time.time) -> dict[str, Any]:
     age = heartbeat.age_seconds(conn, clock=clock)
     return {"alive": age is not None and age <= heartbeat.MAX_AGE_S, "heartbeat_age_seconds": age}

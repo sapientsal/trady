@@ -17,13 +17,12 @@ PASSWORD = "ein-langes-passwort"
 
 
 @pytest.fixture
-def app(tmp_path):
-    path = tmp_path / "t.sqlite"
-    conn = db.connect(path)
+def app():
+    conn = db.connect()
     auth.create_user(conn, "sal", PASSWORD, now=NOW)
     seed_limits(conn, load_config())
     clock = {"t": NOW / 1000}
-    dash = Dashboard(lambda: db.connect(path), load_config(), clock=lambda: clock["t"])
+    dash = Dashboard(db.connect, load_config(), clock=lambda: clock["t"])
     dash.conn, dash.clock = conn, clock
     return dash
 
@@ -118,13 +117,11 @@ def test_logout_ends_the_session(app):
 def test_dashboard_renders_a_real_paper_run(tmp_path, monkeypatch, capsys):
     from trady.apps import cli
 
-    monkeypatch.setenv("TRADY_DB_PATH", str(tmp_path / "trady.sqlite"))
     monkeypatch.setenv("TRADY_DASHBOARD_PASSWORD", PASSWORD)
     assert cli.main(["--synthetic", "paper", "--ticks", "1"]) == 0
     assert cli.main(["--synthetic", "dashboard-user", "sal"]) == 0
     assert cli.main(["--synthetic", "dashboard-user", "sal"]) == 2          # gibt es schon
-    path = tmp_path / "synthetic.sqlite"
-    dash = Dashboard(lambda: db.connect(path), load_config(), synthetic=True)
+    dash = Dashboard(db.connect, load_config(), synthetic=True)
     _, headers, _ = login(dash)
     status, _, body = dash.handle("GET", "/", headers)
     html = body.decode()

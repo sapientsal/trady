@@ -1,0 +1,8 @@
+# Umgebung live: Echtes Geld. Nur hier werden Boersen-Schluessel gelesen. Freigabe entscheidet allein der Mensch.
+# Eigene Datenbank ueber TRADY_DATABASE_URL. Werte hier ueberlagern default.toml.
+
+[general]
+environment = "live"
+
+[live]
+enabled = false                  # bleibt false, bis du Mikro-Live ausdruecklich freigibst

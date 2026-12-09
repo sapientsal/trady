@@ -10,8 +10,8 @@ from trady.core.limiter import RateLimiter
 from trady.core.models import Candle, OrderType, Side
 
 M = "BTC/EUR"
-ON = Config({"live": {"enabled": True}})
-ENV = {LIVE_ENV: LIVE_PHRASE}
+ON = Config({"general": {"environment": "live"}, "live": {"enabled": True}})
+ENV = {"TRADY_ENV": "live", LIVE_ENV: LIVE_PHRASE}
 
 
 class FakeBitvavo:
@@ -75,7 +75,10 @@ def test_live_trading_is_off_by_default():
     assert load_config().get("live.enabled") is False
     assert not live_allowed(load_config(), ENV)                    # Konfiguration aus
     assert not live_allowed(ON, {})                                # Umgebungsvariable fehlt
-    assert not live_allowed(ON, {LIVE_ENV: "ja"})
+    assert not live_allowed(ON, {"TRADY_ENV": "live", LIVE_ENV: "ja"})
+    assert not live_allowed(ON, {"TRADY_ENV": "paper", LIVE_ENV: LIVE_PHRASE})        # nur in der Umgebung live
+    assert not live_allowed(Config({"general": {"environment": "paper"}, "live": {"enabled": True}}), ENV)
+    assert not live_allowed(Config({"general": {"environment": "live"}, "live": {"enabled": "ja"}}), ENV)
     assert live_allowed(ON, ENV)
     for cfg, env in ((load_config(), ENV), (ON, {}), (Config({}), {})):
         client = FakeBitvavo()

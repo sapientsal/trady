@@ -1,0 +1,5 @@
+# Umgebung paper: Paper Trading auf dem Server: echte Marktdaten, virtuelles Geld, keine Boersen-Schluessel.
+# Eigene Datenbank ueber TRADY_DATABASE_URL. Werte hier ueberlagern default.toml.
+
+[general]
+environment = "paper"

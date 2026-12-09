@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 import os
-import sqlite3
+from trady.core.db import Connection
 import time
 from collections import deque
 from typing import Any, Callable
@@ -22,7 +22,7 @@ from trady.core.db import audit
 
 
 class AgentService:
-    def __init__(self, conn: sqlite3.Connection, *, news: NewsAgent | None = None, sentiment: SentimentAgent | None = None,
+    def __init__(self, conn: Connection, *, news: NewsAgent | None = None, sentiment: SentimentAgent | None = None,
                  macro: MacroAgent | None = None, analyse: AnalyseAgent | None = None, refresh_every: float = 1800.0,
                  clock: Callable[[], float] = time.time, notify: Callable[[str, str], object] | None = None) -> None:
         self.conn, self.news, self.sentiment, self.macro, self.analyse = conn, news, sentiment, macro, analyse
@@ -115,7 +115,7 @@ class AgentService:
         return done
 
 
-def build_agents(conn: sqlite3.Connection, cfg: Config, *, llm: LLM | None = None, env: dict[str, str] | None = None,
+def build_agents(conn: Connection, cfg: Config, *, llm: LLM | None = None, env: dict[str, str] | None = None,
                  clock: Callable[[], float] = time.time, notify: Callable[[str, str], object] | None = None) -> AgentService:
     """Baut die Agenten aus der Konfiguration. Ohne Schluessel gibt es von den Modell-Agenten ``kein_urteil``."""
     env = os.environ if env is None else env

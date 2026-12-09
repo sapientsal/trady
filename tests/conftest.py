@@ -1,6 +1,11 @@
+import os
+import uuid
 from datetime import datetime, timezone
 
+import psycopg
 import pytest
+
+from tests.pg import Cluster
 
 from trady.core import db
 from trady.intelligence.sources import SyntheticSource
@@ -11,6 +16,38 @@ T0 = to_ms(datetime(2022, 1, 1, tzinfo=timezone.utc))
 T1 = to_ms(datetime(2024, 1, 1, tzinfo=timezone.utc))
 HOUR = 3_600_000
 DAY = 86_400_000
+
+
+@pytest.fixture(scope="session")
+def pg_admin_url():
+    """Server fuer die Tests und eine fertig migrierte Vorlage, aus der jeder Test seine eigene Datenbank bekommt."""
+    cluster = None
+    url = os.environ.get("TRADY_TEST_ADMIN_URL")
+    if not url:
+        cluster = Cluster()
+        url = cluster.start()
+    template = url.rsplit("/", 1)[0] + "/trady_template"
+    with psycopg.connect(url, autocommit=True) as admin:
+        admin.execute("DROP DATABASE IF EXISTS trady_template WITH (FORCE)")
+        admin.execute("CREATE DATABASE trady_template")
+    db.upgrade(template, "dev")
+    yield url
+    if cluster:
+        cluster.stop()
+
+
+@pytest.fixture(autouse=True)
+def database(pg_admin_url, monkeypatch):
+    """Jeder Test laeuft in der Umgebung dev auf einer frischen, eigenen Datenbank."""
+    name = f"t_{uuid.uuid4().hex}"
+    with psycopg.connect(pg_admin_url, autocommit=True) as admin:
+        admin.execute(f'CREATE DATABASE "{name}" TEMPLATE trady_template')
+    url = pg_admin_url.rsplit("/", 1)[0] + "/" + name
+    monkeypatch.setenv("TRADY_ENV", "dev")
+    monkeypatch.setenv("TRADY_DATABASE_URL", url)
+    yield url
+    with psycopg.connect(pg_admin_url, autocommit=True) as admin:
+        admin.execute(f'DROP DATABASE "{name}" WITH (FORCE)')
 
 
 @pytest.fixture

@@ -7,7 +7,7 @@ monatliche Neu-Optimierung als Vorschlag.
 
 from __future__ import annotations
 
-import sqlite3
+from trady.core.db import Connection
 import time
 from itertools import product
 from typing import Callable
@@ -26,7 +26,7 @@ DAY_MS = 86_400_000
 
 
 class ResearchJobs:
-    def __init__(self, conn: sqlite3.Connection, cfg: Config, exchange: str, *, notifier: Notifier | None = None,
+    def __init__(self, conn: Connection, cfg: Config, exchange: str, *, notifier: Notifier | None = None,
                  clock: Callable[[], float] = time.time) -> None:
         self.conn, self.cfg, self.exchange, self._clock = conn, cfg, exchange, clock
         self.notifier = notifier or Notifier.from_env(conn)

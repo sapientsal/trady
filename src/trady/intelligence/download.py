@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-import sqlite3
+from trady.core.db import Connection
 from dataclasses import dataclass
 
 from trady.intelligence.quality import QualityReport, check_candles
@@ -76,7 +76,7 @@ def download_history(
     return DownloadResult(market, timeframe, pages, fetched, report)
 
 
-def save_report(conn: sqlite3.Connection, exchange: str, report: QualityReport) -> None:
+def save_report(conn: Connection, exchange: str, report: QualityReport) -> None:
     data = report.to_dict()
     for key in ("gaps", "outliers", "wick_outliers", "ohlc_errors"):
         data[key] = data[key][:200]  # Bericht klein halten, Zaehler bleiben vollstaendig

@@ -130,7 +130,6 @@ def test_stage2_jobs_follow_the_schedule_and_survive_errors(world):
 
 
 def test_cli_reoptimize_and_proposals(tmp_path, monkeypatch, capsys):
-    monkeypatch.setenv("TRADY_DB_PATH", str(tmp_path / "trady.sqlite"))
     assert cli.main(["--synthetic", "download", "--timeframes", "1d", "--quotes", "EUR", "--years", "4"]) == 0
     assert cli.main(["--synthetic", "reoptimize", "sma_trend", "-g", "fast=10,20", "-g", "slow=40,80"]) == 0
     out = capsys.readouterr().out
@@ -140,7 +139,7 @@ def test_cli_reoptimize_and_proposals(tmp_path, monkeypatch, capsys):
     assert cli.main(["--synthetic", "proposals", "accept", "1", "--actor", "bot"]) == 2
     code = cli.main(["--synthetic", "proposals", "accept", "1", "--actor", "admin"])
     assert code == 2 and "nicht bestanden" in capsys.readouterr().out          # erst der Vorwaertstest
-    status = db.connect(tmp_path / "synthetic.sqlite").execute("SELECT status FROM proposals").fetchone()[0]
+    status = db.connect().execute("SELECT status FROM proposals").fetchone()[0]
     # ein Vorschlag im Test laesst sich verwerfen; ein schon im Walk-Forward verworfener ist bereits entschieden
     assert cli.main(["--synthetic", "proposals", "reject", "1", "--actor", "admin"]) == (0 if status == TESTING else 2)
 
@@ -149,10 +148,9 @@ def test_research_process_runs_beside_the_bot_and_never_orders(tmp_path, monkeyp
     """V1.1, A: Research ist ein eigener Prozess. Er gleicht ab und schlaegt vor, sendet aber keine Order."""
     from trady.research.jobs import ResearchJobs
 
-    monkeypatch.setenv("TRADY_DB_PATH", str(tmp_path / "trady.sqlite"))
     assert cli.main(["--synthetic", "download", "--timeframes", "1d", "1h", "--quotes", "EUR", "--years", "4"]) == 0
     assert cli.main(["--synthetic", "paper", "--ticks", "3"]) == 0
-    conn = db.connect(tmp_path / "synthetic.sqlite")
+    conn = db.connect()
     orders = conn.execute("SELECT COUNT(*) FROM orders").fetchone()[0]
     clock = {"t": 1_900_000_000.0}
     jobs = ResearchJobs(conn, load_config(), "synthetic", clock=lambda: clock["t"])

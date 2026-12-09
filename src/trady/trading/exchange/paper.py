@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import sqlite3
+from trady.core.db import Connection
 
 from trady.core.costs import CostModel, limit_is_filled, market_fill_price, stop_fill_price
 from trady.core.db import DEFAULT_ACCOUNT_ID
@@ -19,7 +19,7 @@ class PaperExecutor:
 
     mode = "paper"
 
-    def __init__(self, conn: sqlite3.Connection, costs: CostModel | dict[str, CostModel], *,
+    def __init__(self, conn: Connection, costs: CostModel | dict[str, CostModel], *,
                  account_id: int = DEFAULT_ACCOUNT_ID, market_info: dict[str, MarketInfo] | None = None) -> None:
         self.conn = conn
         self.account_id = account_id
@@ -44,7 +44,7 @@ class PaperExecutor:
     def _book(self, asset: str, delta: float) -> None:
         self.conn.execute(
             "INSERT INTO paper_balances (account_id, asset, amount) VALUES (?, ?, ?)"
-            " ON CONFLICT (account_id, asset) DO UPDATE SET amount = amount + excluded.amount",
+            " ON CONFLICT (account_id, asset) DO UPDATE SET amount = paper_balances.amount + excluded.amount",
             (self.account_id, asset, delta),
         )
 

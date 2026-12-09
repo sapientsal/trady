@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-import sqlite3
+from trady.core.db import Connection
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -123,7 +123,7 @@ def _chain(parts: list[BacktestResult], template: BacktestResult, capital: float
 
 
 def walk_forward(
-    conn: sqlite3.Connection | None,
+    conn: Connection | None,
     cls: type[Strategy],
     markets: list[str],
     dataset: Dataset,
