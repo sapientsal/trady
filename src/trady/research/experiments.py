@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from trady.core.money import jsonable
+
 import json
 import math
 from trady.core.db import Connection
@@ -16,7 +18,7 @@ def record_experiment(conn: Connection, *, strategy: str, params: dict, variant_
         "INSERT INTO experiments (ts, strategy, params_json, variant_key, kind, data_from, data_to, metrics_json, flags_json)"
         " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
         (now_ms(), strategy, json.dumps(params, sort_keys=True), variant_key, kind, data_from, data_to,
-         json.dumps(metrics), json.dumps(flags)),
+         json.dumps(metrics, default=jsonable), json.dumps(flags)),
     )
     new_id = int(cur.fetchone()[0])
     conn.commit()

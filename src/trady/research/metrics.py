@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from decimal import Decimal
 from dataclasses import asdict, dataclass, field
 
 from trady.research.engine import BacktestResult
@@ -22,14 +23,16 @@ class Metrics:
     open_trades: int
     missed_limits: int
     limit_fallbacks: int
-    fees: float                  # Quote-Waehrung
+    fees: Decimal                # Quote-Waehrung
     exposure: float              # Anteil der Zeit im Markt
     years: float
     curve_r2: float              # Glaette der Gewinnkurve (1.0 = Gerade)
     by_phase: dict[str, dict[str, float]] = field(default_factory=dict)
 
     def to_dict(self) -> dict:
-        return asdict(self)
+        out = asdict(self)
+        out["fees"] = str(self.fees)
+        return out
 
 
 def curve_r2(values: list[float]) -> float:
@@ -51,7 +54,7 @@ def compute_metrics(res: BacktestResult, phases: dict[int, str] | None = None) -
     """``phases``: Marktphase je Schlusszeit (siehe ``regimes.label_candles``)."""
     step = timeframe_ms(res.timeframe)
     bars_per_year = MS_PER_YEAR / step
-    values = [res.initial_capital] + [v for _, v in res.equity]
+    values = [float(res.initial_capital)] + [float(v) for _, v in res.equity]      # Kennzahlen sind Statistik, kein Geld
     returns = [b / a - 1 for a, b in zip(values, values[1:])]
     years = len(returns) / bars_per_year
 

@@ -11,7 +11,8 @@ import json
 from abc import ABC, abstractmethod
 from typing import Any, ClassVar
 
-from trady.core.models import Candle, OrderType, Signal
+from trady.core.models import Bar, Candle, OrderType, Signal
+from trady.core.money import ZERO
 
 
 class Strategy(ABC):
@@ -42,8 +43,11 @@ class Strategy(ABC):
         """Anzahl Kerzen Vorlauf, bevor Signale gueltig sind."""
 
     @abstractmethod
-    def on_bar(self, ts: int, bars: dict[str, Candle]) -> list[Signal]:
+    def on_bar(self, ts: int, bars: dict[str, Bar]) -> list[Signal]:
         """Wird bei jedem Kerzenschluss aufgerufen. ``bars`` enthaelt nur die eben geschlossene Kerze je Markt.
+
+        Die Strategie rechnet mit Gleitkommazahlen (Indikatoren). Geld bewegt sie nie selbst:
+        sie liefert ein Zielgewicht, den Betrag rechnet der Order-Weg in Decimal.
 
         Die Strategie meldet bei JEDER Kerze ihren gewuenschten Zielzustand je Markt,
         nicht nur Wechsel. Gehandelt wird nur, wenn sich das Ziel aendert (siehe
@@ -55,7 +59,7 @@ class Strategy(ABC):
 
     def handle_bar(self, ts: int, bars: dict[str, Candle]) -> list[Signal]:
         """Einstiegspunkt fuer Backtest und Live. Unterdrueckt Signale in der Aufwaermphase."""
-        signals = self.on_bar(ts, bars)
+        signals = self.on_bar(ts, {m: c.bar() if isinstance(c, Candle) else c for m, c in bars.items()})
         self.bars_seen += 1
         if self.bars_seen <= self.warmup:
             return []
@@ -83,12 +87,12 @@ class TargetTracker:
     """Laesst nur Signale durch, die das Ziel eines Marktes aendern. Backtest und Live nutzen dieselbe Klasse."""
 
     def __init__(self) -> None:
-        self.targets: dict[str, float] = {}
+        self.targets: dict[str, Any] = {}
 
     def changed(self, signals: list[Signal]) -> list[Signal]:
         out = []
         for sig in signals:
-            if self.targets.get(sig.market, 0.0) != sig.target_weight:
+            if self.targets.get(sig.market, ZERO) != sig.target_weight:
                 self.targets[sig.market] = sig.target_weight
                 out.append(sig)
         return out

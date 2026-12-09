@@ -4,8 +4,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from decimal import Decimal
 from enum import Enum
-from typing import Any
+from typing import Any, NamedTuple
+
+from trady.core.money import ONE, ZERO, dec
 
 TIMEFRAME_MS: dict[str, int] = {
     "1m": 60_000,
@@ -45,9 +48,8 @@ def iso(ts: int) -> str:
     return from_ms(ts).strftime("%Y-%m-%d %H:%M")
 
 
-@dataclass(frozen=True, slots=True)
-class Candle:
-    """Eine Kerze. ``ts`` ist die Eroeffnungszeit; bekannt ist sie erst bei ``ts + Zeitrahmen``."""
+class Bar(NamedTuple):
+    """Kerze als Gleitkommazahlen: nur fuer Indikatoren und Kennzahlen, nie fuer Geld."""
 
     ts: int
     open: float
@@ -55,6 +57,25 @@ class Candle:
     low: float
     close: float
     volume: float
+
+
+@dataclass(frozen=True, slots=True)
+class Candle:
+    """Eine Kerze. ``ts`` ist die Eroeffnungszeit; bekannt ist sie erst bei ``ts + Zeitrahmen``. Preise sind Decimal."""
+
+    ts: int
+    open: Decimal
+    high: Decimal
+    low: Decimal
+    close: Decimal
+    volume: Decimal
+
+    def __post_init__(self) -> None:
+        for name in ("open", "high", "low", "close", "volume"):
+            object.__setattr__(self, name, dec(getattr(self, name)))
+
+    def bar(self) -> Bar:
+        return Bar(self.ts, float(self.open), float(self.high), float(self.low), float(self.close), float(self.volume))
 
 
 class OrderType(str, Enum):
@@ -78,14 +99,17 @@ class Signal:
     """
 
     market: str
-    target_weight: float
+    target_weight: Decimal
     reason: str = ""
     order_type: OrderType = OrderType.MARKET
-    limit_price: float | None = None
+    limit_price: Decimal | None = None
     meta: dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
-        if not 0.0 <= self.target_weight <= 1.0:
+        object.__setattr__(self, "target_weight", dec(self.target_weight))
+        if self.limit_price is not None:
+            object.__setattr__(self, "limit_price", dec(self.limit_price))
+        if not ZERO <= self.target_weight <= ONE:
             raise ValueError("Long-only ohne Hebel: target_weight muss in [0, 1] liegen")
         if self.order_type is OrderType.LIMIT and (self.limit_price is None or self.limit_price <= 0):
             raise ValueError("Limit-Signal braucht einen positiven limit_price")
@@ -98,10 +122,14 @@ class Fill:
     ts: int
     market: str
     side: Side
-    qty: float
-    price: float            # tatsaechlicher Preis je Einheit, in Quote-Waehrung
-    expected_price: float   # Preis, den das Signal erwartet hat (Drift-Ueberwachung)
-    fee: float              # in Quote-Waehrung
+    qty: Decimal
+    price: Decimal            # tatsaechlicher Preis je Einheit, in Quote-Waehrung
+    expected_price: Decimal   # Preis, den das Signal erwartet hat (Drift-Ueberwachung)
+    fee: Decimal              # in Quote-Waehrung
     order_type: OrderType
     signal_ts: int
     reason: str = ""
+
+    def __post_init__(self) -> None:
+        for name in ("qty", "price", "expected_price", "fee"):
+            object.__setattr__(self, name, dec(getattr(self, name)))

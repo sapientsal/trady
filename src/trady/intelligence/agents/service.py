@@ -7,6 +7,8 @@ Bewertet wird danach, ausserhalb der Handelslogik. Faellt ein Agent aus, wird
 
 from __future__ import annotations
 
+from trady.core.money import jsonable
+
 import json
 import os
 from trady.core.db import Connection
@@ -73,7 +75,7 @@ class AgentService:
         self.conn.execute(
             "INSERT INTO agent_evaluations (ts, agent, signal_id, verdict, importance, reasoning, payload_json, cost_usd)"
             " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            (ts, op.agent, signal_id, op.verdict, op.importance, op.reasoning, json.dumps(op.payload, ensure_ascii=False), op.cost_usd))
+            (ts, op.agent, signal_id, op.verdict, op.importance, op.reasoning, json.dumps(op.payload, ensure_ascii=False, default=jsonable), op.cost_usd))
 
     def evaluate(self, signal_id: int, context: dict[str, Any], now: int) -> list[Opinion]:
         market, pot = context["markt"], context.get("bereich", "swing")

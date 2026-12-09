@@ -1,3 +1,4 @@
+from decimal import Decimal as D
 import pytest
 
 from tests.conftest import DAY, HOUR, T0, T1, make_candles
@@ -91,7 +92,7 @@ def test_quality_finds_gap_outlier_and_broken_candle():
     candles = make_candles([100, 101, 102, 103, 180, 181, 182])
     del candles[2]
     c = candles[-1]
-    candles[-1] = Candle(c.ts, c.open, c.close * 0.9, c.low, c.close, c.volume)  # Hoch unter Schluss
+    candles[-1] = Candle(c.ts, c.open, c.close * D("0.9"), c.low, c.close, c.volume)  # Hoch unter Schluss
     rep = check_candles(candles, "BTC/EUR", "1d")
     assert rep.gaps == [(T0 + 2 * DAY, T0 + 2 * DAY, 1)]
     assert [ts for ts, _ in rep.outliers] == [T0 + 4 * DAY]

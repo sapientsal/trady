@@ -7,6 +7,8 @@ irgendein Signal oder irgendein Kapitalwert VOR dem Stichtag, hat die Strategie
 
 from __future__ import annotations
 
+from decimal import Decimal
+
 import inspect
 import random
 from typing import Callable
@@ -20,6 +22,10 @@ from trady.core.strategies.base import Strategy
 
 class LookaheadDetected(AssertionError):
     pass
+
+
+def _factor(x: float) -> Decimal:
+    return Decimal(str(round(x, 6)))
 
 
 def scramble_future(dataset: Dataset, cut: int, seed: int = 1, direction: int = 1) -> Dataset:
@@ -36,11 +42,11 @@ def scramble_future(dataset: Dataset, cut: int, seed: int = 1, direction: int = 
             if c.ts < cut:
                 new.append(c)
                 continue
-            level = c.close * (rng.uniform(2.0, 5.0) if direction > 0 else rng.uniform(0.2, 0.5))
-            move = rng.uniform(1.02, 1.10)
+            level = c.close * _factor(rng.uniform(2.0, 5.0) if direction > 0 else rng.uniform(0.2, 0.5))
+            move = _factor(rng.uniform(1.02, 1.10))
             o, cl = (level, level * move) if direction > 0 else (level * move, level)
-            volume = c.volume * (rng.uniform(3, 10) if direction > 0 else rng.uniform(0.1, 0.3))
-            new.append(Candle(c.ts, o, max(o, cl) * 1.05, min(o, cl) * 0.95, cl, volume))
+            volume = c.volume * _factor(rng.uniform(3, 10) if direction > 0 else rng.uniform(0.1, 0.3))
+            new.append(Candle(c.ts, o, max(o, cl) * Decimal("1.05"), min(o, cl) * Decimal("0.95"), cl, volume))
         out[market] = new
     return Dataset(dataset.exchange, dataset.timeframe, out, dataset.segment)
 

@@ -7,6 +7,10 @@ protokolliert. Der Bot, Strategien und Agenten haben keinen Schreibzugriff:
 
 from __future__ import annotations
 
+from decimal import ROUND_DOWN, ROUND_HALF_EVEN, Decimal
+
+from trady.core.money import DUST, ONE, ZERO, dec
+
 from trady.core.db import Connection
 from dataclasses import dataclass
 
@@ -28,24 +32,24 @@ class RiskLimitError(PermissionError):
 
 @dataclass(frozen=True)
 class PotLimits:
-    capital_share: float
-    max_position_pct: float
-    daily_loss_pct: float
+    capital_share: Decimal
+    max_position_pct: Decimal
+    daily_loss_pct: Decimal
     max_trades_per_day: int | None = None
-    exchange_stop_pct: float | None = None      # Stop-Loss an der Boerse, Anteil unter dem Einstand
+    exchange_stop_pct: Decimal | None = None      # Stop-Loss an der Boerse, Anteil unter dem Einstand
 
 
 @dataclass(frozen=True)
 class RiskLimits:
-    total_loss_pct: float
+    total_loss_pct: Decimal
     max_orders_per_minute: int
-    max_price_jump: float
-    max_data_age_candles: float
-    vol_target_atr: float
+    max_price_jump: Decimal
+    max_data_age_candles: Decimal
+    vol_target_atr: Decimal
     pots: dict[str, PotLimits]
 
 
-def _validate(pot: str, name: str, value: float) -> None:
+def _validate(pot: str, name: str, value: Decimal) -> None:
     if pot == GLOBAL:
         if name not in GLOBAL_KEYS:
             raise ValueError(f"Unbekannte Grenze {name!r}")
@@ -66,9 +70,9 @@ def seed_limits(conn: Connection, cfg: Config, account_id: int = DEFAULT_ACCOUNT
     if conn.execute("SELECT 1 FROM risk_limits WHERE account_id = ?", (account_id,)).fetchone():
         return False
     risk = cfg.get("risk") or {}
-    rows = [(GLOBAL, k, float(risk[k])) for k in GLOBAL_KEYS if k in risk]
+    rows = [(GLOBAL, k, dec(risk[k])) for k in GLOBAL_KEYS if k in risk]
     for pot in POTS:
-        rows += [(pot, k, float(v)) for k, v in (risk.get(pot) or {}).items() if k in POT_KEYS]
+        rows += [(pot, k, dec(v)) for k, v in (risk.get(pot) or {}).items() if k in POT_KEYS]
     for pot, name, value in rows:
         _validate(pot, name, value)
     conn.executemany(
@@ -84,7 +88,7 @@ def load_limits(conn: Connection, account_id: int = DEFAULT_ACCOUNT_ID) -> RiskL
     rows = conn.execute("SELECT pot, name, value FROM risk_limits WHERE account_id = ?", (account_id,)).fetchall()
     if not rows:
         raise RiskLimitError("Keine Risikogrenzen gesetzt. Ohne Grenzen wird nicht gehandelt.")
-    data: dict[str, dict[str, float]] = {}
+    data: dict[str, dict[str, Decimal]] = {}
     for pot, name, value in rows:
         data.setdefault(pot, {})[name] = value
     g = data.get(GLOBAL, {})
@@ -103,11 +107,12 @@ def load_limits(conn: Connection, account_id: int = DEFAULT_ACCOUNT_ID) -> RiskL
                       g["max_data_age_candles"], g["vol_target_atr"], pots)
 
 
-def set_limit(conn: Connection, pot: str, name: str, value: float, *, actor: str,
+def set_limit(conn: Connection, pot: str, name: str, value: Decimal, *, actor: str,
               account_id: int = DEFAULT_ACCOUNT_ID) -> None:
     """Aendert eine Grenze. Nur fuer Menschen (z. B. actor='admin')."""
     if actor.lower() in FORBIDDEN_ACTORS:
         raise RiskLimitError(f"{actor!r} darf Risikogrenzen nicht aendern. Das braucht immer eine Freigabe durch einen Menschen.")
+    value = dec(value)
     _validate(pot, name, value)
     row = conn.execute("SELECT value FROM risk_limits WHERE account_id = ? AND pot = ? AND name = ?",
                        (account_id, pot, name)).fetchone()

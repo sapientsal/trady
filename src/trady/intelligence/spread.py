@@ -7,6 +7,8 @@ oeffentliche Marktdaten, keinen Schluessel.
 
 from __future__ import annotations
 
+from trady.core.money import dec, jsonable
+
 import json
 from trady.core.db import Connection
 from dataclasses import dataclass
@@ -34,8 +36,8 @@ class CcxtOrderBook:
 
     def fetch_order_book(self, market: str, depth: int = 25) -> dict[str, list[list[float]]]:
         book = self._client.fetch_order_book(market, depth)
-        return {"bids": [[float(p), float(q)] for p, q, *_ in book["bids"]],
-                "asks": [[float(p), float(q)] for p, q, *_ in book["asks"]]}
+        return {"bids": [[dec(p), dec(q)] for p, q, *_ in book["bids"]],
+                "asks": [[dec(p), dec(q)] for p, q, *_ in book["asks"]]}
 
 
 def record_sample(conn: Connection, source: OrderBookSource, market: str, *, depth: int = 25,
@@ -44,12 +46,13 @@ def record_sample(conn: Connection, source: OrderBookSource, market: str, *, dep
     book = source.fetch_order_book(market, depth)
     if not book["bids"] or not book["asks"]:
         return False
+    book = {side: [[dec(p), dec(q)] for p, q in book[side]] for side in ("bids", "asks")}
     bid, ask = book["bids"][0][0], book["asks"][0][0]
     if bid <= 0 or ask <= bid:
         return False
     conn.execute(
         "INSERT INTO spread_samples (exchange, market, ts, bid, ask, depth_json) VALUES (?, ?, ?, ?, ?, ?)",
-        (source.name, market, ts if ts is not None else now_ms(), bid, ask, json.dumps(book)),
+        (source.name, market, ts if ts is not None else now_ms(), bid, ask, json.dumps(book, default=jsonable)),
     )
     conn.commit()
     return True
@@ -60,8 +63,9 @@ def impact(levels: list[list[float]], notional: float, mid: float) -> float | No
 
     Enthaelt den halben Spread. ``None``, wenn das Buch dafuer zu duenn ist.
     """
-    remaining, cost, qty = notional, 0.0, 0.0
+    remaining, cost, qty = float(notional), 0.0, 0.0     # Auswertung ist Statistik, kein Geld
     for price, amount in levels:
+        price, amount = float(price), float(amount)
         take = min(remaining, price * amount)
         cost += take
         qty += take / price
@@ -99,6 +103,7 @@ def analyze(conn: Connection, exchange: str, market: str, *, taker_fee: float,
         return None
     spreads, impacts, thin = [], [], 0
     for bid, ask, depth_json in rows:
+        bid, ask = float(bid), float(ask)
         mid = (bid + ask) / 2
         spreads.append((ask - bid) / mid)
         book = json.loads(depth_json)
@@ -115,7 +120,7 @@ def analyze(conn: Connection, exchange: str, market: str, *, taker_fee: float,
         median_spread=spreads[len(spreads) // 2],
         mean_half_spread_impact=sum(impacts) / len(impacts) if impacts else None,
         thin_book_share=thin / len(rows),
-        taker_fee=taker_fee,
+        taker_fee=float(taker_fee),
     )
 
 

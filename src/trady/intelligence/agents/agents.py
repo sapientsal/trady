@@ -8,6 +8,8 @@ feste Werte geprueft, bevor sie gespeichert wird.
 
 from __future__ import annotations
 
+from trady.core.money import jsonable
+
 import json
 from trady.core.db import Connection, Row
 from dataclasses import dataclass, field
@@ -265,7 +267,7 @@ class AnalyseAgent:
         self.llm = llm
 
     def opinion(self, context: dict[str, Any]) -> Opinion:
-        result = self.llm.ask(self.SYSTEM, json.dumps(context, ensure_ascii=False, sort_keys=True), self.SCHEMA)
+        result = self.llm.ask(self.SYSTEM, json.dumps(context, ensure_ascii=False, sort_keys=True, default=jsonable), self.SCHEMA)
         verdict = result.data.get("verdict")
         if verdict not in (AGREE, REJECT, NEUTRAL):
             raise AgentUnavailable(f"Antwort ausserhalb des festen Formats: {verdict!r}")

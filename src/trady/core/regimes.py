@@ -56,4 +56,4 @@ def label_candles(candles: Sequence[Candle], timeframe: str, **kwargs) -> dict[i
     """Phase je Kerze, Schluessel ist die Schlusszeit der Kerze (ab dann ist die Phase bekannt)."""
     step = timeframe_ms(timeframe)
     clf = RegimeClassifier.for_timeframe(timeframe, **kwargs)
-    return {c.ts + step: clf.update(c.close) for c in candles}
+    return {c.ts + step: clf.update(float(c.close)) for c in candles}

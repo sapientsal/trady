@@ -16,6 +16,8 @@ Echtes Geld, Risikogrenzen und das Scharfschalten von Agenten bleiben Stufe 3.
 
 from __future__ import annotations
 
+from trady.core.money import jsonable
+
 import json
 from trady.core.db import Connection
 from typing import Any, Callable
@@ -92,7 +94,7 @@ def build_variant(spec: dict[str, Any], markets: list[str]) -> Strategy:
 def create_proposal(conn: Connection, kind: str, spec: dict[str, Any], *, status: str, now: int, result: dict | None = None,
                     account_id: int = DEFAULT_ACCOUNT_ID) -> int:
     cur = conn.execute("INSERT INTO proposals (account_id, ts, kind, strategy, payload_json, status, result_json) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id",
-                       (account_id, now, kind, spec["base"], json.dumps(spec, sort_keys=True), status, json.dumps(result or {})))
+                       (account_id, now, kind, spec["base"], json.dumps(spec, sort_keys=True), status, json.dumps(result or {}, default=jsonable)))
     new_id = int(cur.fetchone()[0])
     conn.commit()
     audit(conn, "proposal_created", {"id": new_id, "kind": kind, "strategy": spec["base"], "status": status},
@@ -103,7 +105,7 @@ def create_proposal(conn: Connection, kind: str, spec: dict[str, Any], *, status
 def _update(conn: Connection, proposal_id: int, status: str, result: dict[str, Any]) -> None:
     row = conn.execute("SELECT result_json FROM proposals WHERE id = ?", (proposal_id,)).fetchone()
     merged = {**json.loads(row["result_json"]), **result}
-    conn.execute("UPDATE proposals SET status = ?, result_json = ? WHERE id = ?", (status, json.dumps(merged), proposal_id))
+    conn.execute("UPDATE proposals SET status = ?, result_json = ? WHERE id = ?", (status, json.dumps(merged, default=jsonable), proposal_id))
     conn.commit()
     audit(conn, "proposal_status", {"id": proposal_id, "status": status}, actor="learning")
 
@@ -175,11 +177,11 @@ def _forward(strategy: Strategy, store: CandleStore, exchange: str, timeframe: s
     if not all(candles.values()):
         return None
     res = run_backtest(strategy, Dataset(exchange, timeframe, candles, "paper"), costs, eval_start=start)
-    peak, drawdown = res.initial_capital, 0.0
+    peak, drawdown = res.initial_capital, 0.0            # Rendite und Drawdown sind Kennzahlen, kein Geld
     for _, eq in res.equity:
         peak = max(peak, eq)
-        drawdown = max(drawdown, 1 - eq / peak)
-    return {"rendite": res.final_equity / res.initial_capital - 1, "drawdown": drawdown, "trades": len(res.trades)}
+        drawdown = max(drawdown, 1 - float(eq / peak))
+    return {"rendite": float(res.final_equity / res.initial_capital) - 1, "drawdown": drawdown, "trades": len(res.trades)}
 
 
 def forward_test(conn: Connection, proposal_id: int, store: CandleStore, exchange: str, markets: list[str], costs: CostModel,

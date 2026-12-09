@@ -6,8 +6,11 @@ oder Bitvavo steht, entscheidet die Verdrahtung, nicht der Handelscode.
 
 from __future__ import annotations
 
+from decimal import ROUND_DOWN, ROUND_HALF_EVEN, Decimal
+
+from trady.core.money import DUST, ONE, ZERO, dec
+
 import hashlib
-import math
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -25,11 +28,15 @@ class OrderInvalid(ValueError):
 @dataclass(frozen=True)
 class MarketInfo:
     market: str
-    min_qty: float = 0.0
-    min_notional: float = 0.0
+    min_qty: Decimal = ZERO
+    min_notional: Decimal = ZERO
     qty_decimals: int = 8
     price_decimals: int = 8
     quote_decimals: int = 8
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "min_qty", dec(self.min_qty))
+        object.__setattr__(self, "min_notional", dec(self.min_notional))
 
 
 @dataclass
@@ -38,20 +45,29 @@ class ExecOrder:
     market: str
     side: Side
     order_type: OrderType
-    qty: float = 0.0            # Stueckzahl (Verkauf, Limit-Kauf)
-    notional: float = 0.0       # Betrag in Quote-Waehrung (Market-Kauf)
-    limit_price: float | None = None
-    expected_price: float = 0.0
+    qty: Decimal = ZERO            # Stueckzahl (Verkauf, Limit-Kauf)
+    notional: Decimal = ZERO       # Betrag in Quote-Waehrung (Market-Kauf)
+    limit_price: Decimal | None = None
+    expected_price: Decimal = ZERO
+
+    def __post_init__(self) -> None:
+        self.qty, self.notional, self.expected_price = dec(self.qty), dec(self.notional), dec(self.expected_price)
+        if self.limit_price is not None:
+            self.limit_price = dec(self.limit_price)
 
 
 @dataclass(frozen=True)
 class ExecFill:
     client_order_id: str
-    qty: float
-    price: float
-    fee: float                  # in Quote-Waehrung
+    qty: Decimal
+    price: Decimal
+    fee: Decimal                  # in Quote-Waehrung
     ts: int
     exchange_order_id: str | None = None
+
+    def __post_init__(self) -> None:
+        for name in ("qty", "price", "fee"):
+            object.__setattr__(self, name, dec(getattr(self, name)))
 
 
 class Executor(Protocol):
@@ -59,7 +75,7 @@ class Executor(Protocol):
 
     def market_info(self, market: str) -> MarketInfo: ...
 
-    def fill_market(self, order: ExecOrder, ref_price: float, ts: int) -> ExecFill | None:
+    def fill_market(self, order: ExecOrder, ref_price: Decimal, ts: int) -> ExecFill | None:
         """Fuehrt eine Market-Order aus. ``ref_price`` ist der aktuelle Kurs (im Paper-Modus Grundlage der Simulation)."""
 
     def check_limit(self, order: ExecOrder, bar: Candle, ts: int) -> ExecFill | None:
@@ -69,22 +85,22 @@ class Executor(Protocol):
 
     def cancel(self, order: ExecOrder) -> None: ...
 
-    def fees(self, market: str) -> tuple[float, float]:
+    def fees(self, market: str) -> tuple[Decimal, Decimal]:
         """(Maker, Taker) fuer diesen Markt. Live werden sie ueber die API abgefragt."""
 
-    def set_stop(self, key: str, market: str, qty: float, stop_price: float | None) -> None:
+    def set_stop(self, key: str, market: str, qty: Decimal, stop_price: Decimal | None) -> None:
         """Legt den Stop-Loss einer Position an die Boerse (``stop_price=None`` loescht ihn).
 
         ``key`` kennzeichnet die Position (Strategie und Markt).
         """
 
-    def check_stop(self, key: str, market: str, bar: Candle, ts: int) -> tuple[float, float] | None:
+    def check_stop(self, key: str, market: str, bar: Candle, ts: int) -> tuple[Decimal, Decimal] | None:
         """(Preis, Gebuehrensatz), falls der Stop auf dieser Kerze ausgeloest wurde."""
 
-    def settle_stop(self, order: ExecOrder, price: float, fee_rate: float, ts: int) -> ExecFill:
+    def settle_stop(self, order: ExecOrder, price: Decimal, fee_rate: Decimal, ts: int) -> ExecFill:
         """Verbucht einen ausgeloesten Stop."""
 
-    def balances(self) -> dict[str, float]:
+    def balances(self) -> dict[str, Decimal]:
         """Bestaende laut Boerse, fuer den Abgleich."""
 
 
@@ -101,12 +117,12 @@ def new_client_order_id(account_id: int, mode: str, strategy: str, market: str, 
     return f"t{account_id}-{hashlib.sha256(raw.encode()).hexdigest()[:20]}"
 
 
-def _floor(value: float, decimals: int) -> float:
-    factor = 10 ** decimals
-    return math.floor(value * factor + 1e-9) / factor
+def _floor(value: Decimal, decimals: int) -> Decimal:
+    """Rundet auf die erlaubte Zahl an Nachkommastellen ab. Exakt, ohne Gleitkomma."""
+    return value.quantize(ONE.scaleb(-decimals), rounding=ROUND_DOWN)
 
 
-def validate_order(order: ExecOrder, info: MarketInfo, ref_price: float) -> ExecOrder:
+def validate_order(order: ExecOrder, info: MarketInfo, ref_price: Decimal) -> ExecOrder:
     """Prueft Mindestgroesse, Mindestwert und Genauigkeit vor dem Absenden.
 
     Mengen werden auf die erlaubte Genauigkeit ABgerundet (nie mehr als gewollt).
@@ -121,7 +137,7 @@ def validate_order(order: ExecOrder, info: MarketInfo, ref_price: float) -> Exec
     qty = _floor(order.qty, info.qty_decimals)
     price = order.limit_price if order.limit_price else ref_price
     if order.limit_price is not None:
-        order.limit_price = round(order.limit_price, info.price_decimals)
+        order.limit_price = order.limit_price.quantize(ONE.scaleb(-info.price_decimals), rounding=ROUND_HALF_EVEN)
         price = order.limit_price
     if qty <= 0 or qty < info.min_qty:
         raise OrderInvalid(f"{order.market}: Menge {order.qty:.10f} unter Mindestgroesse {info.min_qty}")

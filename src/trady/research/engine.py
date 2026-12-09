@@ -16,14 +16,14 @@ Grundregeln (Bauplan 5):
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from decimal import Decimal
 from typing import Any, Protocol
 
 from trady.core.costs import ConstantFx, CostModel, limit_is_filled, market_fill_price, stop_fill_price
 from trady.intelligence.dataset import Dataset
 from trady.core.models import Candle, Fill, OrderType, Side, Signal, timeframe_ms
+from trady.core.money import DUST, ONE, ZERO, dec
 from trady.core.strategies.base import Strategy, TargetTracker
-
-DUST = 1e-12
 
 
 class LookaheadError(AssertionError):
@@ -31,7 +31,7 @@ class LookaheadError(AssertionError):
 
 
 class Fx(Protocol):
-    def rate_at(self, ts: int) -> float: ...
+    def rate_at(self, ts: int) -> Decimal: ...
 
 
 @dataclass
@@ -41,11 +41,11 @@ class RoundTrip:
     market: str
     entry_ts: int
     exit_ts: int
-    qty: float
-    entry_price: float
-    exit_price: float
-    pnl: float          # Quote-Waehrung, nach Gebuehren
-    pnl_pct: float
+    qty: Decimal
+    entry_price: Decimal
+    exit_price: Decimal
+    pnl: Decimal          # Quote-Waehrung, nach Gebuehren
+    pnl_pct: Decimal
     entry_reason: str
     exit_reason: str
 
@@ -56,11 +56,11 @@ class _Order:
     side: Side
     order_type: OrderType
     signal_ts: int
-    expected_price: float
+    expected_price: Decimal
     reason: str
-    qty: float = 0.0          # Verkauf: Stueckzahl
-    notional: float = 0.0     # Kauf: Betrag in Quote-Waehrung
-    limit_price: float | None = None
+    qty: Decimal = ZERO          # Verkauf: Stueckzahl
+    notional: Decimal = ZERO     # Kauf: Betrag in Quote-Waehrung
+    limit_price: Decimal | None = None
     ttl: int = 1
 
 
@@ -68,10 +68,10 @@ class _Order:
 class _Lot:
     entry_ts: int
     reason: str
-    qty_bought: float = 0.0
-    cost: float = 0.0
-    qty_sold: float = 0.0
-    proceeds: float = 0.0
+    qty_bought: Decimal = ZERO
+    cost: Decimal = ZERO
+    qty_sold: Decimal = ZERO
+    proceeds: Decimal = ZERO
 
 
 @dataclass
@@ -81,25 +81,25 @@ class BacktestResult:
     variant_key: str
     markets: list[str]
     timeframe: str
-    initial_capital: float                   # Euro
+    initial_capital: Decimal                   # Euro
     start: int
     end: int
-    equity: list[tuple[int, float]] = field(default_factory=list)   # (Schlusszeit, Euro)
+    equity: list[tuple[int, Decimal]] = field(default_factory=list)   # (Schlusszeit, Euro)
     invested: list[bool] = field(default_factory=list)
     fills: list[Fill] = field(default_factory=list)
     trades: list[RoundTrip] = field(default_factory=list)
     signals: list[tuple[int, Signal]] = field(default_factory=list)
-    fees: float = 0.0                        # Quote-Waehrung
+    fees: Decimal = ZERO                        # Quote-Waehrung
     missed_limits: int = 0                   # verpasste Trades
     limit_fallbacks: int = 0                 # Limit-Ausstieg nicht gefuellt, als Market-Order nachgeholt
     cancelled: int = 0
     stops: int = 0                           # ausgeloeste Stop-Loss-Orders
     rejected: int = 0
-    open_positions: dict[str, float] = field(default_factory=dict)
+    open_positions: dict[str, Decimal] = field(default_factory=dict)
     order_mode: str = "as_signaled"
 
     @property
-    def final_equity(self) -> float:
+    def final_equity(self) -> Decimal:
         return self.equity[-1][1] if self.equity else self.initial_capital
 
 
@@ -108,14 +108,14 @@ def run_backtest(
     dataset: Dataset,
     costs: CostModel,
     *,
-    initial_capital: float = 1000.0,
+    initial_capital: Decimal | int | str = 1000,
     fx: Fx | None = None,
     eval_start: int | None = None,
     order_mode: str = "as_signaled",
     limit_ttl_bars: int = 1,
     limit_exit_fallback: bool = True,
-    min_rebalance: float = 0.02,
-    protective_stop: float | None = None,
+    min_rebalance: Decimal | str = "0.02",
+    protective_stop: Decimal | str | None = None,
 ) -> BacktestResult:
     """Spielt eine Strategie auf dem Datensatz durch.
 
@@ -131,7 +131,9 @@ def run_backtest(
     unknown = set(strategy.markets) - set(dataset.markets)
     if unknown:
         raise ValueError(f"Maerkte fehlen im Datensatz: {sorted(unknown)}")
-    fx = fx or ConstantFx(1.0)
+    fx = fx or ConstantFx(1)
+    initial_capital, min_rebalance = dec(initial_capital), dec(min_rebalance)
+    protective_stop = None if protective_stop is None else dec(protective_stop)
     step = timeframe_ms(dataset.timeframe)
 
     by_ts: dict[int, dict[str, Candle]] = {}
@@ -149,9 +151,9 @@ def run_backtest(
         start=eval_start, end=timeline[-1] + step, order_mode=order_mode,
     )
 
-    cash: float | None = None        # Quote-Waehrung, wird beim ersten gemessenen Balken gesetzt
-    qty: dict[str, float] = {m: 0.0 for m in strategy.markets}
-    last_close: dict[str, float] = {}
+    cash: Decimal | None = None        # Quote-Waehrung, wird beim ersten gemessenen Balken gesetzt
+    qty: dict[str, Decimal] = {m: ZERO for m in strategy.markets}
+    last_close: dict[str, Decimal] = {}
     lots: dict[str, _Lot] = {}
     pending: list[_Order] = []
     tracker = TargetTracker()
@@ -175,7 +177,7 @@ def run_backtest(
 
         if buy:
             spend = min(order.notional, cash)
-            amount = spend / (price * (1 + fee_rate))
+            amount = spend / (price * (ONE + fee_rate))
             if amount * price <= DUST:
                 res.rejected += 1
                 return True
@@ -196,8 +198,8 @@ def run_backtest(
             lot = lots[order.market]
             lot.qty_sold += amount
             lot.proceeds += amount * price - fee
-            if qty[order.market] <= DUST * max(1.0, lot.qty_bought):
-                qty[order.market] = 0.0
+            if qty[order.market] <= DUST * max(ONE, lot.qty_bought):
+                qty[order.market] = ZERO
                 pnl = lot.proceeds - lot.cost
                 res.trades.append(RoundTrip(
                     market=order.market, entry_ts=lot.entry_ts, exit_ts=ts, qty=lot.qty_bought,
@@ -245,7 +247,7 @@ def run_backtest(
                 bar = bars.get(market)
                 if bar is None or qty[market] <= 0:
                     continue
-                stop = lot.cost / lot.qty_bought * (1 - protective_stop)
+                stop = lot.cost / lot.qty_bought * (ONE - protective_stop)
                 price = stop_fill_price(stop, bar, costs)
                 if price is not None:
                     res.stops += 1
@@ -260,7 +262,7 @@ def run_backtest(
         close_time = ts + step
         if measuring:
             assert cash is not None
-            position_value = sum(qty[m] * last_close[m] for m in qty if qty[m] > 0)
+            position_value = sum((qty[m] * last_close[m] for m in qty if qty[m] > 0), ZERO)
             equity_quote = cash + position_value
             res.equity.append((close_time, equity_quote * fx.rate_at(close_time)))
             res.invested.append(position_value > DUST)
@@ -291,7 +293,7 @@ def run_backtest(
             )
             held = qty[sig.market]
             delta = sig.target_weight * equity_quote - held * close
-            if sig.target_weight == 0.0:
+            if sig.target_weight == ZERO:
                 if held > 0:
                     pending.append(_Order(side=Side.SELL, qty=held, **common))
             elif delta > min_rebalance * equity_quote:

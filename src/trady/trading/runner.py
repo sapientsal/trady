@@ -6,6 +6,10 @@ aufwaermen, dann mit dem Boersenkonto abgleichen, erst danach handeln.
 
 from __future__ import annotations
 
+from decimal import Decimal
+
+from trady.core.money import dec
+
 import time
 from typing import Callable, Protocol
 
@@ -19,7 +23,7 @@ from trady.trading.engine import TradingEngine
 
 
 class PriceSource(Protocol):
-    def fetch_prices(self, markets: list[str]) -> dict[str, float]:
+    def fetch_prices(self, markets: list[str]) -> dict[str, Decimal]:
         """Aktueller Kurs je Markt."""
         ...
 
@@ -28,9 +32,9 @@ class CcxtPrices:
     def __init__(self, client) -> None:
         self._client = client
 
-    def fetch_prices(self, markets: list[str]) -> dict[str, float]:
+    def fetch_prices(self, markets: list[str]) -> dict[str, Decimal]:
         tickers = self._client.fetch_tickers(markets)
-        return {m: float(t["last"]) for m, t in tickers.items() if t.get("last")}
+        return {m: dec(t["last"]) for m, t in tickers.items() if t.get("last")}
 
 
 class LastClosePrices:
@@ -39,13 +43,13 @@ class LastClosePrices:
     def __init__(self, store: CandleStore, exchange: str) -> None:
         self._conn, self._exchange = store.conn, exchange
 
-    def fetch_prices(self, markets: list[str]) -> dict[str, float]:
+    def fetch_prices(self, markets: list[str]) -> dict[str, Decimal]:
         out = {}
         for market in markets:
             row = self._conn.execute("SELECT close FROM candles WHERE exchange = ? AND market = ? ORDER BY ts DESC LIMIT 1",
                                      (self._exchange, market)).fetchone()
             if row:
-                out[market] = float(row[0])
+                out[market] = row[0]
         return out
 
 

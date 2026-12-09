@@ -12,6 +12,10 @@ Grundsaetze:
 
 from __future__ import annotations
 
+from decimal import ROUND_DOWN, ROUND_HALF_EVEN, Decimal
+
+from trady.core.money import DUST, ONE, ZERO, dec
+
 from trady.core.db import Connection
 import time
 from collections import deque
@@ -32,33 +36,43 @@ class OrderIntent:
     strategy: str
     market: str
     side: Side
-    qty: float
-    price: float             # Referenzpreis (letzter Schlusskurs)
+    qty: Decimal
+    price: Decimal             # Referenzpreis (letzter Schlusskurs)
     ts: int
     reason: str = ""
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "qty", dec(self.qty))
+        object.__setattr__(self, "price", dec(self.price))
 
 
 @dataclass(frozen=True)
 class RiskContext:
     """Alles, was der Risk Manager fuer eine Entscheidung wissen muss. Kommt von der Handels-Engine."""
 
-    pot_equity: float              # aktueller Wert des Topfs
-    pot_equity_day_start: float    # Wert des Topfs zu Tagesbeginn (UTC)
-    total_equity: float            # aktueller Wert aller Toepfe
-    initial_capital: float         # Testkapital zu Beginn
-    position_value: float          # bisheriger Wert der Position in diesem Markt (im Topf)
+    pot_equity: Decimal              # aktueller Wert des Topfs
+    pot_equity_day_start: Decimal    # Wert des Topfs zu Tagesbeginn (UTC)
+    total_equity: Decimal            # aktueller Wert aller Toepfe
+    initial_capital: Decimal         # Testkapital zu Beginn
+    position_value: Decimal          # bisheriger Wert der Position in diesem Markt (im Topf)
     data_age_ms: int               # Alter der letzten geschlossenen Kerze
     candle_ms: int                 # Laenge einer Kerze
-    last_return: float = 0.0       # Rendite der letzten Kerze in diesem Markt
+    last_return: Decimal = ZERO       # Rendite der letzten Kerze in diesem Markt
     connection_ok: bool = True
     trades_today: int = 0          # Kaeufe heute in diesem Topf
-    atr_rel: float | None = None   # Schwankung (ATR / Kurs)
+    atr_rel: Decimal | None = None   # Schwankung (ATR / Kurs)
+
+    def __post_init__(self) -> None:
+        for name in ("pot_equity", "pot_equity_day_start", "total_equity", "initial_capital", "position_value", "last_return"):
+            object.__setattr__(self, name, dec(getattr(self, name)))
+        if self.atr_rel is not None:
+            object.__setattr__(self, "atr_rel", dec(self.atr_rel))
 
 
 @dataclass(frozen=True)
 class RiskDecision:
     approved: bool
-    qty: float
+    qty: Decimal
     reasons: tuple[str, ...] = field(default_factory=tuple)
 
     @property
@@ -155,9 +169,9 @@ class RiskManager:
     def _decide(self, intent: OrderIntent, ctx: RiskContext, emergency: bool = False) -> RiskDecision:
         limits = self.limits
         if intent.pot not in limits.pots:
-            return RiskDecision(False, 0.0, (f"unbekannter Topf {intent.pot!r}",))
+            return RiskDecision(False, ZERO, (f"unbekannter Topf {intent.pot!r}",))
         if intent.qty <= 0 or intent.price <= 0:
-            return RiskDecision(False, 0.0, ("Menge und Preis muessen positiv sein",))
+            return RiskDecision(False, ZERO, ("Menge und Preis muessen positiv sein",))
         pot = limits.pots[intent.pot]
 
         # Bremse gegen Order-Stuerme gilt fuer alles, auch fuer Verkaeufe
@@ -166,10 +180,10 @@ class RiskManager:
             self._orders.popleft()
         if len(self._orders) >= limits.max_orders_per_minute and not emergency:
             self.activate_kill_switch(f"Order-Sturm: mehr als {limits.max_orders_per_minute} Orders pro Minute")
-            return RiskDecision(False, 0.0, ("Order-Sturm: alles gestoppt",))
+            return RiskDecision(False, ZERO, ("Order-Sturm: alles gestoppt",))
 
         if not ctx.connection_ok:
-            return RiskDecision(False, 0.0, ("Verbindungsfehler: keine Orders",))
+            return RiskDecision(False, ZERO, ("Verbindungsfehler: keine Orders",))
 
         # Verlustgrenzen pruefen und einrasten lassen, auch wenn gerade nur verkauft wird
         if ctx.initial_capital > 0 and ctx.total_equity <= ctx.initial_capital * (1 - limits.total_loss_pct):
@@ -190,15 +204,15 @@ class RiskManager:
             return RiskDecision(True, intent.qty)
 
         if self.killed:
-            return RiskDecision(False, 0.0, (f"Notabschaltung aktiv: {self.kill_reason}",))
+            return RiskDecision(False, ZERO, (f"Notabschaltung aktiv: {self.kill_reason}",))
         if self._get(day_key) is not None:
-            return RiskDecision(False, 0.0, (f"Tagesverlust-Limit im Topf {intent.pot} erreicht: Stopp bis morgen",))
+            return RiskDecision(False, ZERO, (f"Tagesverlust-Limit im Topf {intent.pot} erreicht: Stopp bis morgen",))
         if ctx.data_age_ms > limits.max_data_age_candles * ctx.candle_ms:
-            return RiskDecision(False, 0.0, ("Daten veraltet: kein Kauf",))
+            return RiskDecision(False, ZERO, ("Daten veraltet: kein Kauf",))
         if abs(ctx.last_return) > limits.max_price_jump:
-            return RiskDecision(False, 0.0, (f"Ungewoehnlicher Kurssprung {ctx.last_return:+.1%}: kein Kauf",))
+            return RiskDecision(False, ZERO, (f"Ungewoehnlicher Kurssprung {ctx.last_return:+.1%}: kein Kauf",))
         if pot.max_trades_per_day is not None and ctx.trades_today >= pot.max_trades_per_day:
-            return RiskDecision(False, 0.0, (f"Maximal {pot.max_trades_per_day} Trades pro Tag im Topf {intent.pot}",))
+            return RiskDecision(False, ZERO, (f"Maximal {pot.max_trades_per_day} Trades pro Tag im Topf {intent.pot}",))
 
         reasons: list[str] = []
         qty = intent.qty
@@ -209,7 +223,7 @@ class RiskManager:
             reasons.append(f"hohe Schwankung ({ctx.atr_rel:.1%}): Obergrenze auf {cap_pct:.1%} des Topfs gesenkt")
         room = cap_pct * ctx.pot_equity - ctx.position_value
         if room <= 0:
-            return RiskDecision(False, 0.0, tuple(reasons) + (f"Position bereits an der Obergrenze von {cap_pct:.1%}",))
+            return RiskDecision(False, ZERO, tuple(reasons) + (f"Position bereits an der Obergrenze von {cap_pct:.1%}",))
         if qty * intent.price > room:
             qty = room / intent.price
             reasons.append(f"auf {cap_pct:.1%} des Topfs gekuerzt")

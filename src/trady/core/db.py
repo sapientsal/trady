@@ -20,6 +20,8 @@ from typing import Any, Iterable, Sequence
 
 import psycopg
 
+from trady.core.money import jsonable
+
 SCHEMA_HEAD = "0001"            # muss der neuesten Migration entsprechen (Test prueft das)
 SYSTEM_ACCOUNT_ID = 0
 DEFAULT_ACCOUNT_ID = 1
@@ -129,7 +131,6 @@ def database_url(url: str | None = None) -> str:
 
 def _open(url: str) -> psycopg.Connection:
     raw = psycopg.connect(url, row_factory=_row_factory, options="-c timezone=UTC")
-    raw.adapters.register_loader("numeric", psycopg.types.numeric.FloatLoader)   # entfaellt mit der Decimal-Umstellung
     return raw
 
 
@@ -206,7 +207,7 @@ def audit(
     cur = conn.execute(
         "INSERT INTO audit_log (ts, account_id, actor, event, payload_json) VALUES (?, ?, ?, ?, ?) RETURNING id",
         (ts if ts is not None else now_ms(), SYSTEM_ACCOUNT_ID if account_id is None else account_id, actor, event,
-         json.dumps(payload or {}, sort_keys=True)),
+         json.dumps(payload or {}, sort_keys=True, default=jsonable)),
     )
     new_id = int(cur.fetchone()[0])
     conn.commit()

@@ -8,6 +8,10 @@ Agenten-Begruendungen sind fremde Inhalte.
 
 from __future__ import annotations
 
+from decimal import Decimal
+
+from trady.core.money import ZERO, jsonable
+
 import json
 from trady.core.db import Connection
 import time
@@ -69,9 +73,9 @@ def _table(head: list[str], rows: list[str], empty: str) -> str:
 
 # -- Daten ---------------------------------------------------------------------
 
-def _mark_price(conn: Connection, market: str, fallback: float) -> float:
+def _mark_price(conn: Connection, market: str, fallback: Decimal) -> Decimal:
     row = conn.execute("SELECT close FROM candles WHERE market = ? ORDER BY ts DESC LIMIT 1", (market,)).fetchone()
-    return float(row[0]) if row else fallback
+    return row[0] if row else fallback
 
 
 def buy_and_hold_return(conn: Connection, markets: list[str], since: int) -> float | None:
@@ -81,7 +85,7 @@ def buy_and_hold_return(conn: Connection, markets: list[str], since: int) -> flo
         first = conn.execute("SELECT close FROM candles WHERE market = ? AND ts >= ? ORDER BY ts LIMIT 1", (market, since)).fetchone()
         last = conn.execute("SELECT close FROM candles WHERE market = ? ORDER BY ts DESC LIMIT 1", (market,)).fetchone()
         if first and last and first[0] > 0:
-            returns.append(last[0] / first[0] - 1)
+            returns.append(float(last[0] / first[0]) - 1)
     return sum(returns) / len(returns) if returns else None
 
 
@@ -89,12 +93,12 @@ def overview(conn: Connection, cfg: Config, mode: str, now: int, account_id: int
     sleeves = conn.execute("SELECT * FROM sleeves WHERE account_id = ? AND mode = ? ORDER BY pot, strategy", (account_id, mode)).fetchall()
     positions = conn.execute("SELECT * FROM positions WHERE account_id = ? AND mode = ? AND qty > 0 ORDER BY strategy, market",
                              (account_id, mode)).fetchall()
-    value: dict[str, float] = {}
+    value: dict[str, Decimal] = {}
     for p in positions:
-        value[p["strategy"]] = value.get(p["strategy"], 0.0) + p["qty"] * _mark_price(conn, p["market"], p["avg_price"])
-    equity = {s["strategy"]: s["cash"] + value.get(s["strategy"], 0.0) for s in sleeves}
-    start = sum(s["allocated"] for s in sleeves)
-    total = sum(equity.values())
+        value[p["strategy"]] = value.get(p["strategy"], ZERO) + p["qty"] * _mark_price(conn, p["market"], p["avg_price"])
+    equity = {s["strategy"]: s["cash"] + value.get(s["strategy"], ZERO) for s in sleeves}
+    start = sum((s["allocated"] for s in sleeves), ZERO)
+    total = sum(equity.values(), ZERO)
     first = conn.execute("SELECT MIN(ts) FROM equity_snapshots WHERE account_id = ? AND mode = ?", (account_id, mode)).fetchone()[0]
     quote = cfg.get("paper.quote", "EUR")
     markets = [f"{c}/{quote}" for c in cfg.get("general.coins")]
@@ -275,7 +279,7 @@ class Dashboard:
             if path == "/health" and method == "GET":       # ohne Anmeldung: nur das Alter des Lebenszeichens
                 age = heartbeat.age_seconds(conn, clock=self._clock)
                 data = {"alive": age is not None and age <= heartbeat.MAX_AGE_S, "heartbeat_age_seconds": age}
-                return 200, self._headers(content="application/json"), json.dumps(data).encode()
+                return 200, self._headers(content="application/json"), json.dumps(data, default=jsonable).encode()
             cookies = SimpleCookie(headers.get("Cookie", ""))
             token = cookies[COOKIE].value if COOKIE in cookies else None
             sess = auth.session(conn, token, now)

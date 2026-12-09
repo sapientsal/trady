@@ -1,3 +1,4 @@
+from decimal import Decimal as D
 import pytest
 
 from trady.core import db
@@ -53,10 +54,10 @@ def ctx(**kw):
 
 def test_limits_are_seeded_once_from_config(conn):
     limits = load_limits(conn)
-    assert limits.total_loss_pct == 0.30
-    assert limits.pots["swing"].daily_loss_pct == 0.05 and limits.pots["daytrading"].daily_loss_pct == 0.03
+    assert limits.total_loss_pct == D("0.30")
+    assert limits.pots["swing"].daily_loss_pct == D("0.05") and limits.pots["daytrading"].daily_loss_pct == D("0.03")
     assert limits.pots["daytrading"].max_trades_per_day == 10 and limits.pots["swing"].max_trades_per_day is None
-    assert limits.pots["swing"].capital_share + limits.pots["daytrading"].capital_share == pytest.approx(1.0)
+    assert limits.pots["swing"].capital_share + limits.pots["daytrading"].capital_share == 1
     assert seed_limits(conn, load_config()) is False        # zweites Mal aendert nichts
 
 
@@ -70,14 +71,14 @@ def test_no_trading_without_limits():
 def test_bot_can_never_change_limits(conn, actor):
     with pytest.raises(RiskLimitError):
         set_limit(conn, "swing", "max_position_pct", 0.9, actor=actor)
-    assert load_limits(conn).pots["swing"].max_position_pct == 0.20
+    assert load_limits(conn).pots["swing"].max_position_pct == D("0.20")
 
 
 def test_human_change_is_validated_logged_and_effective_immediately(conn, rm):
     set_limit(conn, "swing", "max_position_pct", 0.25, actor="admin")
-    assert rm.limits.pots["swing"].max_position_pct == 0.25
+    assert rm.limits.pots["swing"].max_position_pct == D("0.25")
     row = conn.execute("SELECT actor, payload_json FROM audit_log WHERE event = 'risk_limit_changed'").fetchone()
-    assert row[0] == "admin" and '"old": 0.2' in row[1] and '"new": 0.25' in row[1]
+    assert row[0] == "admin" and '"old": "0.2"' in row[1] and '"new": "0.25"' in row[1]
     for bad in (("swing", "max_position_pct", 1.5), ("swing", "gibt_es_nicht", 1), ("mond", "daily_loss_pct", 0.1),
                 ("global", "total_loss_pct", -0.1)):
         with pytest.raises(ValueError):

@@ -1,3 +1,4 @@
+from decimal import Decimal as D
 import json
 
 import pytest
@@ -98,7 +99,7 @@ def test_paper_trading_matches_backtest_on_same_data(factory):
     paper = equity_curve(conn, strategy.name)
     assert len(paper) == len(backtest.equity) and len(backtest.fills) > 10
     for (t1, v1), (t2, v2) in zip(backtest.equity, paper):
-        assert t1 == t2 and v2 == pytest.approx(v1, rel=1e-5)   # bis auf die Mengen-Genauigkeit der Boerse (8 Stellen)
+        assert t1 == t2 and v2 == pytest.approx(v1, rel=D("1e-5"))   # bis auf die Mengen-Genauigkeit der Boerse (8 Stellen)
     assert conn.execute("SELECT COUNT(*) FROM trades").fetchone()[0] == len(backtest.fills)
     assert conn.execute("SELECT COUNT(*) FROM journal").fetchone()[0] == len(backtest.trades)
     missed = conn.execute("SELECT COUNT(*) FROM orders WHERE status = 'missed' AND side = 'buy'").fetchone()[0]
@@ -115,7 +116,7 @@ def test_paper_matches_backtest_with_exchange_stop():
     replay(engine, "1d", candles, clock=engine.clock)
     assert backtest.stops > 0
     assert conn.execute("SELECT COUNT(*) FROM orders WHERE order_type = 'stop'").fetchone()[0] == backtest.stops
-    assert equity_curve(conn, "breakout")[-1][1] == pytest.approx(backtest.final_equity, rel=1e-5)
+    assert equity_curve(conn, "breakout")[-1][1] == pytest.approx(backtest.final_equity, rel=D("1e-5"))
 
 
 def test_warmup_then_live_matches_backtest_with_eval_start():
@@ -126,7 +127,7 @@ def test_warmup_then_live_matches_backtest_with_eval_start():
     conn, engine = setup()
     engine.add_strategy(SmaTrend(MARKETS, fast=10, slow=30), timeframe="1d", capital=1000.0)
     replay(engine, "1d", candles, start=start, clock=engine.clock)
-    assert equity_curve(conn, "sma_trend")[-1][1] == pytest.approx(backtest.final_equity, rel=1e-5)
+    assert equity_curve(conn, "sma_trend")[-1][1] == pytest.approx(backtest.final_equity, rel=D("1e-5"))
 
 
 # --- Buchfuehrung, Tagebuch, Drift ------------------------------------------
@@ -139,19 +140,18 @@ def test_trade_journal_and_drift_are_recorded():
     replay(engine, "1d", candles, clock=engine.clock)
 
     buy, sell = conn.execute("SELECT * FROM trades ORDER BY id").fetchall()
-    assert buy["expected_price"] == 100 and buy["price"] == pytest.approx(102 * 1.0008)    # erwartet vs tatsaechlich
-    assert sell["expected_price"] == 110 and sell["price"] == pytest.approx(111 * 0.9992)
+    assert buy["expected_price"] == 100 and buy["price"] == 102 * D("1.0008")    # erwartet vs tatsaechlich
+    assert sell["expected_price"] == 110 and sell["price"] == 111 * D("0.9992")
     (entry,) = journal_entries(conn)
     assert entry["strategy"] == "scripted" and entry["signal_reason"] == "Einstieg wegen Test"
     assert entry["exit_reason"] == "Ausstieg wegen Test" and entry["market_phase"] == "unbekannt"
-    assert entry["pnl"] == pytest.approx(engine.sleeve_equity("scripted") - 1000)
+    assert entry["pnl"] == engine.sleeve_equity("scripted") - 1000        # exakt, bis auf die letzte Stelle
     assert entry["pnl_pct"] > 0 and json.loads(entry["agent_opinion_json"]) == {}
-    assert journal_stats(conn)["scripted"] == pytest.approx({"trades": 1, "win_rate": 1.0, "pnl": entry["pnl"],
-                                                             "avg_pct": entry["pnl_pct"]})
+    assert journal_stats(conn)["scripted"] == {"trades": 1, "win_rate": 1.0, "pnl": entry["pnl"], "avg_pct": entry["pnl_pct"]}
     with pytest.raises(db.Error):
         conn.execute("UPDATE journal SET pnl = 0")
     signals = conn.execute("SELECT strategy, target_weight, mode FROM signals ORDER BY id").fetchall()
-    assert [tuple(s) for s in signals] == [("scripted", 1.0, "paper"), ("scripted", 0.0, "paper")]
+    assert [tuple(s) for s in signals] == [("scripted", 1, "paper"), ("scripted", 0, "paper")]
     assert [k for k, _ in engine.alerts].count("trade") == 2
 
 
@@ -160,10 +160,10 @@ def test_two_strategies_keep_separate_capital():
     engine.add_strategy(Scripted([M], {0: [Signal(M, 1.0)]}, name="a"), timeframe="1d", capital=1500.0)
     engine.add_strategy(Scripted([M], {}, name="b"), timeframe="1d", capital=500.0)
     replay(engine, "1d", {M: make_candles([100, 100, 200])}, clock=engine.clock)
-    assert engine.sleeve_equity("b") == 500.0
-    assert engine.sleeve_equity("a") == pytest.approx(1500 / (100 * 1.0008 * 1.0025) * 200)
-    assert engine.total_equity() == pytest.approx(engine.sleeve_equity("a") + 500)
-    assert engine.initial_capital() == 2000.0
+    assert engine.sleeve_equity("b") == 500
+    assert engine.sleeve_equity("a") == 1500 / (100 * D("1.0008") * D("1.0025")) * 200
+    assert engine.total_equity() == engine.sleeve_equity("a") + 500
+    assert engine.initial_capital() == 2000
     with pytest.raises(ValueError):
         engine.add_strategy(Scripted([M], {}, name="a"), timeframe="1d", capital=1.0)
 
@@ -257,11 +257,11 @@ def test_exchange_error_is_logged_and_reported_not_swallowed():
 def test_orders_below_exchange_minimum_are_rejected():
     info = MarketInfo(M, min_qty=0.001, min_notional=5.0, qty_decimals=4, price_decimals=1, quote_decimals=2)
     buy = ExecOrder("x", M, Side.BUY, OrderType.MARKET, notional=10.999)
-    assert validate_order(buy, info, 100).notional == 10.99
+    assert validate_order(buy, info, 100).notional == D("10.99")
     with pytest.raises(OrderInvalid):
         validate_order(ExecOrder("x", M, Side.BUY, OrderType.MARKET, notional=4.99), info, 100)
     sell = validate_order(ExecOrder("x", M, Side.SELL, OrderType.MARKET, qty=0.123456), info, 100)
-    assert sell.qty == 0.1234                                        # abgerundet, nie aufgerundet
+    assert sell.qty == D("0.1234")                                        # abgerundet, nie aufgerundet
     with pytest.raises(OrderInvalid):
         validate_order(ExecOrder("x", M, Side.SELL, OrderType.MARKET, qty=0.0005), info, 100)
     with pytest.raises(OrderInvalid):

@@ -21,6 +21,10 @@ docs/DEPLOY.md), insbesondere die Felder clientOrderId und operatorId.
 
 from __future__ import annotations
 
+from decimal import Decimal
+
+from trady.core.money import dec
+
 import os
 import time
 import uuid
@@ -70,7 +74,7 @@ class BitvavoExecutor:
         self._clock = clock
         self._exchange_ids: dict[str, str] = {}
         self._stops: dict[str, str] = {}
-        self._fees: dict[str, tuple[float, float]] = {}
+        self._fees: dict[str, tuple[Decimal, Decimal]] = {}
         self._markets: dict[str, Any] | None = None
         drift = abs(self._call("fetch_time") - clock() * 1000)
         if drift > max_clock_drift_ms:
@@ -92,15 +96,16 @@ class BitvavoExecutor:
         m = self._markets[market]
         limits, precision = m.get("limits", {}), m.get("precision", {})
         amount = precision.get("amount", 8)
-        decimals = int(amount) if float(amount).is_integer() and amount >= 1 else max(0, round(-_log10(amount)))
-        return MarketInfo(market, min_qty=(limits.get("amount") or {}).get("min") or 0.0,
-                          min_notional=(limits.get("cost") or {}).get("min") or 0.0,
+        amount = dec(amount)
+        decimals = int(amount) if amount == amount.to_integral_value() and amount >= 1 else max(0, -amount.adjusted())
+        return MarketInfo(market, min_qty=dec((limits.get("amount") or {}).get("min") or 0),
+                          min_notional=dec((limits.get("cost") or {}).get("min") or 0),
                           qty_decimals=decimals, price_decimals=8, quote_decimals=2)
 
-    def fees(self, market: str) -> tuple[float, float]:
+    def fees(self, market: str) -> tuple[Decimal, Decimal]:
         if market not in self._fees:
             fee = self._call("fetch_trading_fee", market)
-            self._fees[market] = (float(fee["maker"]), float(fee["taker"]))
+            self._fees[market] = (dec(fee["maker"]), dec(fee["taker"]))
         return self._fees[market]
 
     # -- Orders -------------------------------------------------------------
@@ -117,20 +122,20 @@ class BitvavoExecutor:
         return raw
 
     def _fill(self, order: ExecOrder, raw: dict[str, Any], ts: int) -> ExecFill | None:
-        filled = float(raw.get("filled") or 0.0)
+        filled = dec(raw.get("filled") or 0)
         if filled <= 0:
             return None
-        price = float(raw.get("average") or raw.get("price"))
-        fee = float((raw.get("fee") or {}).get("cost") or 0.0)
+        price = dec(raw.get("average") or raw.get("price"))
+        fee = dec((raw.get("fee") or {}).get("cost") or 0)
         return ExecFill(order.client_order_id, filled, price, fee, ts, str(raw.get("id")))
 
-    def fill_market(self, order: ExecOrder, ref_price: float, ts: int) -> ExecFill | None:
+    def fill_market(self, order: ExecOrder, ref_price: Decimal, ts: int) -> ExecFill | None:
         params = self._params(order)
         if order.side is Side.BUY:
-            params["amountQuote"] = order.notional
+            params["amountQuote"] = str(order.notional)
             raw = self._call("create_order", order.market, "market", "buy", None, None, params)
         else:
-            raw = self._call("create_order", order.market, "market", "sell", order.qty, None, params)
+            raw = self._call("create_order", order.market, "market", "sell", str(order.qty), None, params)
         raw = self._wait_filled(order.market, raw)
         if raw.get("status") != "closed":
             fill = self._fill(order, raw, ts)
@@ -141,7 +146,7 @@ class BitvavoExecutor:
 
     def place_limit(self, order: ExecOrder, ts: int) -> None:
         params = {**self._params(order), "postOnly": True}      # Maker: nie als Taker ausfuehren
-        raw = self._call("create_order", order.market, "limit", order.side.value, order.qty, order.limit_price, params)
+        raw = self._call("create_order", order.market, "limit", order.side.value, str(order.qty), str(order.limit_price), params)
         self._exchange_ids[order.client_order_id] = str(raw["id"])
 
     def check_limit(self, order: ExecOrder, bar: Candle, ts: int) -> ExecFill | None:
@@ -161,18 +166,18 @@ class BitvavoExecutor:
 
     # -- Stop-Loss an der Boerse -------------------------------------------
 
-    def set_stop(self, key: str, market: str, qty: float, stop_price: float | None) -> None:
+    def set_stop(self, key: str, market: str, qty: Decimal, stop_price: Decimal | None) -> None:
         old = self._stops.pop(key, None)
         if old is not None:
             self._call("cancel_order", old, market)
         if stop_price is None or qty <= 0:
             return
-        params = {"stopLossPrice": stop_price, "operatorId": self._operator_id,
+        params = {"stopLossPrice": str(stop_price), "operatorId": self._operator_id,
                   "clientOrderId": exchange_uuid(f"stop|{key}|{stop_price}|{qty}")}
-        raw = self._call("create_order", market, "market", "sell", qty, None, params)
+        raw = self._call("create_order", market, "market", "sell", str(qty), None, params)
         self._stops[key] = str(raw["id"])
 
-    def check_stop(self, key: str, market: str, bar: Candle, ts: int) -> tuple[float, float] | None:
+    def check_stop(self, key: str, market: str, bar: Candle, ts: int) -> tuple[Decimal, Decimal] | None:
         exchange_id = self._stops.get(key)
         if exchange_id is None:
             return None
@@ -180,25 +185,20 @@ class BitvavoExecutor:
         if raw.get("status") != "closed":
             return None
         self._stops.pop(key, None)
-        price = float(raw.get("average") or raw.get("price"))
-        cost = float(raw.get("filled") or 0.0) * price
-        fee = float((raw.get("fee") or {}).get("cost") or 0.0)
+        price = dec(raw.get("average") or raw.get("price"))
+        cost = dec(raw.get("filled") or 0) * price
+        fee = dec((raw.get("fee") or {}).get("cost") or 0)
         return price, (fee / cost if cost else self.fees(market)[1])
 
-    def settle_stop(self, order: ExecOrder, price: float, fee_rate: float, ts: int) -> ExecFill:
+    def settle_stop(self, order: ExecOrder, price: Decimal, fee_rate: Decimal, ts: int) -> ExecFill:
         return ExecFill(order.client_order_id, order.qty, price, order.qty * price * fee_rate, ts)
 
     # -- Abgleich -----------------------------------------------------------
 
-    def balances(self) -> dict[str, float]:
+    def balances(self) -> dict[str, Decimal]:
         raw = self._call("fetch_balance")
-        return {asset: float(amount) for asset, amount in (raw.get("total") or {}).items() if amount}
+        return {asset: dec(amount) for asset, amount in (raw.get("total") or {}).items() if amount}
 
     def open_orders(self) -> list[dict[str, Any]]:
         return self._call("fetch_open_orders")
 
-
-def _log10(value: float) -> float:
-    import math
-
-    return math.log10(value)

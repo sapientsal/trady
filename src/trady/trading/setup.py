@@ -14,6 +14,7 @@ from trady.core.db import DEFAULT_ACCOUNT_ID, kv_get, kv_set
 from trady.trading.exchange.paper import PaperExecutor
 from trady.trading.report import LearningLoop
 from trady.core import heartbeat
+from trady.core.money import dec
 from trady.core.notify import Notifier
 from trady.trading.risk.limits import load_limits, seed_limits
 from trady.trading.risk.manager import RiskManager
@@ -56,12 +57,14 @@ def build_paper(conn: Connection, cfg: Config, *, source: Any = None, prices: An
     notifier = notifier or Notifier.from_env(conn)
     quote = cfg.get("paper.quote", "EUR")
     costs = CostModel.from_config(cfg, quote)
-    capital = float(cfg.get("paper.capital_eur", 1000.0))
+    if cfg.get("paper.capital_eur") is None:
+        raise KeyError("paper.capital_eur fehlt in der Konfiguration")
+    capital = dec(cfg.get("paper.capital_eur"))
     executor = PaperExecutor(conn, costs, account_id=account_id)
     funded = f"paper_funded:{account_id}"
     if kv_get(conn, funded) is None:        # virtuelles Startkapital genau einmal einbuchen
         executor.deposit(quote, capital)
-        kv_set(conn, funded, repr(capital))
+        kv_set(conn, funded, str(capital))
     risk = RiskManager(conn, account_id, clock=clock, on_alert=lambda text: notifier.send("stopp", text))
     stop_pct = {pot: p.exchange_stop_pct for pot, p in limits.pots.items() if p.exchange_stop_pct}
     engine = TradingEngine(conn, executor, risk, account_id=account_id, notify=notifier, stop_pct=stop_pct, clock=clock)

@@ -7,6 +7,10 @@ danach unveraenderbar. Entscheidungen werden anhand dieser Daten getroffen.
 
 from __future__ import annotations
 
+from decimal import ROUND_DOWN, ROUND_HALF_EVEN, Decimal
+
+from trady.core.money import DUST, ONE, ZERO, dec, jsonable
+
 import json
 from trady.core.db import Connection, Row
 from typing import Any
@@ -23,15 +27,15 @@ def agent_opinions(conn: Connection, signal_id: int | None) -> dict[str, Any]:
 
 
 def write_journal_entry(conn: Connection, *, account_id: int, mode: str, strategy: str, market: str,
-                        entry_ts: int, exit_ts: int, entry_price: float, exit_price: float, qty: float, pnl: float,
-                        pnl_pct: float, signal_reason: str, exit_reason: str, signal_id: int | None,
+                        entry_ts: int, exit_ts: int, entry_price: Decimal, exit_price: Decimal, qty: Decimal, pnl: Decimal,
+                        pnl_pct: Decimal, signal_reason: str, exit_reason: str, signal_id: int | None,
                         market_phase: str | None) -> int:
     cur = conn.execute(
         "INSERT INTO journal (account_id, ts, strategy, market, mode, entry_ts, exit_ts, entry_price, exit_price, qty,"
         " pnl, pnl_pct, signal_reason, exit_reason, signal_id, market_phase, agent_opinion_json)"
         " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
         (account_id, exit_ts, strategy, market, mode, entry_ts, exit_ts, entry_price, exit_price, qty, pnl, pnl_pct,
-         signal_reason, exit_reason, signal_id, market_phase, json.dumps(agent_opinions(conn, signal_id))),
+         signal_reason, exit_reason, signal_id, market_phase, json.dumps(agent_opinions(conn, signal_id), default=jsonable)),
     )
     return int(cur.fetchone()[0])
 
@@ -51,7 +55,7 @@ def journal_entries(conn: Connection, *, account_id: int = 1, mode: str | None =
 
 
 def journal_stats(conn: Connection, *, account_id: int = 1, mode: str = "paper",
-                  group_by: str = "strategy") -> dict[str, dict[str, float]]:
+                  group_by: str = "strategy") -> dict[str, dict[str, Decimal]]:
     """Trades, Trefferquote und Ergebnis, gruppiert nach Strategie oder Marktphase."""
     if group_by not in ("strategy", "market_phase", "market"):
         raise ValueError("group_by muss strategy, market_phase oder market sein")

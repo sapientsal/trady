@@ -8,6 +8,8 @@ Die fruehere automatische Kapital-Umverteilung ist mit Bauplan V1.1 (C) entfalle
 
 from __future__ import annotations
 
+from trady.core.money import ZERO
+
 import json
 from trady.core.db import Connection
 from typing import Any
@@ -44,7 +46,7 @@ def agent_scores(conn: Connection, account_id: int = 1, mode: str = "paper", sin
                         (account_id, mode, since)).fetchall()
     for row in rows:
         for agent, op in json.loads(row["agent_opinion_json"] or "{}").items():
-            s = out.setdefault(agent, {"trades": 0, "urteile": 0, "richtig": 0, "blockiert": 0, "pnl_alle": 0.0, "pnl_mit_filter": 0.0})
+            s = out.setdefault(agent, {"trades": 0, "urteile": 0, "richtig": 0, "blockiert": 0, "pnl_alle": ZERO, "pnl_mit_filter": ZERO})
             s["trades"] += 1
             s["pnl_alle"] += row["pnl"]
             verdict = op.get("verdict")

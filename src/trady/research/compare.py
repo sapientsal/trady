@@ -68,7 +68,7 @@ def compare_paper_to_backtest(
         result = run_backtest(fresh, Dataset(exchange, slot.timeframe, candles, "paper"), costs,
                               initial_capital=allocated, eval_start=eval_start,
                               protective_stop=engine.stop_pct.get(slot.pot))
-        backtest = result.final_equity / allocated - 1
+        backtest = float(result.final_equity / allocated) - 1       # Renditen sind Kennzahlen
         interventions = conn.execute(
             "SELECT COUNT(*) FROM audit_log WHERE event IN ('risk_rejected', 'risk_reduced') AND ts >= ?"
             " AND payload_json LIKE ?", (eval_start, f'%"strategy": "{name}"%')).fetchone()[0]

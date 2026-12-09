@@ -169,7 +169,7 @@ def fill_small_gaps(candles: Sequence[Candle], timeframe: str, max_gap_bars: int
                 px = out[-1].close
                 last = out[-1].ts
                 for k in range(1, missing + 1):
-                    out.append(Candle(last + k * step, px, px, px, px, 0.0))
+                    out.append(Candle(last + k * step, px, px, px, px, 0))
                     filled += 1
         out.append(c)
     return out, filled

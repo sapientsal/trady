@@ -7,7 +7,7 @@ from trady.core.db import Connection
 
 def twr(conn: Connection, account_id: int, mode: str, strategy: str, since: int | None = None,
         until: int | None = None) -> float:
-    """Rendite der Strategie zwischen ``since`` und ``until`` (ohne Angabe: seit dem Start)."""
+    """Rendite der Strategie zwischen ``since`` und ``until`` (ohne Angabe: seit dem Start). Kennzahl, kein Geldbetrag."""
     sleeve = conn.execute("SELECT allocated FROM sleeves WHERE account_id = ? AND strategy = ? AND mode = ?",
                           (account_id, strategy, mode)).fetchone()
     if sleeve is None:
@@ -20,6 +20,6 @@ def twr(conn: Connection, account_id: int, mode: str, strategy: str, since: int 
         if until is not None and snap["ts"] > until:
             break
         if prev > 0 and (since is None or snap["ts"] > since):
-            growth *= snap["equity"] / prev
+            growth *= float(snap["equity"] / prev)
         prev = snap["equity"]
     return growth - 1.0

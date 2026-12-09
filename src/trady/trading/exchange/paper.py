@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+from decimal import ROUND_DOWN, ROUND_HALF_EVEN, Decimal
+
+from trady.core.money import DUST, ONE, ZERO, dec
+
 from trady.core.db import Connection
 
 from trady.core.costs import CostModel, limit_is_filled, market_fill_price, stop_fill_price
@@ -25,7 +29,7 @@ class PaperExecutor:
         self.account_id = account_id
         self._costs = costs
         self._info = market_info or {}
-        self._stops: dict[str, tuple[float, float]] = {}
+        self._stops: dict[str, tuple[Decimal, Decimal]] = {}
 
     def costs(self, market: str) -> CostModel:
         if isinstance(self._costs, CostModel):
@@ -37,22 +41,22 @@ class PaperExecutor:
 
     # -- Kontobuch ----------------------------------------------------------
 
-    def deposit(self, asset: str, amount: float) -> None:
-        self._book(asset, amount)
+    def deposit(self, asset: str, amount: Decimal) -> None:
+        self._book(asset, dec(amount))
         self.conn.commit()
 
-    def _book(self, asset: str, delta: float) -> None:
+    def _book(self, asset: str, delta: Decimal) -> None:
         self.conn.execute(
             "INSERT INTO paper_balances (account_id, asset, amount) VALUES (?, ?, ?)"
             " ON CONFLICT (account_id, asset) DO UPDATE SET amount = paper_balances.amount + excluded.amount",
             (self.account_id, asset, delta),
         )
 
-    def balances(self) -> dict[str, float]:
+    def balances(self) -> dict[str, Decimal]:
         rows = self.conn.execute("SELECT asset, amount FROM paper_balances WHERE account_id = ?", (self.account_id,))
         return {asset: amount for asset, amount in rows}
 
-    def _settle(self, order: ExecOrder, qty: float, price: float, fee: float, ts: int) -> ExecFill:
+    def _settle(self, order: ExecOrder, qty: Decimal, price: Decimal, fee: Decimal, ts: int) -> ExecFill:
         base, quote = order.market.split("/")
         if order.side is Side.BUY:
             self._book(base, qty)
@@ -65,11 +69,11 @@ class PaperExecutor:
 
     # -- Ausfuehrung --------------------------------------------------------
 
-    def fill_market(self, order: ExecOrder, ref_price: float, ts: int) -> ExecFill | None:
+    def fill_market(self, order: ExecOrder, ref_price: Decimal, ts: int) -> ExecFill | None:
         costs = self.costs(order.market)
         buy = order.side is Side.BUY
-        price = market_fill_price(ref_price, buy, costs)
-        qty = order.notional / (price * (1 + costs.taker_fee)) if buy else order.qty
+        price = market_fill_price(dec(ref_price), buy, costs)
+        qty = order.notional / (price * (ONE + costs.taker_fee)) if buy else order.qty
         if qty <= 0:
             return None
         return self._settle(order, qty, price, qty * price * costs.taker_fee, ts)
@@ -87,17 +91,17 @@ class PaperExecutor:
     def cancel(self, order: ExecOrder) -> None:
         return None
 
-    def fees(self, market: str) -> tuple[float, float]:
+    def fees(self, market: str) -> tuple[Decimal, Decimal]:
         costs = self.costs(market)
         return costs.maker_fee, costs.taker_fee
 
-    def set_stop(self, key: str, market: str, qty: float, stop_price: float | None) -> None:
+    def set_stop(self, key: str, market: str, qty: Decimal, stop_price: Decimal | None) -> None:
         if stop_price is None or qty <= 0:
             self._stops.pop(key, None)
         else:
             self._stops[key] = (qty, stop_price)
 
-    def check_stop(self, key: str, market: str, bar: Candle, ts: int) -> tuple[float, float] | None:
+    def check_stop(self, key: str, market: str, bar: Candle, ts: int) -> tuple[Decimal, Decimal] | None:
         stop = self._stops.get(key)
         if stop is None:
             return None
@@ -105,6 +109,6 @@ class PaperExecutor:
         price = stop_fill_price(stop[1], bar, costs)
         return None if price is None else (price, costs.taker_fee)
 
-    def settle_stop(self, order: ExecOrder, price: float, fee_rate: float, ts: int) -> ExecFill:
+    def settle_stop(self, order: ExecOrder, price: Decimal, fee_rate: Decimal, ts: int) -> ExecFill:
         """Bucht einen ausgeloesten Stop ins Kontobuch."""
         return self._settle(order, order.qty, price, order.qty * price * fee_rate, ts)

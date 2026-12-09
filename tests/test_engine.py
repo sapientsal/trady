@@ -1,3 +1,4 @@
+from decimal import Decimal as D
 import pytest
 
 from tests.conftest import DAY, T0, make_candles
@@ -44,7 +45,7 @@ def test_strategy_only_ever_sees_the_closed_bar():
     run_backtest(strat, data, FREE)
     assert [ts for ts, _ in strat.seen] == [T0, T0 + DAY, T0 + 2 * DAY]
     for i, (_, bars) in enumerate(strat.seen):
-        assert bars == {M: data.candles[M][i]}
+        assert bars == {M: data.candles[M][i].bar()}
 
 
 def test_signal_at_close_fills_at_next_open_never_same_close():
@@ -68,21 +69,22 @@ def test_costs_are_charged_exactly():
     script = {0: [Signal(M, 1.0, "rein")], 2: [Signal(M, 0.0, "raus")]}
     res = run_backtest(Scripted([M], script), data, costs, initial_capital=1000)
     buy, sell = res.fills
-    assert buy.price == pytest.approx(100 * 1.002) and sell.price == pytest.approx(110 * 0.998)
-    qty = 1000 / (100.2 * 1.0025)
-    assert buy.qty == pytest.approx(qty)
-    expected = qty * 110 * 0.998 * (1 - 0.0025)
-    assert res.final_equity == pytest.approx(expected)
-    assert res.fees == pytest.approx(qty * 100.2 * 0.0025 + qty * 110 * 0.998 * 0.0025)
+    # Handrechnung in Decimal: jede Zahl stimmt exakt, nicht nur ungefaehr
+    assert buy.price == D("100.2") and sell.price == D("109.78")
+    qty = 1000 / (D("100.2") * D("1.0025"))
+    assert buy.qty == qty
+    expected = qty * D("109.78") * (1 - D("0.0025"))
+    assert abs(res.final_equity - expected) < D("1e-20")
+    assert abs(res.fees - (qty * D("100.2") * D("0.0025") + qty * D("109.78") * D("0.0025"))) < D("1e-20")
     # ohne Kosten waeren es 1100
     assert res.final_equity < 1100
     (trade,) = res.trades
-    assert trade.pnl == pytest.approx(expected - 1000) and trade.entry_reason == "rein" and trade.exit_reason == "raus"
+    assert abs(trade.pnl - (expected - 1000)) < D("1e-20") and trade.entry_reason == "rein" and trade.exit_reason == "raus"
 
 
 def test_stressed_costs_double_everything():
     c = CostModel(0.001, 0.002, 0.003, 0.004, 0.0002).stressed()
-    assert (c.maker_fee, c.taker_fee, c.slippage, c.half_spread, c.limit_through) == (0.002, 0.004, 0.006, 0.008, 0.0002)
+    assert (c.maker_fee, c.taker_fee, c.slippage, c.half_spread, c.limit_through) == (D("0.002"), D("0.004"), D("0.006"), D("0.008"), D("0.0002"))
     with pytest.raises(ValueError):
         CostModel(-0.1, 0, 0, 0)
 
@@ -90,7 +92,7 @@ def test_stressed_costs_double_everything():
 def test_cost_model_from_config():
     cfg = load_config()
     usdc, eur = CostModel.from_config(cfg, "USDC"), CostModel.from_config(cfg, "EUR")
-    assert usdc.taker_fee == 0.0005 and eur.taker_fee == 0.0025 and eur.maker_fee == 0.0015
+    assert usdc.taker_fee == D("0.0005") and eur.taker_fee == D("0.0025") and eur.maker_fee == D("0.0015")
     with pytest.raises(KeyError):
         CostModel.from_config(cfg, "DOGE")
 
@@ -98,7 +100,7 @@ def test_cost_model_from_config():
 def test_buy_and_hold_without_costs_equals_price_change():
     data = ds([100, 100, 150, 200], opens=[100, 100, 100, 150])
     res = run_backtest(BuyAndHold([M]), data, FREE)
-    assert res.final_equity == pytest.approx(2000)   # Kauf zur Eroeffnung 100, Schluss 200
+    assert res.final_equity == 2000                  # exakt: Kauf zur Eroeffnung 100, Schluss 200
     assert res.open_positions and not res.trades
 
 
@@ -131,14 +133,14 @@ def test_limit_order_fills_at_limit_with_maker_fee_when_traded_through():
     script = {0: [Signal(M, 1.0, limit_price=100.0, **LIMIT)]}
     res = run_backtest(Scripted([M], script), data, costs)
     (fill,) = res.fills
-    assert fill.price == 100.0 and fill.order_type is OrderType.LIMIT
-    assert fill.fee == pytest.approx(fill.qty * 100.0 * 0.0015)
+    assert fill.price == 100 and fill.order_type is OrderType.LIMIT
+    assert fill.fee == fill.qty * 100 * D("0.0015")
     assert res.missed_limits == 0
 
     worst = run_backtest(Scripted([M], script), data, costs, order_mode="market_only")
     (wfill,) = worst.fills
-    assert wfill.order_type is OrderType.MARKET and wfill.price == pytest.approx(105 * 1.002)
-    assert wfill.fee == pytest.approx(wfill.qty * wfill.price * 0.0025)
+    assert wfill.order_type is OrderType.MARKET and wfill.price == 105 * D("1.002")
+    assert wfill.fee == wfill.qty * wfill.price * D("0.0025")
 
 
 def test_missed_limit_exit_falls_back_to_market():
@@ -267,9 +269,9 @@ def test_protective_stop_sells_at_stop_and_blocks_nothing_else():
     res = run_backtest(Scripted([M], {0: [Signal(M, 1.0)]}), data, costs, protective_stop=0.10)
     buy, stop = res.fills
     entry = 1000 / buy.qty                         # Einstand je Stueck inklusive Gebuehr
-    assert stop.order_type is OrderType.STOP and stop.price == pytest.approx(entry * 0.9)
+    assert stop.order_type is OrderType.STOP and float(stop.price) == pytest.approx(float(entry) * 0.9)
     assert res.stops == 1 and not res.open_positions and res.trades[0].exit_reason == "Stop-Loss an der Boerse"
-    assert res.final_equity == pytest.approx(buy.qty * stop.price * 0.999)
+    assert res.final_equity == buy.qty * stop.price * D("0.999")
 
     without = run_backtest(Scripted([M], {0: [Signal(M, 1.0)]}), data, costs)
     assert without.open_positions and without.final_equity < res.final_equity
