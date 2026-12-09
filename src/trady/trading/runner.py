@@ -9,12 +9,12 @@ from __future__ import annotations
 import time
 from typing import Callable, Protocol
 
-from trady.data.sources import CandleSource
-from trady.data.store import CandleStore
-from trady.db import audit
-from trady.models import Candle, iso, timeframe_ms
-from trady.ops import heartbeat
-from trady.ops.notify import Notifier
+from trady.intelligence.sources import CandleSource
+from trady.intelligence.store import CandleStore
+from trady.core.db import audit
+from trady.core.models import Candle, iso, timeframe_ms
+from trady.core import heartbeat
+from trady.core.notify import Notifier
 from trady.trading.engine import TradingEngine
 
 
@@ -71,16 +71,13 @@ class LiveRunner:
                  notifier: Notifier, *, clock: Callable[[], float] = time.time,
                  sleep: Callable[[float], None] = time.sleep, reconcile_every: float = 60.0,
                  ping: Callable[[], None] | None = None, warmup_extra: int = 50,
-                 daily: Callable[[], None] | None = None,
                  background: list[Callable[[], object]] | None = None) -> None:
         self.engine, self.source, self.prices, self.store, self.notifier = engine, source, prices, store, notifier
         self._clock, self._sleep, self._ping = clock, sleep, ping
         self.reconcile_every = reconcile_every
         self.warmup_extra = warmup_extra
         self._last_reconcile = 0.0
-        self._daily = daily
         self.background = background or []     # Nebenaufgaben (Agenten, Lernkreislauf): duerfen den Handel nie stoeren
-        self._day: int | None = None
         self._source_down = False
         self.started = False
 
@@ -137,12 +134,6 @@ class LiveRunner:
         if self._clock() - self._last_reconcile >= self.reconcile_every:
             self.engine.reconcile()
             self._last_reconcile = self._clock()
-        day = self._now_ms() // 86_400_000
-        if self._day is None:
-            self._day = day
-        elif day != self._day and self._daily:
-            self._day = day
-            self._daily()               # z. B. Abgleich Paper gegen Backtest
         for job in self.background:
             try:
                 job()

@@ -1,6 +1,6 @@
 import pytest
 
-from trady.data.spread import CcxtOrderBook, analyze, compare_quotes, impact, record_sample
+from trady.intelligence.spread import CcxtOrderBook, analyze, compare_quotes, impact, record_sample
 
 
 class FakeBook:

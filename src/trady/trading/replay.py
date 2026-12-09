@@ -6,7 +6,7 @@ dasselbe Ergebnis liefern.
 
 from __future__ import annotations
 
-from trady.models import Candle, timeframe_ms
+from trady.core.models import Candle, timeframe_ms
 from trady.trading.engine import TradingEngine
 
 

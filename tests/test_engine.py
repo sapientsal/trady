@@ -1,14 +1,14 @@
 import pytest
 
 from tests.conftest import DAY, T0, make_candles
-from trady.backtest.costs import ConstantFx, CostModel, FxSeries
-from trady.backtest.engine import run_backtest
-from trady.backtest.lookahead import LookaheadDetected, check_no_lookahead
-from trady.config import load_config
-from trady.data.dataset import Dataset
-from trady.models import Candle, OrderType, Side, Signal
-from trady.strategies.base import Strategy
-from trady.strategies.buy_and_hold import BuyAndHold
+from trady.core.costs import ConstantFx, CostModel, FxSeries
+from trady.research.engine import run_backtest
+from trady.research.lookahead import LookaheadDetected, check_no_lookahead
+from trady.core.config import load_config
+from trady.intelligence.dataset import Dataset
+from trady.core.models import Candle, OrderType, Side, Signal
+from trady.core.strategies.base import Strategy
+from trady.core.strategies.buy_and_hold import BuyAndHold
 
 M = "BTC/EUR"
 FREE = CostModel.free()
@@ -248,8 +248,8 @@ def test_lookahead_check_catches_a_cheater():
 
 
 def test_lookahead_check_passes_honest_strategies():
-    from trady.strategies.breakout import Breakout
-    from trady.strategies.sma_trend import SmaTrend
+    from trady.core.strategies.breakout import Breakout
+    from trady.core.strategies.sma_trend import SmaTrend
 
     data = ds(wavy(300))
     assert check_no_lookahead(lambda: SmaTrend([M], fast=5, slow=20), data, cuts=4) == 4

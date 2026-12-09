@@ -4,12 +4,12 @@ from types import SimpleNamespace
 import pytest
 
 from tests.conftest import T0
-from trady import db
-from trady.agents.agents import AGREE, NEUTRAL, NONE, REJECT, AnalyseAgent, MacroAgent, NewsAgent, SentimentAgent
-from trady.agents.llm import AgentUnavailable, AnthropicLLM, MeteredLLM, MockLLM, NoKeyLLM, daily_costs
-from trady.agents.service import AgentService, build_agents
-from trady.agents.sources import FearGreedSource, NewsItem, StaticNews, parse_feed
-from trady.config import load_config
+from trady.core import db
+from trady.intelligence.agents.agents import AGREE, NEUTRAL, NONE, REJECT, AnalyseAgent, MacroAgent, NewsAgent, SentimentAgent
+from trady.intelligence.agents.llm import AgentUnavailable, AnthropicLLM, MeteredLLM, MockLLM, NoKeyLLM, daily_costs
+from trady.intelligence.agents.service import AgentService, build_agents
+from trady.intelligence.agents.sources import FearGreedSource, NewsItem, StaticNews, parse_feed
+from trady.core.config import load_config
 
 HOUR = 3_600_000
 NOW = T0 + 100 * HOUR

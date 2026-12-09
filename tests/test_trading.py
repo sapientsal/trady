@@ -4,22 +4,22 @@ import sqlite3
 import pytest
 
 from tests.conftest import DAY, T0, T1, make_candles
-from trady import db
-from trady.backtest.costs import CostModel
-from trady.backtest.engine import run_backtest
-from trady.config import load_config
-from trady.data.dataset import Dataset
-from trady.data.sources import SyntheticSource
-from trady.execution.base import (ExecOrder, ExecutionError, MarketInfo, OrderInvalid, new_client_order_id,
+from trady.core import db
+from trady.core.costs import CostModel
+from trady.research.engine import run_backtest
+from trady.core.config import load_config
+from trady.intelligence.dataset import Dataset
+from trady.intelligence.sources import SyntheticSource
+from trady.trading.exchange.base import (ExecOrder, ExecutionError, MarketInfo, OrderInvalid, new_client_order_id,
                                   validate_order)
-from trady.execution.paper import PaperExecutor
-from trady.models import Candle, OrderType, Side, Signal
-from trady.risk.limits import RiskLimitError, seed_limits, set_limit
-from trady.risk.manager import RiskManager
-from trady.strategies.base import Strategy
-from trady.strategies.breakout import Breakout
-from trady.strategies.momentum_rotation import MomentumRotation
-from trady.strategies.sma_trend import SmaTrend
+from trady.trading.exchange.paper import PaperExecutor
+from trady.core.models import Candle, OrderType, Side, Signal
+from trady.trading.risk.limits import RiskLimitError, seed_limits, set_limit
+from trady.trading.risk.manager import RiskManager
+from trady.core.strategies.base import Strategy
+from trady.core.strategies.breakout import Breakout
+from trady.core.strategies.momentum_rotation import MomentumRotation
+from trady.core.strategies.sma_trend import SmaTrend
 from trady.trading.engine import TradingEngine
 from trady.trading.journal import journal_entries, journal_stats
 from trady.trading.replay import SimClock, replay

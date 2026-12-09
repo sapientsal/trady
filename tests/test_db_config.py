@@ -2,9 +2,9 @@ import sqlite3
 
 import pytest
 
-from trady import db
-from trady.config import load_config
-from trady.models import OrderType, Signal, timeframe_ms
+from trady.core import db
+from trady.core.config import load_config
+from trady.core.models import OrderType, Signal, timeframe_ms
 
 ACCOUNT_TABLES = ["orders", "trades", "positions", "journal", "risk_limits", "capital_pots"]
 

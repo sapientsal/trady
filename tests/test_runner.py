@@ -1,20 +1,20 @@
 import pytest
 
 from tests.conftest import T0
-from trady import db
-from trady.backtest.costs import CostModel
-from trady.backtest.engine import run_backtest
-from trady.config import load_config
-from trady.data.dataset import Dataset
-from trady.data.sources import SourceError, SyntheticSource
-from trady.data.store import CandleStore
-from trady.execution.paper import PaperExecutor
-from trady.ops import heartbeat
-from trady.ops.notify import Notifier
-from trady.risk.limits import seed_limits, set_limit
-from trady.risk.manager import RiskManager
-from trady.strategies.sma_trend import SmaTrend
-from trady.trading.compare import compare_paper_to_backtest
+from trady.core import db
+from trady.core.costs import CostModel
+from trady.research.engine import run_backtest
+from trady.core.config import load_config
+from trady.intelligence.dataset import Dataset
+from trady.intelligence.sources import SourceError, SyntheticSource
+from trady.intelligence.store import CandleStore
+from trady.trading.exchange.paper import PaperExecutor
+from trady.core import heartbeat
+from trady.core.notify import Notifier
+from trady.trading.risk.limits import seed_limits, set_limit
+from trady.trading.risk.manager import RiskManager
+from trady.core.strategies.sma_trend import SmaTrend
+from trady.research.compare import compare_paper_to_backtest
 from trady.trading.engine import TradingEngine
 from trady.trading.runner import LiveRunner
 
@@ -191,14 +191,3 @@ def test_kill_switch_set_from_outside_is_enforced_on_the_next_tick():
     assert engine._positions() == []
     assert any("Notabschaltung umgesetzt" in t for t in world.sent)
     assert engine.reconcile() == []
-
-
-def test_daily_job_runs_once_per_day():
-    conn, world, engine, runner = build()
-    calls = []
-    runner._daily = lambda: calls.append(world.now)
-    runner.start()
-    for _ in range(50):
-        world.now += HOUR
-        runner.tick()
-    assert len(calls) == 2

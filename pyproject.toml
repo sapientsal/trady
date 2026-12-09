@@ -20,7 +20,7 @@ agents = ["anthropic==2.18.0"]      # nur fuer die KI-Agenten mit echtem Schlues
 dev = ["pytest==9.2.0", "pip-audit==2.10.1"]
 
 [project.scripts]
-trady = "trady.cli:main"
+trady = "trady.apps.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

@@ -6,7 +6,7 @@ __pycache__/
 build/
 dist/
 # Laufzeitdaten und Geheimnisse gehoeren nie ins Repo
-data/
+/data/
 *.sqlite
 *.sqlite-wal
 *.sqlite-shm

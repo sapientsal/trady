@@ -2,10 +2,10 @@ from datetime import datetime, timezone
 
 import pytest
 
-from trady import db
-from trady.data.sources import SyntheticSource
-from trady.data.store import CandleStore
-from trady.models import Candle, to_ms
+from trady.core import db
+from trady.intelligence.sources import SyntheticSource
+from trady.intelligence.store import CandleStore
+from trady.core.models import Candle, to_ms
 
 T0 = to_ms(datetime(2022, 1, 1, tzinfo=timezone.utc))
 T1 = to_ms(datetime(2024, 1, 1, tzinfo=timezone.utc))

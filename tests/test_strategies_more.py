@@ -3,19 +3,19 @@ from datetime import datetime, timezone
 import pytest
 
 from tests.conftest import DAY, T0, make_candles
-from trady.backtest.costs import CostModel
-from trady.backtest.engine import run_backtest
-from trady.backtest.lookahead import check_no_lookahead
-from trady.data.dataset import Dataset
-from trady.data.sources import SyntheticSource
-from trady.models import Candle, to_ms
-from trady.strategies.base import TargetTracker, all_strategies
-from trady.strategies.indicators import Atr, RollingStd, Rsi
-from trady.strategies.intraday import (IntradayMomentum, OpeningRangeBreakout, VolatilitySqueeze, VwapReversion)
-from trady.strategies.mean_reversion import RsiMeanReversion
-from trady.strategies.momentum_rotation import MomentumRotation
-from trady.strategies.sma_trend import SmaTrend
-from trady.strategies.vol_filter import VolatilityFilter
+from trady.core.costs import CostModel
+from trady.research.engine import run_backtest
+from trady.research.lookahead import check_no_lookahead
+from trady.intelligence.dataset import Dataset
+from trady.intelligence.sources import SyntheticSource
+from trady.core.models import Candle, to_ms
+from trady.core.strategies.base import TargetTracker, all_strategies
+from trady.core.strategies.indicators import Atr, RollingStd, Rsi
+from trady.core.strategies.intraday import (IntradayMomentum, OpeningRangeBreakout, VolatilitySqueeze, VwapReversion)
+from trady.core.strategies.mean_reversion import RsiMeanReversion
+from trady.core.strategies.momentum_rotation import MomentumRotation
+from trady.core.strategies.sma_trend import SmaTrend
+from trady.core.strategies.vol_filter import VolatilityFilter
 
 M = "BTC/EUR"
 M15 = 900_000

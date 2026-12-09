@@ -1,16 +1,16 @@
 import pytest
 
 from tests.conftest import DAY, T0, T1
-from trady.backtest.costs import CostModel
-from trady.backtest.experiments import sharpe_hurdle
-from trady.backtest.lookahead import scramble_future
-from trady.backtest.runner import MIX, final_exam
-from trady.backtest.walkforward import MAX_GRID, expand_grid, walk_forward
-from trady.data.dataset import HoldoutError, HoldoutGuard, load_dataset
-from trady.data.download import download_history
-from trady.strategies.breakout import Breakout
-from trady.strategies.sma_trend import SmaTrend
-from trady.strategies.vol_filter import VolatilityFilter
+from trady.core.costs import CostModel
+from trady.research.experiments import sharpe_hurdle
+from trady.research.lookahead import scramble_future
+from trady.research.runner import MIX, final_exam
+from trady.research.walkforward import MAX_GRID, expand_grid, walk_forward
+from trady.intelligence.dataset import HoldoutError, HoldoutGuard, load_dataset
+from trady.intelligence.download import download_history
+from trady.core.strategies.breakout import Breakout
+from trady.core.strategies.sma_trend import SmaTrend
+from trady.core.strategies.vol_filter import VolatilityFilter
 
 MARKETS = ["BTC/EUR", "ETH/EUR"]
 COSTS = CostModel(0.0015, 0.0025, 0.0005, 0.0003)

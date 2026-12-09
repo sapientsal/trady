@@ -3,21 +3,21 @@ import math
 import pytest
 
 from tests.conftest import DAY, T0, T1, make_candles
-from trady.backtest.costs import CostModel
-from trady.backtest.engine import BacktestResult, run_backtest
-from trady.backtest.experiments import count_variants, record_experiment, sharpe_hurdle
-from trady.backtest.metrics import compute_metrics, curve_r2
-from trady.backtest.regimes import BEAR, BULL, CHAOS, SIDEWAYS, UNKNOWN, RegimeClassifier, label_candles
-from trady.backtest.runner import MIX, evaluate_strategy
-from trady.backtest.suspicion import suspicion_flags
-from trady.data.dataset import Dataset, HoldoutGuard, load_dataset
-from trady.data.download import download_history
-from trady.models import OrderType
-from trady.strategies.base import Strategy, TargetTracker, all_strategies, get_strategy, register
-from trady.strategies.breakout import Breakout
-from trady.strategies.buy_and_hold import BuyAndHold
-from trady.strategies.indicators import RollingExtreme, RollingMean
-from trady.strategies.sma_trend import SmaTrend
+from trady.core.costs import CostModel
+from trady.research.engine import BacktestResult, run_backtest
+from trady.research.experiments import count_variants, record_experiment, sharpe_hurdle
+from trady.research.metrics import compute_metrics, curve_r2
+from trady.core.regimes import BEAR, BULL, CHAOS, SIDEWAYS, UNKNOWN, RegimeClassifier, label_candles
+from trady.research.runner import MIX, evaluate_strategy
+from trady.research.suspicion import suspicion_flags
+from trady.intelligence.dataset import Dataset, HoldoutGuard, load_dataset
+from trady.intelligence.download import download_history
+from trady.core.models import OrderType
+from trady.core.strategies.base import Strategy, TargetTracker, all_strategies, get_strategy, register
+from trady.core.strategies.breakout import Breakout
+from trady.core.strategies.buy_and_hold import BuyAndHold
+from trady.core.strategies.indicators import RollingExtreme, RollingMean
+from trady.core.strategies.sma_trend import SmaTrend
 
 M = "BTC/EUR"
 FREE = CostModel.free()

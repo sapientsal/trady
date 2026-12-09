@@ -2,12 +2,12 @@ import time
 
 import pytest
 
-from trady.config import Config, load_config
-from trady.execution.base import ExecOrder, ExecutionError
-from trady.execution.bitvavo import (LIVE_ENV, LIVE_PHRASE, BitvavoExecutor, LiveTradingDisabled, exchange_uuid,
+from trady.core.config import Config, load_config
+from trady.trading.exchange.base import ExecOrder, ExecutionError
+from trady.trading.exchange.bitvavo import (LIVE_ENV, LIVE_PHRASE, BitvavoExecutor, LiveTradingDisabled, exchange_uuid,
                                      live_allowed)
-from trady.execution.limiter import RateLimiter
-from trady.models import Candle, OrderType, Side
+from trady.core.limiter import RateLimiter
+from trady.core.models import Candle, OrderType, Side
 
 M = "BTC/EUR"
 ON = Config({"live": {"enabled": True}})

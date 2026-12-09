@@ -1,10 +1,10 @@
 import pytest
 
-from trady import db
-from trady.config import load_config
-from trady.models import Side
-from trady.risk.limits import RiskLimitError, load_limits, seed_limits, set_limit
-from trady.risk.manager import OrderIntent, RiskContext, RiskManager
+from trady.core import db
+from trady.core.config import load_config
+from trady.core.models import Side
+from trady.trading.risk.limits import RiskLimitError, load_limits, seed_limits, set_limit
+from trady.trading.risk.manager import OrderIntent, RiskContext, RiskManager
 
 HOUR = 3_600_000
 DAY = 86_400_000

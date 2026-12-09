@@ -1,0 +1,134 @@
+"""Strategie-Schnittstelle: Daten rein, Signal raus.
+
+Eine Strategie bekommt die Kerzen einzeln, Kerze fuer Kerze, im Backtest genau
+wie im Live-Betrieb. Sie sieht nie die ganze Zeitreihe und kann darum technisch
+nicht in die Zukunft schauen. Ihren Verlauf merkt sie sich selbst.
+"""
+
+from __future__ import annotations
+
+import json
+from abc import ABC, abstractmethod
+from typing import Any, ClassVar
+
+from trady.core.models import Candle, OrderType, Signal
+
+
+class Strategy(ABC):
+    #: Eindeutiger Name des Plugins
+    name: ClassVar[str] = ""
+    #: Steckbrief (Bauplan 4): Idee und warum sie funktionieren koennte
+    idea: ClassVar[str] = ""
+    why: ClassVar[str] = ""
+    #: Standardparameter. Bewusst wenige.
+    default_params: ClassVar[dict[str, Any]] = {}
+    #: swing | daytrading
+    area: ClassVar[str] = "swing"
+
+    def __init__(self, markets: list[str], **params: Any) -> None:
+        unknown = set(params) - set(self.default_params) - {"order_type"}
+        if unknown:
+            raise ValueError(f"{self.name}: unbekannte Parameter {sorted(unknown)}")
+        self.markets = list(markets)
+        self.order_type = OrderType(params.pop("order_type", "market"))
+        self.params: dict[str, Any] = {**self.default_params, **params}
+        self.bars_seen = 0
+
+    # -- von der Strategie zu liefern ---------------------------------------
+
+    @property
+    @abstractmethod
+    def warmup(self) -> int:
+        """Anzahl Kerzen Vorlauf, bevor Signale gueltig sind."""
+
+    @abstractmethod
+    def on_bar(self, ts: int, bars: dict[str, Candle]) -> list[Signal]:
+        """Wird bei jedem Kerzenschluss aufgerufen. ``bars`` enthaelt nur die eben geschlossene Kerze je Markt.
+
+        Die Strategie meldet bei JEDER Kerze ihren gewuenschten Zielzustand je Markt,
+        nicht nur Wechsel. Gehandelt wird nur, wenn sich das Ziel aendert (siehe
+        ``TargetTracker``). So stimmt der Zustand auch dann, wenn der Bot mitten in
+        einem Trend startet oder neu startet.
+        """
+
+    # -- vom Framework ------------------------------------------------------
+
+    def handle_bar(self, ts: int, bars: dict[str, Candle]) -> list[Signal]:
+        """Einstiegspunkt fuer Backtest und Live. Unterdrueckt Signale in der Aufwaermphase."""
+        signals = self.on_bar(ts, bars)
+        self.bars_seen += 1
+        if self.bars_seen <= self.warmup:
+            return []
+        return signals
+
+    def signal(self, market: str, weight: float, reason: str, price: float, **meta: Any) -> Signal:
+        """Baut ein Signal in der eingestellten Orderart. Limit liegt auf dem Schlusskurs."""
+        if self.order_type is OrderType.LIMIT:
+            return Signal(market, weight, reason, OrderType.LIMIT, price, meta)
+        return Signal(market, weight, reason, meta=meta)
+
+    @property
+    def variant_key(self) -> str:
+        """Eindeutig je Strategie, Parametersatz, Orderart und Maerkten (zaehlt als ein Versuch)."""
+        params = json.dumps(self.params, sort_keys=True)
+        return f"{self.name}|{params}|{self.order_type.value}|{','.join(sorted(self.markets))}"
+
+    @classmethod
+    def profile(cls) -> str:
+        params = ", ".join(f"{k}={v}" for k, v in cls.default_params.items()) or "keine"
+        return f"{cls.name} ({cls.area})\n  Idee: {cls.idea}\n  Parameter: {params}\n  Warum: {cls.why}"
+
+
+class TargetTracker:
+    """Laesst nur Signale durch, die das Ziel eines Marktes aendern. Backtest und Live nutzen dieselbe Klasse."""
+
+    def __init__(self) -> None:
+        self.targets: dict[str, float] = {}
+
+    def changed(self, signals: list[Signal]) -> list[Signal]:
+        out = []
+        for sig in signals:
+            if self.targets.get(sig.market, 0.0) != sig.target_weight:
+                self.targets[sig.market] = sig.target_weight
+                out.append(sig)
+        return out
+
+
+_REGISTRY: dict[str, type[Strategy]] = {}
+
+
+def register(cls: type[Strategy]) -> type[Strategy]:
+    """Meldet eine Strategie als Plugin an."""
+    if not cls.name:
+        raise ValueError("Strategie braucht einen Namen")
+    if cls.name in _REGISTRY and _REGISTRY[cls.name] is not cls:
+        raise ValueError(f"Strategie {cls.name!r} ist bereits angemeldet")
+    if not cls.idea or not cls.why:
+        raise ValueError(f"Strategie {cls.name!r} braucht einen Steckbrief (idea, why)")
+    _REGISTRY[cls.name] = cls
+    return cls
+
+
+def get_strategy(name: str) -> type[Strategy]:
+    load_builtin()
+    try:
+        return _REGISTRY[name]
+    except KeyError:
+        raise KeyError(f"Unbekannte Strategie {name!r}. Vorhanden: {sorted(_REGISTRY)}") from None
+
+
+def all_strategies() -> dict[str, type[Strategy]]:
+    load_builtin()
+    return dict(_REGISTRY)
+
+
+def load_builtin() -> None:
+    """Importiert alle mitgelieferten Strategien, damit sie sich anmelden."""
+    import importlib
+    import pkgutil
+
+    import trady.core.strategies as pkg
+
+    for mod in pkgutil.iter_modules(pkg.__path__):
+        if mod.name != "base":
+            importlib.import_module(f"trady.core.strategies.{mod.name}")

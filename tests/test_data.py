@@ -1,11 +1,11 @@
 import pytest
 
 from tests.conftest import DAY, HOUR, T0, T1, make_candles
-from trady.data.dataset import DataQualityError, HoldoutError, HoldoutGuard, load_dataset, months_before
-from trady.data.download import download_history
-from trady.data.quality import check_candles, fill_small_gaps
-from trady.data.sources import CcxtSource, SourceError, SyntheticSource
-from trady.models import Candle, from_ms
+from trady.intelligence.dataset import DataQualityError, HoldoutError, HoldoutGuard, load_dataset, months_before
+from trady.intelligence.download import download_history
+from trady.intelligence.quality import check_candles, fill_small_gaps
+from trady.intelligence.sources import CcxtSource, SourceError, SyntheticSource
+from trady.core.models import Candle, from_ms
 
 
 # --- Quellen -----------------------------------------------------------------

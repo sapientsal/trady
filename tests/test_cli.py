@@ -1,6 +1,8 @@
 import pytest
 
-from trady import cli, db
+from trady.apps import cli
+
+from trady.core import db
 
 
 @pytest.fixture

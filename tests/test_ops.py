@@ -1,14 +1,14 @@
 import pytest
 
 from tests.conftest import DAY, T0, make_candles
-from trady import db
-from trady.backtest.regimes import BEAR, BULL, CHAOS, SIDEWAYS
-from trady.execution.limiter import RateLimiter
-from trady.ops import heartbeat
-from trady.ops.notify import Notifier
-from trady.strategies.base import TargetTracker
-from trady.strategies.regime_gate import DEFAULT_PHASES, RegimeGate
-from trady.strategies.sma_trend import SmaTrend
+from trady.core import db
+from trady.core.regimes import BEAR, BULL, CHAOS, SIDEWAYS
+from trady.core.limiter import RateLimiter
+from trady.core import heartbeat
+from trady.core.notify import Notifier
+from trady.core.strategies.base import TargetTracker
+from trady.core.strategies.regime_gate import DEFAULT_PHASES, RegimeGate
+from trady.core.strategies.sma_trend import SmaTrend
 
 M = "BTC/EUR"
 

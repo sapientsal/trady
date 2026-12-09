@@ -113,10 +113,9 @@ sec = "https://www.sec.gov/news/pressreleases.rss"
 bbc_wirtschaft = "https://feeds.bbci.co.uk/news/business/rss.xml"
 coindesk = "https://www.coindesk.com/arc/outboundfeeds/rss/"
 
-# Lernkreislauf. Stufe 1 laeuft allein, Stufe 2 schlaegt nur vor (Bauplan 8b).
+# Research-Prozess: schlaegt neue Parameter nur vor (eigener Prozess, nie im Handelsprozess).
 [learning]
-reoptimize_days = 30             # Abstand der Neu-Optimierung und der Research-Laeufe
-research_ideas = 3               # hoechstens so viele neue Ideen je Lauf: jeder Versuch erhoeht die Huerde
+reoptimize_days = 30             # Abstand der Neu-Optimierung
 
 # Werte zur Auswahl bei der monatlichen Neu-Optimierung (je Strategie hoechstens 12 Kombinationen).
 [learning.grids.sma_trend]

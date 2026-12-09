@@ -3,16 +3,16 @@ import json
 import pytest
 
 from tests.conftest import T0
-from trady import cli, db
-from trady.agents.llm import MockLLM
-from trady.backtest.costs import CostModel
-from trady.config import load_config
-from trady.data.dataset import Dataset
-from trady.data.sources import SyntheticSource
-from trady.data.store import CandleStore
-from trady.learning import stage2
-from trady.learning.stage2 import ADOPTED, PASSED, REJECTED, TESTING, ResearchAgent, Stage2Jobs
-from trady.risk.limits import RiskLimitError
+from trady.apps import cli
+from trady.core import db
+from trady.core.costs import CostModel
+from trady.core.config import load_config
+from trady.intelligence.dataset import Dataset
+from trady.intelligence.sources import SyntheticSource
+from trady.intelligence.store import CandleStore
+from trady.research import proposals as stage2
+from trady.research.proposals import ADOPTED, PASSED, REJECTED, TESTING, Stage2Jobs
+from trady.trading.risk.limits import RiskLimitError
 from trady.trading.setup import strategy_factories
 
 DAY = 86_400_000
@@ -105,50 +105,26 @@ def test_forward_test_compares_on_unseen_candles_and_needs_time(world):
     assert not (status == PASSED and reverse == PASSED)
 
 
-def test_research_agent_ideas_run_the_full_check_chain(world):
-    conn, store, candles = world
-
-    def answer(system, user):
-        context = json.loads(user)
-        assert {b["name"] for b in context["bausteine"]} >= {"sma_trend", "breakout"} and "buy_and_hold" not in user
-        return {"ideas": [
-            {"base": "breakout", "params": [{"name": "entry_lookback", "value": 30}], "filters": ["volfilter"], "timeframe": "1d", "idea": "ruhiger"},
-            {"base": "martingale", "params": [], "filters": [], "timeframe": "1d", "idea": "verdoppeln"},
-            {"base": "sma_trend", "params": [{"name": "fast", "value": 99999}], "filters": [], "timeframe": "1d", "idea": "zu weit"},
-            {"base": "sma_trend", "params": [], "filters": [], "timeframe": "4h", "idea": "keine Daten"}]}
-    agent = ResearchAgent(MockLLM(answer))
-    dataset = Dataset("synthetic", "1d", candles, "dev")
-    before = conn.execute("SELECT COUNT(*) FROM experiments").fetchone()[0]
-    ids = stage2.run_research(conn, agent, MARKETS, lambda tf: dataset if tf == "1d" else None, COSTS, END, max_ideas=4,
-                              train_days=500, test_days=120)
-    rows = conn.execute("SELECT * FROM proposals ORDER BY id").fetchall()
-    assert len(ids) == len(rows) == 2                                         # die zwei Ideen ausserhalb der Bausteine laufen gar nicht
-    assert rows[0]["strategy"] == "breakout" and rows[0]["status"] in (TESTING, REJECTED)
-    assert "walkforward" in json.loads(rows[0]["result_json"])
-    assert rows[1]["status"] == REJECTED and "keine Daten" in json.loads(rows[1]["result_json"])["grund"]
-    assert conn.execute("SELECT COUNT(*) FROM experiments").fetchone()[0] > before   # jeder Versuch wird gezaehlt
-    # dieselbe Idee wird kein zweites Mal geprueft
-    assert stage2.run_research(conn, agent, MARKETS, lambda tf: dataset if tf == "1d" else None, COSTS, END, max_ideas=4) == []
+def test_research_agent_is_not_built():
+    """V1.1 (Nicht bauen): kein Research-Agent. Neue Strategien entstehen nicht automatisch."""
+    assert not hasattr(stage2, "ResearchAgent") and not hasattr(stage2, "run_research")
 
 
 def test_stage2_jobs_follow_the_schedule_and_survive_errors(world):
     conn, store, candles = world
     clock = {"t": (T0 + 1200 * DAY) / 1000}
     dataset = Dataset("synthetic", "1d", candles, "dev")
-
-    def broken(system, user):
-        raise RuntimeError("Modell kaputt")
     jobs = Stage2Jobs(conn, store, "synthetic", MARKETS, COSTS, dataset_for=lambda tf: dataset if tf == "1d" else None,
                       timeframes={"sma_trend": "1d", "rsi_reversion": "1h"},
                       grids={"sma_trend": [{"fast": 10, "slow": 40}], "rsi_reversion": [{"entry": 25}]},
-                      research=ResearchAgent(MockLLM(broken)), clock=lambda: clock["t"])
+                      clock=lambda: clock["t"])
     jobs.tick()
     assert conn.execute("SELECT COUNT(*) FROM proposals").fetchone()[0] == 0  # erster Start: der Monat beginnt
     clock["t"] += 31 * 86_400
     jobs.tick()
     assert conn.execute("SELECT COUNT(*) FROM proposals WHERE strategy = 'sma_trend'").fetchone()[0] == 1
     errors = [json.loads(r[0])["what"] for r in conn.execute("SELECT payload_json FROM audit_log WHERE event = 'stage2_error'")]
-    assert errors == ["neu-optimierung rsi_reversion", "research"]            # Fehler werden protokolliert, der Rest laeuft
+    assert errors == ["neu-optimierung rsi_reversion"]            # Fehler werden protokolliert, der Rest laeuft
     jobs.tick()
     assert conn.execute("SELECT COUNT(*) FROM proposals").fetchone()[0] == 1
 
@@ -167,3 +143,30 @@ def test_cli_reoptimize_and_proposals(tmp_path, monkeypatch, capsys):
     status = db.connect(tmp_path / "synthetic.sqlite").execute("SELECT status FROM proposals").fetchone()[0]
     # ein Vorschlag im Test laesst sich verwerfen; ein schon im Walk-Forward verworfener ist bereits entschieden
     assert cli.main(["--synthetic", "proposals", "reject", "1", "--actor", "admin"]) == (0 if status == TESTING else 2)
+
+
+def test_research_process_runs_beside_the_bot_and_never_orders(tmp_path, monkeypatch):
+    """V1.1, A: Research ist ein eigener Prozess. Er gleicht ab und schlaegt vor, sendet aber keine Order."""
+    from trady.research.jobs import ResearchJobs
+
+    monkeypatch.setenv("TRADY_DB_PATH", str(tmp_path / "trady.sqlite"))
+    assert cli.main(["--synthetic", "download", "--timeframes", "1d", "1h", "--quotes", "EUR", "--years", "4"]) == 0
+    assert cli.main(["--synthetic", "paper", "--ticks", "3"]) == 0
+    conn = db.connect(tmp_path / "synthetic.sqlite")
+    orders = conn.execute("SELECT COUNT(*) FROM orders").fetchone()[0]
+    clock = {"t": 1_900_000_000.0}
+    jobs = ResearchJobs(conn, load_config(), "synthetic", clock=lambda: clock["t"])
+    calls = []
+    jobs.compare = lambda: calls.append(clock["t"])
+    jobs.tick()
+    jobs.tick()
+    assert len(calls) == 1                                                    # Abgleich einmal je UTC-Tag
+    clock["t"] += 86_400
+    jobs.tick()
+    assert len(calls) == 2
+    assert conn.execute("SELECT COUNT(*) FROM orders").fetchone()[0] == orders
+    assert conn.execute("SELECT COUNT(*) FROM audit_log WHERE event = 'stage2_error'").fetchone()[0] == 0
+    del jobs.compare
+    assert isinstance(jobs.compare(), list)                                   # der echte Abgleich laeuft durch
+    assert conn.execute("SELECT COUNT(*) FROM orders").fetchone()[0] == orders
+    assert cli.main(["--synthetic", "research-jobs", "--once"]) == 0

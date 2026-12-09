@@ -1,0 +1,71 @@
+"""Der Research-Prozess: eigener Prozess neben dem Handel (Bauplan V1.1, A).
+
+Er liest dieselbe Datenbank, sendet aber nie eine Order. Aufgaben:
+taeglicher Abgleich Paper gegen Backtest, laufende Vorwaertstests pruefen,
+monatliche Neu-Optimierung als Vorschlag.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+import time
+from itertools import product
+from typing import Callable
+
+from trady.core.config import Config
+from trady.core.costs import CostModel
+from trady.core.db import audit, kv_get, kv_set
+from trady.core.notify import Notifier
+from trady.intelligence.dataset import DataQualityError, HoldoutError, HoldoutGuard, load_dataset
+from trady.intelligence.store import CandleStore
+from trady.research.compare import compare_paper_to_backtest
+from trady.research.proposals import Stage2Jobs
+from trady.trading.setup import build_paper, strategy_factories
+
+DAY_MS = 86_400_000
+
+
+class ResearchJobs:
+    def __init__(self, conn: sqlite3.Connection, cfg: Config, exchange: str, *, notifier: Notifier | None = None,
+                 clock: Callable[[], float] = time.time) -> None:
+        self.conn, self.cfg, self.exchange, self._clock = conn, cfg, exchange, clock
+        self.notifier = notifier or Notifier.from_env(conn)
+        self.store = CandleStore(conn)
+        quote = cfg.get("paper.quote", "EUR")
+        self.costs = CostModel.from_config(cfg, quote)
+        markets = [f"{coin}/{quote}" for coin in cfg.get("general.coins")]
+        guard = HoldoutGuard(conn, cfg.get("data.holdout_months", 6))
+
+        def dataset_for(timeframe: str):
+            try:
+                return load_dataset(self.store, exchange, markets, timeframe, guard)    # nur Entwicklungsdaten
+            except (DataQualityError, HoldoutError) as exc:
+                audit(conn, "research_no_dataset", {"timeframe": timeframe, "error": str(exc)}, actor="research")
+                return None
+
+        grids = {name: [dict(zip(g, combo)) for combo in product(*g.values())] for name, g in (cfg.get("learning.grids") or {}).items()}
+        self.stage2 = Stage2Jobs(conn, self.store, exchange, markets, self.costs, dataset_for=dataset_for,
+                                 timeframes=dict(cfg.get("paper.strategies") or {}), grids=grids, clock=clock,
+                                 every_days=int(cfg.get("learning.reoptimize_days", 30)),
+                                 min_trades={a: cfg.get(f"backtest.min_trades_{a}", 30) for a in ("swing", "daytrading")},
+                                 suspicion=cfg.get("suspicion"))
+
+    def compare(self) -> list:
+        """Abgleich Paper gegen Backtest (Bauplan 6). Liest den Stand des Handelsprozesses, veraendert ihn nicht."""
+        engine, _ = build_paper(self.conn, self.cfg, notifier=self.notifier, agents=False)
+        factories = {name: factory for name, (_, factory) in strategy_factories(self.cfg, self.conn).items()}
+        return compare_paper_to_backtest(engine, self.store, self.exchange, factories, self.costs,
+                                         tolerance=self.cfg.get("paper.deviation_tolerance", 0.02), notify=self.notifier.send)
+
+    def tick(self) -> None:
+        now = int(self._clock() * 1000)
+        day = str(now // DAY_MS)
+        if kv_get(self.conn, "research:compare_day") != day:
+            kv_set(self.conn, "research:compare_day", day)
+            self.stage2._safe("abgleich paper gegen backtest", self.compare)
+        self.stage2.tick()
+
+    def run_forever(self, interval: float = 600.0, sleep: Callable[[float], None] = time.sleep) -> None:
+        while True:
+            self.tick()
+            sleep(interval)

@@ -6,22 +6,29 @@ import sqlite3
 import time
 from typing import Any, Callable
 
-from trady.agents.service import build_agents
-from trady.backtest.costs import CostModel
-from trady.config import Config
-from trady.data.store import CandleStore
-from trady.db import DEFAULT_ACCOUNT_ID, kv_get, kv_set
-from trady.execution.paper import PaperExecutor
-from trady.learning.report import LearningLoop
-from trady.learning.stage2 import ResearchAgent, Stage2Jobs, active_params
-from trady.ops import heartbeat
-from trady.ops.notify import Notifier
-from trady.risk.limits import load_limits, seed_limits
-from trady.risk.manager import RiskManager
-from trady.strategies.base import Strategy, get_strategy
-from trady.trading.compare import compare_paper_to_backtest
+from trady.intelligence.agents.service import build_agents
+from trady.core.costs import CostModel
+from trady.core.config import Config
+from trady.intelligence.store import CandleStore
+from trady.core.db import DEFAULT_ACCOUNT_ID, kv_get, kv_set
+from trady.trading.exchange.paper import PaperExecutor
+from trady.trading.report import LearningLoop
+from trady.core import heartbeat
+from trady.core.notify import Notifier
+from trady.trading.risk.limits import load_limits, seed_limits
+from trady.trading.risk.manager import RiskManager
+from trady.core.strategies.base import Strategy, get_strategy
 from trady.trading.engine import TradingEngine
 from trady.trading.runner import LiveRunner
+
+
+def active_params(conn: sqlite3.Connection, strategy: str, account_id: int = DEFAULT_ACCOUNT_ID) -> dict[str, Any]:
+    """Parameter aus dem zuletzt vom Admin uebernommenen Vorschlag. Ohne Vorschlag: Standardwerte."""
+    import json
+
+    row = conn.execute("SELECT payload_json FROM proposals WHERE account_id = ? AND strategy = ? AND kind = 'parameter'"
+                       " AND status = 'uebernommen' ORDER BY decided_ts DESC, id DESC LIMIT 1", (account_id, strategy)).fetchone()
+    return json.loads(row["payload_json"]).get("params", {}) if row else {}
 
 
 def strategy_factories(cfg: Config, conn: sqlite3.Connection | None = None) -> dict[str, tuple[str, Callable[[], Strategy]]]:
@@ -73,49 +80,15 @@ def build_paper(conn: sqlite3.Connection, cfg: Config, *, source: Any = None, pr
         return engine, None
     store = CandleStore(conn)
 
-    def daily() -> None:
-        compare_paper_to_backtest(engine, store, source.name, {n: f for n, (_, f) in factories.items()}, costs,
-                                  tolerance=cfg.get("paper.deviation_tolerance", 0.02), notify=notifier)
-
     background = []
     if agents is not False and cfg.get("agents.enabled", False):
         agents = agents or build_agents(conn, cfg, clock=clock, notify=notifier.send)
         agents.attach(engine)
         background.append(agents.process)
-    background.append(stage2_jobs(conn, cfg, store, source.name, costs, clock=clock,
-                                  llm=getattr(getattr(agents, "analyse", None), "llm", None) if agents else None).tick)
     background.append(LearningLoop(engine, notifier, clock=clock).tick)
-    runner = LiveRunner(engine, source, prices, store, notifier, clock=clock, sleep=sleep, ping=ping, daily=daily,
+    runner = LiveRunner(engine, source, prices, store, notifier, clock=clock, sleep=sleep, ping=ping,
                         background=background)
     return engine, runner
-
-
-def stage2_jobs(conn: sqlite3.Connection, cfg: Config, store: CandleStore, exchange: str, costs: CostModel, *,
-                clock: Callable[[], float] = time.time, llm: Any = None) -> Stage2Jobs:
-    from itertools import product
-
-    from trady.agents.llm import MeteredLLM
-    from trady.data.dataset import HoldoutGuard, load_dataset
-
-    quote = cfg.get("paper.quote", "EUR")
-    markets = [f"{coin}/{quote}" for coin in cfg.get("general.coins")]
-    guard = HoldoutGuard(conn, cfg.get("data.holdout_months", 6))
-
-    def dataset_for(timeframe: str):
-        try:
-            return load_dataset(store, exchange, markets, timeframe, guard)     # nur Entwicklungsdaten, nie der unberuehrte Datensatz
-        except Exception:
-            return None
-
-    grids = {name: [dict(zip(g, combo)) for combo in product(*g.values())] for name, g in (cfg.get("learning.grids") or {}).items()}
-    research = None
-    if llm is not None:
-        inner = getattr(llm, "inner", llm)
-        research = ResearchAgent(MeteredLLM(conn, inner, "research", max_cost_per_day=cfg.get("agents.max_cost_usd_per_day"), clock=clock))
-    return Stage2Jobs(conn, store, exchange, markets, costs, dataset_for=dataset_for, timeframes=dict(cfg.get("paper.strategies") or {}),
-                      grids=grids, research=research, clock=clock, every_days=int(cfg.get("learning.reoptimize_days", 30)),
-                      max_ideas=int(cfg.get("learning.research_ideas", 3)),
-                      min_trades={a: cfg.get(f"backtest.min_trades_{a}", 30) for a in ("swing", "daytrading")}, suspicion=cfg.get("suspicion"))
 
 
 def health(conn: sqlite3.Connection, *, clock: Callable[[], float] = time.time) -> dict[str, Any]:

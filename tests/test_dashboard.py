@@ -4,13 +4,13 @@ import re
 import pytest
 
 from tests.conftest import T0
-from trady import db
-from trady.config import load_config
-from trady.dashboard import auth
-from trady.dashboard.app import COOKIE, Dashboard
-from trady.ops import heartbeat
-from trady.risk.limits import seed_limits
-from trady.risk.manager import RiskManager
+from trady.core import db
+from trady.core.config import load_config
+from trady.apps.dashboard import auth
+from trady.apps.dashboard.app import COOKIE, Dashboard
+from trady.core import heartbeat
+from trady.trading.risk.limits import seed_limits
+from trady.trading.risk.manager import RiskManager
 
 NOW = T0 + 1000 * 3_600_000
 PASSWORD = "ein-langes-passwort"
@@ -87,19 +87,15 @@ def test_wrong_passwords_are_rejected_and_throttled(app):
     assert login(app, user="gibtsnicht")[0] == 401
 
 
-def test_kill_button_needs_csrf_and_confirmation(app):
+def test_dashboard_is_read_only(app):
+    """V1.1, J: nur lesend. Ausser An- und Abmelden gibt es keine schreibende Route, auch nicht mit gueltigem Token."""
     _, headers, _ = login(app)
     token = csrf_of(app, headers)
-    assert app.handle("POST", "/kill", headers, b"confirm=ja")[0] == 403
-    assert app.handle("POST", "/kill", headers, b"confirm=ja&csrf=falsch")[0] == 403
-    assert app.handle("POST", "/kill", headers, f"csrf={token}".encode())[0] == 403           # ohne Bestaetigung
+    for path in ("/kill", "/resume", "/risk", "/orders", "/settings", "/"):
+        assert app.handle("POST", path, headers, f"csrf={token}&confirm=ja".encode())[0] in (404, 405)
     assert not RiskManager(app.conn).killed
-    assert app.handle("POST", "/kill", headers, f"csrf={token}&confirm=ja".encode())[0] == 303
-    risk = RiskManager(app.conn)
-    assert risk.killed and risk.kill_reason == "Knopf im Dashboard"
-    assert app.conn.execute("SELECT actor FROM audit_log WHERE event LIKE '%kill%' ORDER BY id DESC").fetchone()[0] == "sal (dashboard)"
     html = app.handle("GET", "/", headers)[2].decode()
-    assert "NOTABSCHALTUNG aktiv" in html and 'action="/kill"' not in html
+    assert html.count("<form") == 1 and 'action="/logout"' in html           # einziges Formular: Abmelden
 
 
 def test_foreign_text_is_escaped(app):
@@ -120,7 +116,7 @@ def test_logout_ends_the_session(app):
 
 
 def test_dashboard_renders_a_real_paper_run(tmp_path, monkeypatch, capsys):
-    from trady import cli
+    from trady.apps import cli
 
     monkeypatch.setenv("TRADY_DB_PATH", str(tmp_path / "trady.sqlite"))
     monkeypatch.setenv("TRADY_DASHBOARD_PASSWORD", PASSWORD)
