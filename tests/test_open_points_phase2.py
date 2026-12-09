@@ -137,3 +137,15 @@ def test_backtest_checks_fx_coverage_before_the_run(conn):
         cli._fx(cfg, store, "bitvavo", "USDC", "1d", data.end, data.start)
     late = data.slice(start=T0 + 330 * DAY)
     assert cli._fx(cfg, store, "bitvavo", "USDC", "1d", late.end, late.start) is not None
+
+
+# --- Hilfetexte -----------------------------------------------------------------------
+
+def test_help_texts_render_for_the_tool_and_every_command(capsys):
+    """``trady --help`` stuerzte ab, weil ein Hilfetext ein einzelnes Prozentzeichen enthielt."""
+    parser = cli.build_parser()
+    parser.format_help()
+    sub = next(a for a in parser._actions if a.choices and isinstance(a.choices, dict))
+    assert "cost-check" in sub.choices
+    for command in sub.choices.values():
+        command.format_help()

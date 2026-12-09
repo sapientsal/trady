@@ -846,7 +846,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--reason")
     p.set_defaults(func=cmd_critic)
 
-    p = sub.add_parser("cost-check", help="Kostenregel (15 % des Trade-Risikos) je Strategie und Markt nachrechnen")
+    p = sub.add_parser("cost-check", help="Kostenregel (15 %% des Trade-Risikos) je Strategie und Markt nachrechnen")
     p.add_argument("--quotes", nargs="*", default=["EUR", "USDC"])
     p.add_argument("--area", choices=["swing", "daytrading"])
     p.set_defaults(func=cmd_cost_check)
