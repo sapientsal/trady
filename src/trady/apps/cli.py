@@ -174,7 +174,10 @@ def _fx(cfg: Config, store: CandleStore, exchange: str, quote: str, timeframe: s
 def _setup(args, cfg: Config):
     conn = _connect(args, cfg)
     store = CandleStore(conn)
-    exchange = "synthetic" if args.synthetic else cfg.require("general.exchange")
+    exchange = "synthetic" if args.synthetic else (getattr(args, "exchange", None) or cfg.require("general.exchange"))
+    if not args.synthetic and exchange != cfg.require("general.exchange"):
+        print(f"Forschungsdaten von {exchange}. Gehandelt wird auf {cfg.require('general.exchange')}: Kosten nach dessen "
+              f"Kostenmodell, das Ergebnis zaehlt nicht als Validierung auf dem Handelsmarkt.\n")
     markets = [f"{c}/{args.quote}" for c in args.coins] if args.coins else _markets(cfg, args.quote)
     cls = get_strategy(args.strategy)
     guard = HoldoutGuard(conn, cfg.require("data.holdout_months"))
@@ -458,6 +461,19 @@ def cmd_kraken_import(args, cfg: Config) -> int:
     print(f"\n{len(results) - len(bad)} von {len(results)} Dateien uebernommen." if not bad else
           f"\nACHTUNG: {len(bad)} von {len(results)} Dateien haben die Pruefung nicht bestanden: {', '.join(r.name for r in bad)}")
     return 0 if not bad else 1
+
+
+def cmd_kraken_fetch(args, cfg: Config) -> int:
+    """Krakens Kerzen-Archiv herunterladen (oeffentlich, kein Schluessel), Teile pruefen und zusammensetzen."""
+    from pathlib import Path
+
+    from trady.intelligence import kraken_archive as ka
+
+    path, digest = ka.fetch_archive(Path(args.dest))
+    print(f"\nArchiv: {path}\nSHA-256: {digest}")
+    print("Diese Pruefsumme mit der von Kraken veroeffentlichten vergleichen (docs/KRAKEN.md), dann:")
+    print(f"  trady kraken-import --zip {path} --sha256 <veroeffentlichte Pruefsumme> --dest <Ordner>")
+    return 0
 
 
 def cmd_kraken_sample(args, cfg: Config) -> int:
@@ -786,6 +802,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("backtest", help="Strategie auf den Entwicklungsdaten pruefen")
     p.add_argument("strategy")
+    p.add_argument("--exchange", choices=["bitvavo", "kraken"], help="Datenquelle; kraken = Forschungsdaten (nur Euro-Paare)")
     p.add_argument("--quote", default="EUR")
     p.add_argument("--timeframe", default="1d")
     p.add_argument("--start", metavar="JJJJ-MM-TT", help="Daten erst ab diesem Tag verwenden (UTC)")
@@ -796,6 +813,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("walkforward", help="Walk-Forward: nur ungesehene Abschnitte zaehlen")
     p.add_argument("strategy")
+    p.add_argument("--exchange", choices=["bitvavo", "kraken"], help="Datenquelle; kraken = Forschungsdaten (nur Euro-Paare)")
     p.add_argument("--quote", default="EUR")
     p.add_argument("--timeframe", default="1d")
     p.add_argument("--start", metavar="JJJJ-MM-TT", help="Daten erst ab diesem Tag verwenden (UTC)")
@@ -869,6 +887,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--sha256", required=True, help="von Kraken veroeffentlichte Pruefsumme des Archivs")
     p.add_argument("--dest", required=True, help="Ordner fuer die unveraenderten Dateien")
     p.set_defaults(func=cmd_kraken_import)
+
+    p = sub.add_parser("kraken-fetch", help="Krakens Kerzen-Archiv herunterladen und die Teile pruefen")
+    p.add_argument("--dest", required=True, help="Ordner fuer Teile und zusammengesetztes Archiv (rund 20 GB frei)")
+    p.set_defaults(func=cmd_kraken_fetch)
 
     p = sub.add_parser("kraken-sample", help="Stichprobe: Archiv gegen Krakens Handelshistorie")
     p.add_argument("--days", type=int, default=3)

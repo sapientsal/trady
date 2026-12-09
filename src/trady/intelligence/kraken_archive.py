@@ -56,6 +56,70 @@ def sha256_file(path: Path, chunk: int = 1 << 22) -> str:
     return digest.hexdigest()
 
 
+BASE_URL = "https://assets.kraken.com/marketing/institutions/"
+ARCHIVE_NAME = "Kraken_OHLCVT_Full.zip"
+SUMS_NAME = "OHLCVT_Full_PARTS_SHA256SUMS.txt"
+
+
+def _open(url: str):
+    return urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "trady"}), timeout=120)
+
+
+def parse_sums(text: str) -> dict[str, str]:
+    """Zeilen ``<sha256>  <Dateiname>`` aus Krakens Pruefsummen-Datei. Alles andere ist ein Fehler."""
+    sums: dict[str, str] = {}
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        parts = line.split()
+        if len(parts) != 2 or len(parts[0]) != 64 or any(ch not in "0123456789abcdef" for ch in parts[0].lower()):
+            raise SourceError(f"Pruefsummen-Datei von Kraken hat eine unerwartete Zeile: {line[:80]!r}")
+        name = parts[1].lstrip("*")
+        if not name.startswith(ARCHIVE_NAME + ".part") or "/" in name or "\\" in name:
+            raise SourceError(f"Pruefsummen-Datei von Kraken nennt eine unerwartete Datei: {name[:80]!r}")
+        sums[name] = parts[0].lower()
+    if not sums:
+        raise SourceError("Pruefsummen-Datei von Kraken ist leer")
+    return sums
+
+
+def fetch_archive(dest: Path, *, open_url: Callable[[str], Any] = _open, base_url: str = BASE_URL,
+                  log: Callable[[str], None] = print, chunk: int = 1 << 22) -> tuple[Path, str]:
+    """Laedt Krakens Archiv in Teilen, prueft jede Teil-Pruefsumme und setzt das Archiv zusammen.
+
+    Gibt (Pfad, SHA-256 des zusammengesetzten Archivs) zurueck. Ein Teil mit falscher Pruefsumme wird geloescht und
+    der Abruf bricht ab; schon vorhandene Teile mit richtiger Pruefsumme werden nicht noch einmal geladen. Die
+    Pruefsumme des ganzen Archivs vergleicht erst ``kraken-import`` mit dem veroeffentlichten Wert.
+    """
+    dest.mkdir(parents=True, exist_ok=True)
+    with open_url(base_url + SUMS_NAME) as resp:
+        sums = parse_sums(resp.read().decode("ascii"))
+    for name in sorted(sums):
+        part = dest / name
+        if part.exists() and sha256_file(part) == sums[name]:
+            log(f"{name}: schon vorhanden, Pruefsumme stimmt")
+            continue
+        tmp = dest / (name + ".tmp")
+        with open_url(base_url + name) as resp, open(tmp, "wb") as fh:
+            while block := resp.read(chunk):
+                fh.write(block)
+        digest = sha256_file(tmp)
+        if digest != sums[name]:
+            tmp.unlink()
+            raise SourceError(f"{name}: Pruefsumme {digest} passt nicht zu Krakens Angabe {sums[name]}. Abbruch.")
+        tmp.replace(part)
+        log(f"{name}: geladen, Pruefsumme stimmt")
+    target = dest / ARCHIVE_NAME
+    total = hashlib.sha256()
+    with open(target, "wb") as out:
+        for name in sorted(sums):
+            with open(dest / name, "rb") as fh:
+                while block := fh.read(chunk):
+                    out.write(block)
+                    total.update(block)
+    return target, total.hexdigest()
+
+
 def member_name(market: str, minutes: int) -> str:
     return f"{PAIRS[market]}_{minutes}.csv"
 

@@ -181,3 +181,65 @@ def test_trades_client_reports_errors():
     client = ka.KrakenTrades(http=FakeKraken([{"error": [], "result": {"last": "1"}}]), clock=lambda: 0.0, sleep=lambda s: None)
     with pytest.raises(SourceError, match="unerwartete Antwort"):
         client.trades_between("XBTEUR", 0, 1)
+
+
+# --- Abruf des Archivs (kraken-fetch) -------------------------------------------
+
+class _Resp:
+    def __init__(self, data: bytes):
+        import io
+        self._io = io.BytesIO(data)
+
+    def read(self, n=-1):
+        return self._io.read(n)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+def _server(parts: dict[str, bytes], sums_text: str | None = None, calls: list | None = None):
+    import hashlib
+    text = sums_text if sums_text is not None else "".join(
+        f"{hashlib.sha256(data).hexdigest()}  {name}\n" for name, data in parts.items())
+
+    def open_url(url: str):
+        name = url.rsplit("/", 1)[1]
+        if calls is not None:
+            calls.append(name)
+        return _Resp(text.encode() if name == ka.SUMS_NAME else parts[name])
+    return open_url
+
+
+def test_fetch_archive_verifies_parts_and_joins_them(tmp_path):
+    import hashlib
+    parts = {f"{ka.ARCHIVE_NAME}.part0{i}": bytes([i]) * (1000 + i) for i in range(3)}
+    calls: list[str] = []
+    path, digest = ka.fetch_archive(tmp_path, open_url=_server(parts, calls=calls), log=lambda _: None, chunk=256)
+    whole = b"".join(parts[n] for n in sorted(parts))
+    assert path.read_bytes() == whole and digest == hashlib.sha256(whole).hexdigest()
+    # zweiter Abruf: vorhandene, richtige Teile werden nicht noch einmal geladen
+    calls.clear()
+    ka.fetch_archive(tmp_path, open_url=_server(parts, calls=calls), log=lambda _: None)
+    assert calls == [ka.SUMS_NAME]
+
+
+def test_fetch_archive_stops_on_a_part_with_wrong_checksum(tmp_path):
+    import hashlib
+    good = {f"{ka.ARCHIVE_NAME}.part00": b"a" * 100, f"{ka.ARCHIVE_NAME}.part01": b"b" * 100}
+    sums = "".join(f"{hashlib.sha256(d).hexdigest()}  {n}\n" for n, d in good.items())
+    tampered = {**good, f"{ka.ARCHIVE_NAME}.part01": b"b" * 99 + b"X"}
+    with pytest.raises(ka.SourceError, match="part01: Pruefsumme"):
+        ka.fetch_archive(tmp_path, open_url=_server(tampered, sums), log=lambda _: None)
+    assert not (tmp_path / ka.ARCHIVE_NAME).exists()                       # kein zusammengesetztes Archiv
+    assert not (tmp_path / f"{ka.ARCHIVE_NAME}.part01").exists() and not list(tmp_path.glob("*.tmp"))
+
+
+@pytest.mark.parametrize("text", ["", "<html>Fehler</html>\n", "abc  Kraken_OHLCVT_Full.zip.part00\n",
+                                  "0" * 64 + "  ../../etc/passwd\n", "0" * 64 + "  andere_datei.zip\n"])
+def test_fetch_archive_refuses_an_unexpected_checksum_file(tmp_path, text):
+    with pytest.raises(ka.SourceError):
+        ka.fetch_archive(tmp_path, open_url=_server({}, text), log=lambda _: None)
+    assert not [p for p in tmp_path.iterdir()]

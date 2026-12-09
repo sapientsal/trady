@@ -17,6 +17,9 @@ Kraken-Daten sind Forschungsdaten. Die abschließende Validierung läuft auf den
 
 ## Was übernommen wurde
 
+Abruf: `trady kraken-fetch --dest <Ordner>` lädt die Teile, vergleicht jede Teil-Prüfsumme mit Krakens Liste und setzt
+das Archiv zusammen (rund 20 GB Platz nötig; schon geladene, richtige Teile werden nicht erneut geladen).
+
 Befehl: `trady kraken-import --zip <Archiv> --sha256 <veröffentlichte Prüfsumme> --dest <Ordner>`. Stimmt die
 Prüfsumme nicht, wird nichts übernommen. Jede Datei liegt unverändert im Zielordner und steht mit Prüfsumme in
 `source_files` (nur anfügen). Die Kerzen stehen unter der Börse `kraken`.

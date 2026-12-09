@@ -39,7 +39,7 @@ rund 15 GB, dazu Sicherungen. Derselbe Server reicht später für Paper Trading 
 | Schema | `trady db upgrade` | einmalig, vor allem anderen |
 | Spread und Tiefe | `trady record-spread --forever` | Dauerdienst, Neustart-Regel „unless-stopped“ |
 | Kerzen | `trady download --timeframes 1m 5m 15m 1h 1d --years 8` | geplante Aufgabe, täglich; der erste Lauf lädt die ganze Historie |
-| Kraken-Archiv | `trady kraken-import --zip … --sha256 … --dest /data/kraken`, danach `trady kraken-sample` | einmalig, siehe `docs/KRAKEN.md` |
+| Kraken-Archiv | `trady kraken-fetch --dest /data/kraken-archiv` (lädt und prüft die Teile), dann `trady kraken-import --zip … --sha256 … --dest /data/kraken`, danach `trady kraken-sample` | einmalig, siehe `docs/KRAKEN.md` |
 
 6. Ausgehende Verbindungen: nur `api.bitvavo.com`, `api.kraken.com`, `assets.kraken.com`. Eingehend: nur SSH
    (Schlüssel, kein Passwort) und Coolify.

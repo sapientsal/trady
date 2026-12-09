@@ -40,7 +40,13 @@ trady runs                       # gespeicherte Läufe
 trady rerun <id>                 # Lauf wiederholen und Ergebnis vergleichen
 trady spread-report
 trady walkforward sma_trend -g fast=20,50 -g slow=100,200   # nur ungesehene Abschnitte zählen
-trady final-exam sma_trend --confirm-once                   # unberührter Datensatz, genau einmal
+trady register <lauf-id>         # Lauf als Strategie-Version ins Register aufnehmen (Status Research)
+trady versions                   # Versionen mit Status
+trady validate <version>         # Freigabe-Prüfprogramm: zehn Kriterien, Bericht je Kriterium
+trady critic <version>           # Einwände des Critic ansehen (schließen nur durch dich)
+trady final-exam <version> --confirm-once   # unberührter Datensatz, je Version genau einmal
+trady cost-check                 # Kostenregel: Kosten höchstens 15 % des Trade-Risikos
+trady kraken-fetch --dest <Ordner>          # Krakens Kerzen-Archiv laden und prüfen (Forschungsdaten)
 trady paper                      # Paper Trading als Dauerschleife (virtuelles Geld)
 trady status
 trady kill --reason "..."        # Notabschaltung

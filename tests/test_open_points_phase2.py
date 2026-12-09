@@ -149,3 +149,20 @@ def test_help_texts_render_for_the_tool_and_every_command(capsys):
     assert "cost-check" in sub.choices
     for command in sub.choices.values():
         command.format_help()
+
+
+# --- Forschungsdaten per Befehl -------------------------------------------------------
+
+def test_backtest_on_research_exchange_is_marked_and_never_counts_as_venue(conn, capsys, monkeypatch):
+    """``trady backtest --exchange kraken`` rechnet auf Forschungsdaten. Der Lauf traegt die Datenebene 'research'."""
+    monkeypatch.setenv("TRADY_ENV", "dev")
+    ingest = CandleStore(conn, full_access="ingest")
+    src = SyntheticSource(start=T0, end=T0 + 1200 * DAY, seed=5, max_limit=5000)
+    for m in ("BTC/EUR", "ETH/EUR", "XRP/EUR"):
+        ingest.upsert("kraken", m, "1d", src.fetch_candles(m, "1d", T0, 5000))
+    conn.commit()
+    assert cli.main(["backtest", "breakout", "--exchange", "kraken"]) == 0
+    out = capsys.readouterr().out
+    assert "Forschungsdaten von kraken" in out and "auf kraken" in out
+    row = conn.execute("SELECT exchange, data_level, eligible FROM backtest_runs ORDER BY id DESC LIMIT 1").fetchone()
+    assert (row[0], row[1]) == ("kraken", "research")
