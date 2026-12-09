@@ -26,7 +26,7 @@ from urllib.parse import parse_qs
 from trady.intelligence.agents.llm import daily_costs
 from trady.core.config import Config
 from trady.apps.dashboard import auth
-from trady.core.db import DEFAULT_ACCOUNT_ID
+from trady.core.db import DEFAULT_ACCOUNT_ID, kv_get
 from trady.trading.performance import twr
 from trady.trading.evaluation import agent_scores
 from trady.core.models import iso
@@ -194,9 +194,12 @@ def render_dashboard(conn: Connection, cfg: Config, sess: auth.Session, now: int
             flag = " ⚠" if m.get("flags") else ""
             return _pct(m.get("annual_return")).replace("</td>", f" p.a.{flag}</td>")
         share = paper["equity"][name] / paper["total"] if paper["total"] else 0.0
+        # Abgleich Paper gegen Backtest: Ergebnis des Research-Prozesses, nur zur Anzeige
+        deviates = kv_get(conn, f"research:deviation:paper:{name}", account_id=account_id) == "flagged"
+        state = "weicht vom Backtest ab: prüfen" if deviates else s["status"]
         rows.append(f"<tr><td>{escape(name)}</td><td>{escape(s['pot'])}</td><td>{escape(s['timeframe'])}</td>{cell('backtest')}"
                     f"{cell('walkforward')}{cell('holdout')}{_pct(twr(conn, account_id, 'paper', name))}"
-                    f"{_money(paper['equity'][name])}<td class=\"num\">{share:.0%}</td><td>{escape(s['status'])}</td></tr>")
+                    f"{_money(paper['equity'][name])}<td class=\"num\">{share:.0%}</td><td>{escape(state)}</td></tr>")
     parts.append("<section><h2>Strategien</h2>" + _table(
         ["Strategie", "Bereich", "Zeitrahmen", "Backtest", "Walk-Forward", "Abschlussprüfung", "Paper", "Kapital", "Anteil", "Status"],
         rows, "Noch keine Strategie im Paper Trading.") + '<p class="muted">⚠ = Misstrauens-Alarm oder Hürde nicht erreicht: erst prüfen.</p></section>')

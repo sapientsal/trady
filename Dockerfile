@@ -2,9 +2,10 @@ FROM python:3.12-slim
 
 ENV PYTHONUNBUFFERED=1 TRADY_CONFIG_DIR=/app/config
 WORKDIR /app
-# Erst die fest gepinnten Abhaengigkeiten aus dem Lockfile, dann das Paket selbst ohne weitere Aufloesung.
-COPY requirements.lock ./
-RUN pip install --no-cache-dir -r requirements.lock
+# Erst die fest gepinnten Abhaengigkeiten aus dem Lockfile (nur Laufzeit, jede Datei mit Pruefsumme),
+# dann das Paket selbst ohne weitere Aufloesung. Test- und Pruefwerkzeuge kommen nicht ins Image.
+COPY requirements-runtime.lock ./
+RUN pip install --no-cache-dir --require-hashes -r requirements-runtime.lock
 COPY pyproject.toml README.md ./
 COPY src ./src
 COPY config ./config

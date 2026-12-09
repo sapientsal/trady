@@ -7,7 +7,7 @@ Weicht das Paper-Ergebnis stark ab, wird die Strategie markiert und gemeldet.
 
 from __future__ import annotations
 
-from trady.core.db import Connection
+from trady.core.db import Connection, kv_set
 from dataclasses import dataclass
 from typing import Callable
 
@@ -33,6 +33,10 @@ class Deviation:
     @property
     def gap(self) -> float:
         return self.paper_return - self.backtest_return
+
+
+def deviation_key(mode: str, strategy: str) -> str:
+    return f"research:deviation:{mode}:{strategy}"
 
 
 def compare_paper_to_backtest(
@@ -75,10 +79,9 @@ def compare_paper_to_backtest(
         flagged = abs(paper - backtest) > tolerance
         dev = Deviation(name, paper, backtest, interventions, flagged)
         out.append(dev)
-        status = "flagged" if flagged else "active"
-        conn.execute("UPDATE sleeves SET status = ? WHERE account_id = ? AND strategy = ? AND mode = ? AND status != ?",
-                     (status, engine.account_id, name, engine.mode, status))
-        conn.commit()
+        # Das Ergebnis steht in einem eigenen Eintrag des Research-Prozesses. Tabellen des Handels
+        # (Strategien, Orders, Positionen, Grenzen) fasst der Abgleich nicht an.
+        kv_set(conn, deviation_key(engine.mode, name), "flagged" if flagged else "ok", account_id=engine.account_id)
         if flagged:
             audit(conn, "paper_backtest_deviation", {"strategy": name, "paper": paper, "backtest": backtest,
                                                      "risk_interventions": interventions})

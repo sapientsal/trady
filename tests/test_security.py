@@ -57,6 +57,14 @@ def test_dependencies_are_pinned_and_locked():
                             cwd=ROOT, capture_output=True, text=True).stdout
     strip = lambda text: [line for line in text.splitlines() if line and not line.lstrip().startswith("#")]
     assert strip(export) == strip((ROOT / "requirements.lock").read_text()), "requirements.lock ist veraltet"
+    # Das Image installiert nur Laufzeit-Abhaengigkeiten, jede mit Pruefsumme
+    runtime = subprocess.run([_need("uv"), "export", "--frozen", "--no-emit-project", "--extra", "agents"],
+                             cwd=ROOT, capture_output=True, text=True).stdout
+    locked = (ROOT / "requirements-runtime.lock").read_text()
+    assert strip(runtime) == strip(locked), "requirements-runtime.lock ist veraltet"
+    assert "--hash=sha256:" in locked and "pytest" not in locked and "pip-audit" not in locked
+    docker = (ROOT / "Dockerfile").read_text()
+    assert "--require-hashes -r requirements-runtime.lock" in docker and "requirements.lock" not in docker
 
 
 def test_dependency_audit_finds_no_known_vulnerabilities():

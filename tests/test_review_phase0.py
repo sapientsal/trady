@@ -75,8 +75,9 @@ def test_failed_sell_is_retried_until_it_fills():
     replay(engine, "1d", {M: candles[5:]}, clock=engine.clock)
     assert engine._positions() == [] and engine.connection_ok
     assert conn.execute("SELECT status FROM orders WHERE side = 'sell'").fetchall() == [("filled",)]
-    assert conn.execute("SELECT COUNT(*) FROM audit_log WHERE event = 'order_retry'").fetchone()[0] == 2
-    assert sum("wird wiederholt" in t for k, t in engine.alerts if k == "fehler") == 2
+    # zwei gescheiterte Versuche mit demselben Fehlerbild: einmal protokolliert, einmal gemeldet
+    assert conn.execute("SELECT COUNT(*) FROM audit_log WHERE event = 'order_retry'").fetchone()[0] == 1
+    assert sum("Verkauf gescheitert, wird wiederholt" in t for k, t in engine.alerts if k == "fehler") == 1
     assert engine.reconcile() == []
 
 
@@ -287,26 +288,33 @@ def test_missing_candle_of_one_market_is_logged_and_reported_once():
     assert sum("Datenluecke beendet" in t for t in world.sent) == 1
 
 
-def test_database_loss_raises_an_alarm_without_the_database_and_stops():
+def test_database_loss_raises_an_alarm_without_the_database_and_stops(new_database):
     from tests.test_runner import build
 
     conn, world, engine, runner = build()
 
     def dead():
+        conn.close()                                                   # die Verbindung ist wirklich weg
         raise psycopg.OperationalError("server closed the connection unexpectedly")
 
     runner.tick = dead
     with pytest.raises(psycopg.OperationalError):
         runner.run_forever(interval=0)
     assert any("Datenbank nicht erreichbar" in t for t in world.sent)
-    # ein Datenbankfehler beim Kerzenholen gilt nicht als "Datenquelle weg"
-    del runner.tick
-    runner.started = True
-    world.fetch_candles = lambda *a: dead()
-    world.now += 3_600_000
+    # ein Datenbankausfall beim Kerzenholen gilt nicht als "Datenquelle weg"
+    new_database()
+    conn2, world2, engine2, runner2 = build()
+    runner2.start()
+
+    def dead2(*args):
+        conn2.close()
+        raise psycopg.OperationalError("server closed the connection unexpectedly")
+
+    world2.fetch_candles = dead2
+    world2.now += 3_600_000
     with pytest.raises(psycopg.OperationalError):
-        runner.tick()
-    assert not any("Datenquelle nicht erreichbar" in t for t in world.sent)
+        runner2.tick()
+    assert not any("Datenquelle nicht erreichbar" in t for t in world2.sent)
 
 
 def test_second_trading_process_for_the_same_account_is_refused(new_database):

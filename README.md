@@ -81,7 +81,7 @@ der anderen, `intelligence` weder `trading` noch `research`, und `trading` kennt
 - Schlüssel stehen nur in Umgebungsvariablen (siehe `.env.example`), nie im Repo. gitleaks prüft jeden Commit und läuft im Test.
 - Geld, Preise und Stückzahlen sind `Decimal`. Ein Test verbietet Gleitkomma in allen Modulen, die Geld bewegen.
 - Zeiten sind UTC. Der Handelstag ist der UTC-Tag.
-- Abhängigkeiten sind fest gepinnt (`uv.lock`, `requirements.lock`). Der Test prüft sie auf bekannte Schwachstellen.
+- Abhängigkeiten sind fest gepinnt (`uv.lock`, `requirements.lock`, fürs Image `requirements-runtime.lock` mit Prüfsummen). Der Test prüft sie auf bekannte Schwachstellen.
 - Kein stiller Ersatzwert bei Fehlern: fehlende Konfiguration, falsche Umgebung oder ein veraltetes Schema stoppen den Start.
 - Risikogrenzen ändert nur ein Mensch (Rolle admin). Jeder andere Name wird abgelehnt.
 - Stand der Risikogrenzen: Im Paper-Betrieb gelten die bisherigen Grenzen (`trady risk show`). Die neue

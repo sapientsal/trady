@@ -173,7 +173,8 @@ def test_deviation_from_backtest_is_flagged():
                                      {"sma_trend": lambda: SmaTrend(MARKETS, fast=5, slow=20)}, COSTS,
                                      notify=lambda k, t: alerts.append(t))
     assert devs[0].flagged and "weicht vom Backtest" in alerts[0]
-    assert conn.execute("SELECT status FROM sleeves").fetchone()[0] == "flagged"
+    assert conn.execute("SELECT status FROM sleeves").fetchone()[0] == "active"        # Research fasst Handelstabellen nicht an
+    assert db.kv_get(conn, "research:deviation:paper:sma_trend", account_id=1) == "flagged"
 
 
 def test_kill_switch_set_from_outside_is_enforced_on_the_next_tick():
