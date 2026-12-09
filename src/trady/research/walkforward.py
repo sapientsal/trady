@@ -22,7 +22,7 @@ from trady.core.regimes import label_candles
 from trady.research.runner import LEVEL_NAMES, MIX, run_benchmarks
 from trady.research.runs import RunContext, record_run
 from trady.intelligence.frozen import source_level
-from trady.core.money import dec
+from trady.core.money import ONE, ZERO, dec
 from trady.research.suspicion import suspicion_flags
 from trady.intelligence.dataset import Dataset
 from trady.core.models import iso, timeframe_ms
@@ -194,7 +194,12 @@ def walk_forward(
 
     folds: list[Fold] = []
     parts: dict[str, list[BacktestResult]] = {"main": [], "worst": [], "stress": []}
-    capital = {k: initial_capital for k in parts}
+    # Tauschgebuehr Euro <-> Quote-Waehrung: getauscht wird einmal am Anfang und (in der Bewertung) einmal am Ende,
+    # nicht in jedem Testabschnitt. Die Abschnitte rechnen darum ohne Tauschgebuehr; der Hintausch wird vom
+    # Startkapital abgezogen, der Ruecktausch von jedem Punkt der zusammengesetzten Wertkurve.
+    keep = ONE - (fx.fee if fx is not None else ZERO)
+    fold_fx = fx.without_fee() if fx is not None else None
+    capital = {k: dec(initial_capital) * keep for k in parts}
     i = warmup
     while i + train_bars + test_bars <= len(times):
         train_start, train_end = times[i], times[i + train_bars]
@@ -216,12 +221,12 @@ def walk_forward(
         #    Jeder Abschnitt beginnt in bar und endet in bar: der Ausstieg am Ende kostet Gebuehr und Spread.
         test_set = dataset.slice(test_start - warmup * step, test_end)
         runs = {
-            "main": run_backtest(make(best_params), test_set, costs, initial_capital=capital["main"], fx=fx,
+            "main": run_backtest(make(best_params), test_set, costs, initial_capital=capital["main"], fx=fold_fx,
                                  eval_start=test_start, liquidate_at_end=True),
-            "worst": run_backtest(make(best_params), test_set, costs, initial_capital=capital["worst"], fx=fx,
+            "worst": run_backtest(make(best_params), test_set, costs, initial_capital=capital["worst"], fx=fold_fx,
                                   eval_start=test_start, order_mode="market_only", liquidate_at_end=True),
             "stress": run_backtest(make(best_params), test_set, costs.stressed(2.0), initial_capital=capital["stress"],
-                                   fx=fx, eval_start=test_start, liquidate_at_end=True),
+                                   fx=fold_fx, eval_start=test_start, liquidate_at_end=True),
         }
         for key, run in runs.items():
             parts[key].append(run)
@@ -232,6 +237,9 @@ def walk_forward(
 
     phases = label_candles(dataset.candles[markets[0]], dataset.timeframe)
     chained = {k: _chain(v, v[0], initial_capital) for k, v in parts.items()}
+    if keep != ONE:
+        for run in chained.values():
+            run.equity = [(ts, value * keep) for ts, value in run.equity]
     metrics = compute_metrics(chained["main"], phases)
     worst = compute_metrics(chained["worst"], phases)
     stressed = compute_metrics(chained["stress"], phases)

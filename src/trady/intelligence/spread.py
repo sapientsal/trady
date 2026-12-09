@@ -141,8 +141,11 @@ def compare_quotes(stats: dict[str, list[SpreadStats]]) -> tuple[str | None, dic
 MIN_MEASURED_DAYS = 7          # Bauplan J: Spread und Tiefe eine Woche messen, bevor ein Ergebnis darauf baut
 
 
-def measured_days(conn: Connection, exchange: str, market: str) -> float:
-    """Zeitspanne der Spread-Messung fuer diesen Markt in Tagen (0, wenn nie gemessen)."""
-    row = conn.execute("SELECT MIN(ts), MAX(ts), COUNT(*) FROM spread_samples WHERE exchange = ? AND market = ?",
-                       (exchange, market)).fetchone()
-    return 0.0 if not row[2] else (row[1] - row[0]) / 86_400_000
+def measured_days(conn: Connection, exchange: str, market: str) -> int:
+    """Zahl der UTC-Tage, an denen fuer diesen Markt Spread und Tiefe gemessen wurden (0, wenn nie).
+
+    Gezaehlt werden Tage mit Messung, nicht der Abstand zwischen erster und letzter: zwei Proben im Abstand von
+    acht Tagen sind zwei Tage, keine Woche.
+    """
+    return int(conn.execute("SELECT COUNT(DISTINCT ts / 86400000) FROM spread_samples WHERE exchange = ? AND market = ?",
+                            (exchange, market)).fetchone()[0])

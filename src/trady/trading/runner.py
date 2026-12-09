@@ -130,7 +130,15 @@ class LiveRunner:
                 # gesehen und muss sie wieder sehen.
                 history[market], _ = fill_small_gaps(self.store.load(self.source.name, market, timeframe, start, end),
                                                      timeframe, allowed_gap_bars(timeframe, self.max_no_trade_hours),
-                                                     until=first)
+                                                     # Erster Start ueberhaupt: nichts ist verarbeitet, eine fehlende
+                                                     # juengste Kerze kann noch unterwegs sein und wird nicht aufgefuellt
+                                                     until=first if done >= 0 else None, partial=True)
+            newest = end - step
+            late = [m for m, cs in history.items() if not cs or cs[-1].ts < newest]
+            if done < 0 and late and self._now_ms() - end < self.no_trade_grace * 1000:
+                # Erster Start kurz nach Kerzenschluss, und die juengste Kerze eines Marktes ist noch unterwegs: diese
+                # Kerze gehoert nicht zum Aufwaermen. Der erste Durchlauf holt und verarbeitet sie fuer alle Maerkte.
+                first = newest
             self.engine.warm_up(timeframe, {m: [c for c in cs if c.ts < first] for m, cs in history.items()})
         diffs = self.engine.reconcile()
         self._last_reconcile = self._clock()

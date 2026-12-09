@@ -163,7 +163,7 @@ def test_only_exam_and_rerun_get_a_grant(conn):
         guard.grant("rerun", "Lauf 7", run_id=7)
     with pytest.raises(HoldoutError, match="braucht die Strategie"):
         guard.grant("exam", "ohne Strategie")
-    grant = guard.grant("exam", "Pruefung", strategy="sma_trend")
+    grant = guard.grant("exam", "Pruefung", strategy="sma_trend", exchange="x", markets=["BTC/EUR"])
     assert CandleStore(conn).load("x", "BTC/EUR", "1d", grant=grant)[-1].ts == T0 + 399 * DAY
     # eine nachgemachte Freigabe (kein HoldoutGrant) zaehlt nicht
     with pytest.raises(HoldoutError):
@@ -211,7 +211,27 @@ def test_failed_quality_check_does_not_consume_the_exam(conn):
     with pytest.raises(DataQualityError):
         load_dataset(CandleStore(conn), "x", ["BTC/EUR"], "1d", guard, segment="holdout", strategy="s1", variant_key="s1|a")
     assert guard.exams_so_far() == 0 and not guard.used_by("s1")
-    assert log(conn)[-1][:2] == ("exam", True)                   # der Zugriff selbst steht trotzdem im Protokoll
+    # der Zugriff steht im Protokoll, und die Freigabe wurde mit Grund zurueckgegeben
+    assert [r[:2] for r in log(conn)[-2:]] == [("exam", True), ("exam_released", True)]
+    assert "Datenpruefung" in log(conn)[-1][2]
+    with pytest.raises(DataQualityError):                        # darum ist ein neuer Versuch moeglich (und scheitert gleich)
+        load_dataset(CandleStore(conn), "x", ["BTC/EUR"], "1d", guard, segment="holdout", strategy="s1", variant_key="s1|a")
+
+
+def test_only_one_open_exam_grant_per_strategy(conn):
+    """Wer die gesperrten Daten laedt und weder verbraucht noch zurueckgibt, bekommt keine zweite Freigabe."""
+    fill(conn)
+    guard = HoldoutGuard(conn)
+    guard.pin(T0 + 400 * DAY)
+    grant = guard.grant("exam", "erste", strategy="s1+filter", exchange="x", markets=["BTC/EUR"])
+    assert grant.covers("x", "BTC/EUR") and not grant.covers("x", "ETH/EUR") and not grant.covers("y", "BTC/EUR")
+    with pytest.raises(HoldoutError, match="bereits eine Freigabe offen"):
+        guard.grant("exam", "zweite", strategy="s1", exchange="x", markets=["BTC/EUR"])
+    guard.grant("exam", "andere Strategie", strategy="s2", exchange="x", markets=["BTC/EUR"])
+    guard.release(grant, "Test")
+    again = guard.grant("exam", "dritte", strategy="s1", exchange="x", markets=["BTC/EUR"])
+    with pytest.raises(HoldoutError, match="gilt nicht"):
+        CandleStore(conn).load("x", "ETH/EUR", "1d", grant=again)
 
 
 def test_holdout_tables_are_append_only(conn):

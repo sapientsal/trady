@@ -123,6 +123,10 @@ class FxSeries:
                              f"{(ts - self._times[idx - 1]) // 3_600_000} Stunden zurueck")
         return self._rates[idx - 1]
 
+    def without_fee(self) -> "FxSeries":
+        """Dieselbe Kursreihe ohne Tauschgebuehr (fuer Abschnitte, zwischen denen nicht getauscht wird)."""
+        return FxSeries(self.candles, self.timeframe, exchange=self.exchange, market=self.market)
+
     def require_coverage(self, start: int, end: int) -> None:
         """Wirft, wenn die Kursreihe den Zeitraum ``start`` bis ``end`` nicht deckt."""
         self.rate_at(start)
@@ -142,3 +146,6 @@ class ConstantFx:
 
     def rate_at(self, ts: int) -> Decimal:
         return self.rate
+
+    def without_fee(self) -> "ConstantFx":
+        return self

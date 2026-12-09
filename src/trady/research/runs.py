@@ -28,6 +28,7 @@ from trady.core.db import Connection, audit, now_ms
 from trady.core.strategies.base import NotRepeatable, Strategy, build_from_recipe
 from trady.intelligence.dataset import Dataset
 from trady.intelligence.frozen import freeze, source_level, thaw
+from trady.intelligence.spread import MIN_MEASURED_DAYS, measured_days
 from trady.intelligence.holdout import HoldoutError, HoldoutGrant, HoldoutGuard, log_access
 from trady.research.engine import BacktestResult, run_backtest
 
@@ -176,6 +177,11 @@ def record_run(conn: Connection, *, kind: str, strategy: Strategy, dataset: Data
         reasons.append("Testdaten")
     if ctx is None:
         reasons.append("ohne Laufkontext (Datenebene und Risikokonfiguration nicht belegt)")
+    if level == "venue":
+        unmeasured = [m for m in sorted(frozen) if measured_days(conn, dataset.exchange, m) < MIN_MEASURED_DAYS]
+        if unmeasured:
+            # Handelsplatz-Validierung (Bauplan E, J) braucht gemessenen Spread und gemessene Tiefe des Marktes
+            reasons.append(f"Spread und Tiefe nicht gemessen ({', '.join(unmeasured)}: weniger als {MIN_MEASURED_DAYS} Tage)")
     if not repeatable:
         reasons.append("nicht wiederholbar (Strategie oder Wechselkurs nicht rekonstruierbar)")
 

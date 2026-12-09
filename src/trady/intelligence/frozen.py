@@ -89,7 +89,8 @@ def thaw(conn: Connection, dataset_id: int, *, grant: HoldoutGrant | None = None
         raise KeyError(f"Datensatz {dataset_id} gibt es nicht")
     meta = Frozen(dataset_id, row[0], row[1], row[2], row[3], int(row[4]), int(row[5]), int(row[6]), int(row[7]), row[8])
     limit = locked_from(conn)
-    if limit is not None and meta.end > limit and not isinstance(grant, HoldoutGrant):
+    covered = isinstance(grant, HoldoutGrant) and grant.covers(meta.exchange, meta.market)
+    if limit is not None and meta.end > limit and not covered:
         log_access(conn, "research", False, f"Datensatz {dataset_id} ({meta.market}) reicht bis {meta.end}: gesperrt ab {limit}")
         raise HoldoutError(f"Datensatz {dataset_id} enthaelt Kerzen aus dem unberuehrten Datensatz und ist gesperrt.")
     data = zlib.decompress(bytes(row[9]))

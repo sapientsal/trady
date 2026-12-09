@@ -53,7 +53,8 @@ class BitvavoPublic:
     name = "bitvavo"
 
     def __init__(self, *, http: Http = _http, retries: int = 4, clock=time.time, sleep=time.sleep,
-                 max_limit: int = MAX_CANDLES, reserve: int = RESERVE) -> None:
+                 max_limit: int = MAX_CANDLES, reserve: int = RESERVE,
+                 load_ban: Callable[[], float] | None = None, save_ban: Callable[[float], None] | None = None) -> None:
         if not 1 <= max_limit <= MAX_CANDLES:
             raise ValueError(f"Bitvavo liefert hoechstens {MAX_CANDLES} Kerzen je Anfrage")
         self.max_limit = max_limit
@@ -61,7 +62,10 @@ class BitvavoPublic:
         self.remaining: int | None = None        # Gewichtspunkte laut letzter Antwort
         self.reset_at: int | None = None         # ms
         self.requests = 0
-        self.banned_until = 0.0                  # Sekunden; bis dahin geht keine Anfrage raus (Sperre nach 429)
+        # Sekunden; bis dahin geht keine Anfrage raus (Sperre nach 429). Die Sperre gilt der IP-Adresse, also auch
+        # anderen Prozessen und nach einem Neustart: mit ``load_ban``/``save_ban`` wird sie gemeinsam gemerkt.
+        self.banned_until = 0.0
+        self._load_ban, self._save_ban = load_ban, save_ban
 
     # -- Anfragen -----------------------------------------------------------
 
@@ -77,6 +81,8 @@ class BitvavoPublic:
         url = f"{BASE_URL}{path}?{urllib.parse.urlencode(params)}" if params else f"{BASE_URL}{path}"
         last = ""
         for attempt in range(self._retries):
+            if self._load_ban is not None:
+                self.banned_until = max(self.banned_until, self._load_ban())
             if self._clock() < self.banned_until:
                 raise SourceError(f"bitvavo: gesperrt nach Ueberschreitung des Anfragelimits, noch "
                                   f"{self.banned_until - self._clock():.0f} s. Keine Anfrage gesendet.")
@@ -101,6 +107,8 @@ class BitvavoPublic:
                 # Gesperrt. Nicht weiter anklopfen: jede weitere Anfrage wuerde die Sperre nur verlaengern.
                 # Doku: 15 Minuten. Die Sperre gilt fuer jeden weiteren Aufruf dieses Clients.
                 self.banned_until = self._clock() + BAN_SECONDS
+                if self._save_ban is not None:
+                    self._save_ban(self.banned_until)
                 raise SourceError(f"bitvavo: Anfragelimit ueberschritten, gesperrt ({last})")
             if 400 <= status < 500:
                 raise SourceError(f"bitvavo: Anfrage abgelehnt ({last})")

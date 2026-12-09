@@ -43,6 +43,15 @@ def clean_git(monkeypatch):
     monkeypatch.setattr(runs, "_git", lambda: ("a" * 40, False))
 
 
+def measure(conn, markets=None):
+    """Eine Woche Spread-Messung je Markt: Voraussetzung dafuer, dass ein Lauf auf Handelsplatzdaten zaehlt."""
+    for market in markets or MARKETS:
+        for day in range(7):
+            conn.execute("INSERT INTO spread_samples (exchange, market, ts, bid, ask, depth_json) VALUES (?, ?, ?, 1, 2, '{}')",
+                         ("bitvavo", market, day * 86_400_000))
+    conn.commit()
+
+
 def run_row(conn, run_id):
     cur = conn.execute("SELECT * FROM backtest_runs WHERE id = ?", (run_id,))
     return dict(zip([d.name for d in cur.description], cur.fetchone()))
@@ -98,7 +107,7 @@ def test_frozen_dataset_in_locked_range_needs_a_grant(conn):
     with pytest.raises(HoldoutError, match="gesperrt"):
         thaw(conn, inside.id)
     assert conn.execute("SELECT allowed FROM holdout_access_log ORDER BY id DESC LIMIT 1").fetchone()[0] is False
-    assert len(thaw(conn, inside.id, grant=guard.grant("exam", "test", strategy="s"))[1]) == 400
+    assert len(thaw(conn, inside.id, grant=guard.grant("exam", "test", strategy="s", exchange="x", markets=["BTC/EUR"]))[1]) == 400
 
 
 # --- Datenebenen --------------------------------------------------------------
@@ -123,6 +132,7 @@ def test_source_level():
 # --- Laeufe -------------------------------------------------------------------
 
 def test_every_evaluation_stores_a_complete_run(conn, clean_git):
+    measure(conn)
     data = synthetic(exchange="bitvavo")
     ev = evaluate_strategy(conn, factory(), data, COSTS, ctx=CTX)
     row = run_row(conn, ev.run_id)
@@ -240,6 +250,7 @@ def test_rerun_reports_a_changed_result_and_a_changed_environment(conn, monkeypa
 
 
 def test_rerun_of_walkforward_reproduces_the_chained_result(conn, clean_git):
+    measure(conn)
     data = synthetic(1100, exchange="bitvavo")
     grid = [{"fast": 10, "slow": 40}, {"fast": 20, "slow": 60}]
     wf = walk_forward(conn, get_strategy("sma_trend"), MARKETS, data, COSTS, grid=grid, train_bars=400, test_bars=150,
@@ -343,8 +354,9 @@ def test_venue_result_says_when_spread_is_assumed_not_measured(conn, clean_git):
     data = synthetic(exchange="bitvavo")
     ev = evaluate_strategy(conn, factory(), data, COSTS, ctx=CTX)
     assert ev.data_level == "venue" and any("ANGENOMMEN" in n for n in ev.data_notes)
-    for market in MARKETS:                                # acht Tage Messung, zwei Proben je Markt
-        for ts in (0, 8 * 86_400_000):
+    assert not ev.eligible and "Spread und Tiefe nicht gemessen" in ev.ineligible_reason       # zaehlt nicht fuer Freigaben
+    for market in MARKETS:                                # acht Tage Messung, eine Probe je Tag und Markt
+        for ts in range(0, 8 * 86_400_000, 86_400_000):
             conn.execute("INSERT INTO spread_samples (exchange, market, ts, bid, ask, depth_json) VALUES (?, ?, ?, 1, 2, '{}')",
                          ("bitvavo", market, ts))
     conn.commit()

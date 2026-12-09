@@ -265,6 +265,11 @@ def control_hand_calculation(costs: CostModel, capital: int = 1000) -> Check:
     else:
         notes.append("Limit: nicht pruefbar, limit_through passt nicht zu den Kontrollkerzen")
 
+    # b2) Limit, das NICHT erreicht wird: Kauf zu 96, die Kerze handelt nur bis 97. Kein Trade, Kapital unveraendert
+    res = run_backtest(Scripted([MARKET], {ts[2]: Signal(MARKET, 1, "rein", OrderType.LIMIT, Decimal(96))}), data, costs,
+                       initial_capital=capital)
+    compare("Limit nicht erreicht", res.final_equity, c0, len(res.fills), 0)
+
     # c) Stop: Kauf wie a), Stop 5 % unter dem Einstand (mit Gebuehr). Kerze 8 faellt auf 90: Verkauf zum Stop
     res = run_backtest(Scripted([MARKET], {ts[1]: Signal(MARKET, 1, "rein")}), data, costs, initial_capital=capital,
                        protective_stop="0.05")
@@ -275,6 +280,15 @@ def control_hand_calculation(costs: CostModel, capital: int = 1000) -> Check:
             notes.append(f"Stop: {res.stops} Ausloesungen statt 1")
     else:
         notes.append("Stop: nicht pruefbar, die Kosten passen nicht zu den Kontrollkerzen")
+
+    # c2) Stop mit Kursluecke: Kerze 8 eroeffnet bei 90, also unter dem Stop. Verkauft wird zur (schlechteren) Eroeffnung
+    gap = [Candle(c.ts, "90", "92", "85", "88", 1) if i == 8 else c for i, c in enumerate(candles)]
+    res = run_backtest(Scripted([MARKET], {ts[1]: Signal(MARKET, 1, "rein")}), Dataset("synthetic", "1d", {MARKET: gap}, "dev"),
+                       costs, initial_capital=capital, protective_stop="0.05")
+    if Decimal(97) > stop > Decimal(90):
+        compare("Stop mit Kursluecke", res.final_equity, qty * Decimal(90) * (ONE - a) * (ONE - f), len(res.fills), 2)
+    else:
+        notes.append("Stop mit Kursluecke: nicht pruefbar, die Kosten passen nicht zu den Kontrollkerzen")
 
     # d) Euro-Ausweis: dieselbe Market-Rundreise, Quote-Waehrung kostet erst 0,90 und am Ende 0,80 Euro
     rates = ["0.90"] * 5 + ["0.80"] * 5

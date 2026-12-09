@@ -222,13 +222,17 @@ def final_exam(
     probe = cls(markets, **params)
     dataset = load_dataset(store, exchange, markets, timeframe, guard, segment="holdout",
                            strategy=probe.name, variant_key=probe.variant_key, warmup_bars=probe.warmup,
-                           max_gap_bars=max_gap_bars, claim=False)
+                           max_gap_bars=max_gap_bars, claim=False, also=[fx_market] if fx_market else None)
     if fx_market is not None:
-        candles = store.load(exchange, fx_market, timeframe, None, dataset.end, grant=dataset.grant)
-        if not candles:
-            raise ValueError(f"Kein Euro-Kurs {fx_market} gespeichert")
-        fx = FxSeries(candles, timeframe, exchange=exchange, market=fx_market, fee=fx_fee)
-        fx.require_coverage(dataset.start, dataset.end)       # wirft, wenn der Kurs den Zeitraum nicht deckt
+        try:
+            candles = store.load(exchange, fx_market, timeframe, None, dataset.end, grant=dataset.grant)
+            if not candles:
+                raise ValueError(f"Kein Euro-Kurs {fx_market} gespeichert")
+            fx = FxSeries(candles, timeframe, exchange=exchange, market=fx_market, fee=fx_fee)
+            fx.require_coverage(dataset.start, dataset.end)       # wirft, wenn der Kurs den Zeitraum nicht deckt
+        except ValueError as exc:
+            guard.release(dataset.grant, f"Euro-Kurs nicht brauchbar: {exc}")
+            raise
         kwargs["fx"] = fx
     # Verbraucht wird erst jetzt: Kerzen und Euro-Kurs sind geladen und geprueft, die Auswertung findet statt.
     guard.claim(probe.name, probe.variant_key)

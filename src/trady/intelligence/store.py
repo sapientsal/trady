@@ -26,10 +26,15 @@ class CandleStore:
         self.full_access = full_access
 
     def _check_lock(self, exchange: str, market: str, timeframe: str, end: int | None, grant: HoldoutGrant | None) -> None:
-        if self.full_access is not None or isinstance(grant, HoldoutGrant):
+        if self.full_access is not None:
             return
         limit = locked_from(self.conn)
         detail = f"{exchange} {market} {timeframe} bis {end}"
+        if isinstance(grant, HoldoutGrant):
+            if grant.covers(exchange, market):
+                return
+            log_access(self.conn, "research", False, f"{detail}: Freigabe {grant.access_id} gilt nicht fuer diesen Markt")
+            raise HoldoutError(f"Die Freigabe gilt nicht fuer {exchange} {market}.")
         if limit is None:
             log_access(self.conn, "research", False, f"{detail}: Grenze noch nicht festgeschrieben")
             raise HoldoutError("Die Grenze des unberuehrten Datensatzes ist noch nicht festgeschrieben. "

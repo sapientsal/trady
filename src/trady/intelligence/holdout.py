@@ -13,6 +13,8 @@
 
 from __future__ import annotations
 
+import json
+
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
@@ -54,6 +56,13 @@ class HoldoutGrant:
     set_id: int
     purpose: str
     access_id: int
+    exchange: str = ""
+    markets: frozenset[str] = frozenset()
+    strategy: str = ""
+
+    def covers(self, exchange: str, market: str) -> bool:
+        """Eine Freigabe gilt nur fuer die Boerse und die Maerkte ihres Anlasses."""
+        return exchange == self.exchange and market in self.markets
 
 
 def locked_from(conn: Connection) -> int | None:
@@ -165,11 +174,25 @@ class HoldoutGuard:
                              current.id)
         return current
 
-    def grant(self, purpose: str, detail: str, *, strategy: str | None = None, run_id: int | None = None) -> HoldoutGrant:
+    def _pending(self, strategy: str, set_id: int) -> bool:
+        """Gibt es fuer diese Strategie eine Freigabe, die weder verbraucht noch zurueckgegeben wurde?"""
+        prefix = f"[{self.base_name(strategy)}] "
+        granted, released = (self.conn.execute(
+            "SELECT COUNT(*) FROM holdout_access_log WHERE set_id = ? AND purpose = ? AND allowed"
+            " AND left(detail, length(?)) = ?", (set_id, purpose, prefix, prefix)).fetchone()[0]
+            for purpose in ("exam", "exam_released"))
+        return granted > released
+
+    def grant(self, purpose: str, detail: str, *, strategy: str | None = None, run_id: int | None = None,
+              exchange: str | None = None, markets: list[str] | None = None) -> HoldoutGrant:
         """Stellt eine Freigabe aus und protokolliert den Zugriff. Nur fuer Abschlusspruefung und deren Wiederholung.
 
-        Eine Freigabe ist an ihren Anlass gebunden: ``exam`` braucht eine Strategie, die ihre Pruefung noch nicht
-        verbraucht hat, ``rerun`` einen gespeicherten Pruefungslauf. Ohne Anlass gibt es keinen Zugriff.
+        Eine Freigabe ist an ihren Anlass gebunden und gilt nur fuer dessen Boerse und Maerkte:
+
+        * ``exam`` braucht eine Strategie, die ihre Pruefung noch nicht verbraucht hat. Je Strategie gibt es nur EINE
+          offene Freigabe: sie endet mit ``claim`` (Pruefung verbraucht) oder ``release`` (Daten haben die Pruefung
+          nicht bestanden, mit Grund im Protokoll). Wer die Daten laedt und beides unterlaesst, bekommt keine zweite.
+        * ``rerun`` braucht einen gespeicherten Pruefungslauf und gilt fuer genau dessen Maerkte.
         """
         if purpose not in ("exam", "rerun"):
             raise self._deny(purpose, detail, f"Zweck {purpose!r} bekommt keinen Zugriff auf den unberuehrten Datensatz")
@@ -180,14 +203,31 @@ class HoldoutGuard:
             if not strategy:
                 raise self._deny(purpose, detail, "Freigabe fuer eine Pruefung braucht die Strategie")
             self.check_available(strategy)
+            if self._pending(strategy, current.id):
+                raise self._deny(purpose, detail, f"Fuer Strategie {self.base_name(strategy)!r} ist bereits eine Freigabe "
+                                 "offen, die weder verbraucht noch zurueckgegeben wurde. Keine zweite.", current.id)
+            scope = frozenset(markets or ())
+            detail = f"[{self.base_name(strategy)}] {detail}"
         else:
             row = None if run_id is None else self.conn.execute(
-                "SELECT 1 FROM backtest_runs WHERE id = ? AND segment = 'holdout' AND rerun_of IS NULL", (run_id,)).fetchone()
+                "SELECT exchange, markets_json, spec_json FROM backtest_runs WHERE id = ? AND segment = 'holdout'"
+                " AND rerun_of IS NULL", (run_id,)).fetchone()
             if row is None:
                 raise self._deny(purpose, detail, "Freigabe fuer eine Wiederholung braucht einen gespeicherten Pruefungslauf",
                                  current.id)
+            exchange, scope = row[0], set(json.loads(row[1]))
+            fx = json.loads(row[2]).get("fx") or {}
+            if fx.get("dataset_id") is not None:           # der Euro-Kurs des Laufs gehoert dazu
+                scope.add(self.conn.execute("SELECT market FROM datasets WHERE id = ?", (fx["dataset_id"],)).fetchone()[0])
+            scope = frozenset(scope)
         access_id = log_access(self.conn, purpose, True, detail, current.id)
-        return HoldoutGrant(current.id, purpose, access_id)
+        return HoldoutGrant(current.id, purpose, access_id, exchange or "", scope, self.base_name(strategy) if strategy else "")
+
+    def release(self, grant: HoldoutGrant, reason: str) -> None:
+        """Gibt eine Pruefungs-Freigabe zurueck, weil die Auswertung nicht stattfinden konnte. Steht im Protokoll."""
+        if grant.purpose != "exam" or not grant.strategy:
+            raise ValueError("Nur die Freigabe einer Abschlusspruefung laesst sich zurueckgeben")
+        log_access(self.conn, "exam_released", True, f"[{grant.strategy}] Freigabe {grant.access_id}: {reason}", grant.set_id)
 
     def claim(self, strategy: str, variant_key: str, note: str = "") -> tuple[int, int]:
         """Verbraucht den unberuehrten Datensatz fuer diese Strategie. Geht nur einmal."""

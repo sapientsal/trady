@@ -77,11 +77,14 @@ def load_dataset(
     max_gap_bars: int = 3,
     quality_kwargs: dict | None = None,
     claim: bool = True,
+    also: list[str] | None = None,
 ) -> Dataset:
     """Laedt geprueften Datensatz. ``segment='holdout'`` verbraucht den unberuehrten Datensatz.
 
     ``warmup_bars``: so viele Kerzen VOR dem unberuehrten Abschnitt werden mitgeladen,
     damit Indikatoren Vorlauf haben. Gemessen wird erst ab der Grenze.
+    ``claim=False``: der Aufrufer verbraucht (``guard.claim``) oder gibt zurueck (``guard.release``) selbst; bis dahin
+    bekommt die Strategie keine zweite Freigabe. ``also``: weitere Maerkte, fuer die die Freigabe gilt (Euro-Kurs).
     """
     if segment not in ("dev", "holdout"):
         raise ValueError("segment muss 'dev' oder 'holdout' sein")
@@ -105,7 +108,8 @@ def load_dataset(
         if not strategy or not variant_key:
             raise HoldoutError("Der unberuehrte Datensatz braucht Strategie und Variante (wird protokolliert)")
         # schon verbraucht: gar nicht erst laden (die Freigabe prueft das, die Ablehnung wird protokolliert)
-        grant = guard.grant("exam", f"{strategy} [{variant_key}] {exchange} {','.join(markets)} {timeframe}", strategy=strategy)
+        grant = guard.grant("exam", f"{strategy} [{variant_key}] {exchange} {','.join(markets)} {timeframe}", strategy=strategy,
+                            exchange=exchange, markets=[*markets, *(also or [])])
         lo, hi = h_start - warmup_bars * step, h_end
     else:
         grant = None
@@ -131,6 +135,9 @@ def load_dataset(
                 usable = big[-1][1] + step
                 hint = (f"\nLetzte zu lange Handelspause endet {iso(usable)}. Ab dort sind die Daten durchgehend "
                         f"nutzbar (Startdatum angeben).")
+            if grant is not None:
+                # Die Auswertung findet nicht statt: der einmalige Versuch bleibt erhalten, mit Grund im Protokoll
+                guard.release(grant, f"Datenpruefung {market} nicht bestanden")
             raise DataQualityError(f"Datenpruefung fehlgeschlagen, kein Backtest:\n{rep.summary()}{hint}")
         data[market], reports[market], filled[market] = candles, rep, n_filled
     if segment == "holdout" and claim:

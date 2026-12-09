@@ -65,16 +65,25 @@ def _connect(args, cfg: Config):
     return db.connect()
 
 
-def _source(cfg: Config, synthetic: bool, start: int, end: int):
+def _source(cfg: Config, synthetic: bool, start: int, end: int, conn=None):
     if synthetic:
         return SyntheticSource(start=start, end=end)
-    return _market_data(cfg.require("general.exchange"))
+    return _market_data(cfg.require("general.exchange"), conn)
 
 
-def _market_data(exchange: str):
-    """Oeffentliche Marktdaten. Bitvavo ueber den eigenen, gegen die Doku gebauten Client, andere ueber ccxt."""
+BAN_KEY = "bitvavo:banned_until"
+
+
+def _market_data(exchange: str, conn=None):
+    """Oeffentliche Marktdaten. Bitvavo ueber den eigenen, gegen die Doku gebauten Client, andere ueber ccxt.
+
+    Mit Datenbank merkt sich der Client eine Sperre der Boerse (429) fuer alle Prozesse und ueber Neustarts hinweg."""
     if exchange == "bitvavo":
-        return BitvavoPublic()
+        client = BitvavoPublic()
+        if conn is not None:
+            client._load_ban = lambda: float(db.kv_get(conn, BAN_KEY, "0"))
+            client._save_ban = lambda until: db.kv_set(conn, BAN_KEY, repr(until))
+        return client
     return CcxtSource(exchange)
 
 
@@ -123,7 +132,7 @@ def cmd_download(args, cfg: Config) -> int:
         step = timeframe_ms(timeframe)
         end = (_now_ms() // step) * step          # nur abgeschlossene Kerzen
         start = end - int(years * MS_PER_YEAR) // step * step
-        source = _source(cfg, args.synthetic, start, end)
+        source = _source(cfg, args.synthetic, start, end, conn)
         markets = [m for q in quotes for m in _markets(cfg, q)]
         if "USDC" in quotes:
             markets.append("USDC/EUR")            # Euro-Kurs der Quote-Waehrung
@@ -318,7 +327,7 @@ def cmd_record_spread(args, cfg: Config) -> int:
     """Spread und Tiefe aufzeichnen. Mit --forever als Dauerdienst (Bauplan J: dauerhaft aufzeichnen)."""
     conn = _connect(args, cfg)
     exchange = cfg.require("general.exchange")
-    source = BitvavoPublic() if exchange == "bitvavo" else CcxtOrderBook(exchange)
+    source = _market_data(exchange, conn) if exchange == "bitvavo" else CcxtOrderBook(exchange)
     markets = [m for q in cfg.require("general.quote_candidates") for m in _markets(cfg, q)]
     deadline = time.time() + args.minutes * 60
     failing: set[str] = set()
@@ -377,7 +386,7 @@ def cmd_paper(args, cfg: Config) -> int:
         prices = LastClosePrices(CandleStore(conn, full_access="trading"), source.name)
         print("TESTDATEN: Zufallskurse, keine echten Maerkte.")
     else:
-        source = _market_data(cfg.require("general.exchange"))
+        source = _market_data(cfg.require("general.exchange"), conn)
         # Bitvavo: eigener Client fuer Kerzen UND Kurse (Decimal, ein Zaehler fuers Anfragelimit)
         prices = source if isinstance(source, BitvavoPublic) else CcxtPrices(source._client)
     url = os.environ.get("HEALTHCHECK_URL")
