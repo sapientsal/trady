@@ -117,3 +117,14 @@ unter `[risk]` und sind unten im Etappenbericht als offene Frage an dich aufgef�
 | 69 | Bei der Notabschaltung werden offene Orders storniert und alle Positionen sofort verkauft. Strategien rechnen weiter mit, handeln aber nicht | So stimmt ihr Zustand, wenn ein Mensch den Betrieb wieder freigibt |
 | 70 | Fehler in Agenten oder Benachrichtigungen werden protokolliert und ändern nichts am Handel | Schattenmodus: Agenten können nichts auslösen und nichts verhindern |
 | 71 | Tagebuch-Eintrag entsteht beim vollständigen Schließen einer Position und ist danach unveränderbar | Ein Trade ist erst fertig, wenn er zu ist. Das Tagebuch ist die Grundlage für den Lernkreislauf |
+
+## Modul 9: Betriebssicherungen
+
+| # | Entscheidung | Warum |
+|---|---|---|
+| 72 | Jede Meldung wird zuerst in der Datenbank gespeichert, dann per Telegram verschickt. Ohne Token läuft alles weiter, nur ohne Versand | Nichts geht verloren, wenn Telegram ausfällt. Bis du den Token lieferst, stehen die Meldungen im Dashboard |
+| 73 | Telegram-Befehle (`/stop`, `/status`) werden nur aus dem eingestellten Chat angenommen. Fremde Chats werden verworfen und protokolliert | Sonst könnte jeder, der den Bot findet, die Notabschaltung auslösen |
+| 74 | Lebenszeichen doppelt: eigener Wächter-Prozess (`trady watchdog`) plus optionaler Ping an einen externen Dienst (`HEALTHCHECK_URL`) | Fällt der ganze Server aus, kann nur ein Dienst von außen Alarm schlagen |
+| 75 | Der Wächter meldet einmal beim Ausfall und einmal bei der Rückkehr | Kein Alarm im Minutentakt |
+| 76 | Marktphasen-Filter und Volatilitätsfilter sind Hüllen um eine Strategie und zählen als eigene Variante | Ein Filter ist eine Änderung an der Strategie und muss dieselbe Prüfung bestehen. Im Chaos handelt nichts |
+| 77 | Ein zentraler Begrenzer (Token-Bucket) sitzt vor allen Anfragen an die Börse | Robustheit 3 |

@@ -201,6 +201,15 @@ CREATE TABLE IF NOT EXISTS paper_balances (
     PRIMARY KEY (account_id, asset)
 );
 
+CREATE TABLE IF NOT EXISTS notifications (
+    id INTEGER PRIMARY KEY,
+    ts INTEGER NOT NULL,
+    kind TEXT NOT NULL,            -- trade | fehler | stopp | alarm | bericht | info
+    text TEXT NOT NULL,
+    delivered INTEGER NOT NULL,    -- 1 = per Telegram zugestellt
+    error TEXT
+);
+
 CREATE TABLE IF NOT EXISTS kv (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL,
