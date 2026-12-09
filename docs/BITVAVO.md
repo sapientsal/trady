@@ -68,4 +68,29 @@ Folge für die USDC-Märkte: Mit der 8-Stunden-Grenze beginnt die nutzbare Stund
 
 - Gebühren (Bauplan J: Euro 0,15/0,25 %, USDC 0,05/0,05 %, Tausch USDC/EUR 0,10 %): nicht von hier aus prüfbar.
   Der Nutzer hat sie am 09.12.2026 an der offiziellen Gebührenseite geprüft; sie gelten als Kostenmodell.
-- Alles zu Orders (Typen, eigene Order-ID, Stops). Kommt mit dem Order State Manager.
+
+## Orders (Doku gelesen am 09.12.2026, für den Order State Manager)
+
+Quellen: `docs.bitvavo.com/docs/rest-api/create-order/`, `get-order/`, `cancel-order/`, `get-open-orders/`,
+`get-orders/`, `get-account-balance/`, `get-markets/`, `get-asset-data/`, `docs/order-lifecycle/`,
+`docs/rate-limits/`, `docs/errors/`. Die Anbindung selbst bleibt gesperrt, bis ein Lese-Test mit Schlüssel
+gelaufen ist (offener Punkt 3).
+
+| Thema | Fakt | Folge im Bot |
+|---|---|---|
+| `POST /order` | Pflicht: `market`, `side`, `orderType`, `operatorId` (Ganzzahl). Typen: market, limit, stopLoss, stopLossLimit, takeProfit, takeProfitLimit. Market braucht `amount` oder `amountQuote` (nicht beides, Fehler 236). Stops: `triggerAmount`, `triggerType=price`, `triggerReference` (lastTrade, bestBid, bestAsk, midPrice). Gewicht 1 | simulierte Börse prüft dieselben Pflichtfelder |
+| `clientOrderId` | UUID, „eindeutig unter den offenen Orders“; doppelt: Fehler 220 | eigene Order-ID ist eine UUID, aus dem Anlass abgeleitet (uuid5) |
+| Zustände | `new`, `awaitingTrigger`, `partiallyFilled` (aktiv); `filled`, `canceled`, `expired` (fertig). Kein Zustand „abgelehnt“: eine Ablehnung ist eine Fehlerantwort | Zustand „abgelehnt“ entsteht im Bot aus der Fehlerantwort |
+| `GET /order` | nach `orderId` oder `clientOrderId` (bei beiden gilt `clientOrderId`), mit `fills`; Gewicht 1. Nicht gesagt: wie lange abgeschlossene Orders abfragbar sind | nach Timeout mit eigener ID nachfragen |
+| `DELETE /order` | Antwort nur `orderId`, `clientOrderId`, `operatorId`, kein Zustand; Gewicht 1 | nach dem Stornieren den Zustand abfragen |
+| `GET /ordersOpen` | Gewicht 5 mit `market`, 100 ohne | nur je Markt abfragen |
+| `GET /orders` | abgeschlossene Orders, Gewicht 5 | |
+| Ausführungen (`fills`) | `id`, `timestamp`, `amount`, `price`, `taker`, `settled`; `fee` und `feeCurrency` fehlen, solange `settled` falsch ist | Gebühr erst verbuchen, wenn abgerechnet |
+| `GET /trades` (Konto) | laut Spezifikation nur die letzten 24 Stunden, Gewicht 5 (Seite nicht gefunden, nur aus der Spezifikation) | Abgleich stützt sich auf `GET /order` je Order, nicht auf die Handelshistorie |
+| `GET /balance` | `symbol`, `available`, `inOrder`; Gewicht 5 | Bestand = available + inOrder |
+| Ratenlimit | 1000 Punkte je Minute je Schlüssel; darüber HTTP 429, Fehler 105, Sperre 1 Minute | Zähler mit Reserve |
+| Zeitüberschreitung | Fehler 109: „kann ausgeführt sein oder nicht“, vor einer Wiederholung Zustand prüfen | Zustand „unbekannt“, Nachfrage mit eigener ID |
+| Andere 5xx | 101, 107, 108, 111, 419, 400 | Börse gestört: Pause, Alarm |
+| Marktstatus | `GET /markets` Feld `status`: trading, halted, auction, auctionMatching, cancelOnly | Börsen-Wächter |
+| Auszahlungen | `GET /assets` Feld `withdrawalStatus`: OK, MAINTENANCE, DELISTED | Börsen-Wächter |
+| Obergrenze | höchstens 100 offene Orders je Markt (Fehler 235) | |

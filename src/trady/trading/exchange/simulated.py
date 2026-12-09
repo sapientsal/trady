@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import itertools
 import time
+import uuid
 from collections import deque
 from dataclasses import dataclass, replace
 from decimal import Decimal
@@ -30,7 +31,7 @@ from trady.core.models import Side
 from trady.core.money import ONE, ZERO, dec
 from trady.trading.exchange.base import MarketInfo
 from trady.trading.exchange.venue import (
-    AWAITING_TRIGGER, CANCELED, FILLED, LIMIT, MARKET, NEW, PARTIAL, REJECTED, STOP_LOSS, VenueFill, VenueOrder,
+    AWAITING_TRIGGER, CANCELED, FILLED, LIMIT, MARKET, NEW, PARTIAL, STOP_LOSS, VenueFill, VenueOrder,
     VenueRateLimited, VenueRejected, VenueStatus, VenueTimeout, VenueUnavailable)
 
 # Gewichtspunkte je Anfrage. Offene Orders je Markt 5 steht im Bauplan (J); die uebrigen Werte sind vorlaeufig
@@ -146,10 +147,12 @@ class SimulatedExchange:
         fault = self._enter("place", market)
         if not isinstance(operator_id, int) or isinstance(operator_id, bool) or operator_id <= 0:
             raise VenueRejected("operatorId fehlt oder ist keine positive Zahl")
-        if not client_order_id:
-            raise VenueRejected("clientOrderId fehlt")
+        try:
+            uuid.UUID(client_order_id)
+        except (ValueError, TypeError, AttributeError):
+            raise VenueRejected(f"clientOrderId {client_order_id!r} ist keine UUID") from None
         if client_order_id in self._orders:
-            raise VenueRejected(f"clientOrderId {client_order_id} ist schon vergeben")
+            raise VenueRejected(f"clientOrderId {client_order_id} ist schon vergeben (Fehler 220)")
         if self.halted:
             raise VenueRejected(f"{market}: Handel gestoppt")
         if order_type not in (MARKET, LIMIT, STOP_LOSS):
@@ -204,19 +207,17 @@ class SimulatedExchange:
         rec = self._orders.get(client_order_id)
         return None if rec is None or rec.order.market != market else self._view(rec)
 
-    def cancel(self, market: str, client_order_id: str, *, operator_id: int) -> VenueOrder:
+    def cancel(self, market: str, client_order_id: str, *, operator_id: int) -> None:
         fault = self._enter("cancel", market)
         if not isinstance(operator_id, int) or isinstance(operator_id, bool) or operator_id <= 0:
             raise VenueRejected("operatorId fehlt oder ist keine positive Zahl")
         rec = self._orders.get(client_order_id)
-        if rec is None or rec.order.market != market:
-            raise VenueRejected(f"Order {client_order_id} nicht gefunden")
-        if rec.order.open:
-            rec.order = replace(rec.order, status=CANCELED)
-            rec.quote_reserved = rec.base_reserved = ZERO
+        if rec is None or rec.order.market != market or not rec.order.open:
+            raise VenueRejected(f"Order {client_order_id} gibt es nicht oder sie ist nicht mehr aktiv (Fehler 240)")
+        rec.order = replace(rec.order, status=CANCELED)
+        rec.quote_reserved = rec.base_reserved = ZERO
         if fault == "timeout_done":
             raise VenueTimeout("Zeitueberschreitung (Stornierung ausgefuehrt, Antwort verloren)")
-        return self._view(rec)
 
     def open_orders(self, market: str) -> list[VenueOrder]:
         self._enter("open_orders", market)

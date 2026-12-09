@@ -20,16 +20,18 @@ from trady.core.money import ZERO, dec
 from trady.trading.exchange.base import ExecutionError, MarketInfo
 
 # Zustaende einer Order laut Boerse (Teilmenge der Bitvavo-Zustaende, die der Bot unterscheiden muss)
-NEW, PARTIAL, FILLED, CANCELED, REJECTED, AWAITING_TRIGGER = (
-    "new", "partiallyFilled", "filled", "canceled", "rejected", "awaitingTrigger")
+# (Bitvavo-Doku, docs/BITVAVO.md). Einen Zustand "abgelehnt" gibt es an der Boerse nicht: eine Ablehnung ist
+# eine Fehlerantwort (VenueRejected).
+NEW, PARTIAL, FILLED, CANCELED, EXPIRED, AWAITING_TRIGGER = (
+    "new", "partiallyFilled", "filled", "canceled", "expired", "awaitingTrigger")
 OPEN_STATES = frozenset({NEW, PARTIAL, AWAITING_TRIGGER})
-FINAL_STATES = frozenset({FILLED, CANCELED, REJECTED})
+FINAL_STATES = frozenset({FILLED, CANCELED, EXPIRED})
 
 MARKET, LIMIT, STOP_LOSS = "market", "limit", "stopLoss"
 
 
 class VenueTimeout(ExecutionError):
-    """Keine Antwort in der Zeit. Ob die Boerse die Anfrage ausgefuehrt hat, ist UNBEKANNT."""
+    """Keine Antwort in der Zeit (Bitvavo Fehler 109). Ob die Boerse die Anfrage ausgefuehrt hat, ist UNBEKANNT."""
 
 
 class VenueUnavailable(ExecutionError):
@@ -52,18 +54,19 @@ class VenueFill:
     side: Side
     qty: Decimal
     price: Decimal
-    fee: Decimal
-    fee_currency: str
+    fee: Decimal | None              # None, solange die Ausfuehrung nicht abgerechnet ist (Bitvavo: settled=false)
+    fee_currency: str | None
     ts: int
 
     def __post_init__(self) -> None:
         for name in ("qty", "price", "fee"):
-            object.__setattr__(self, name, dec(getattr(self, name)))
+            if getattr(self, name) is not None:
+                object.__setattr__(self, name, dec(getattr(self, name)))
 
 
 @dataclass(frozen=True)
 class VenueOrder:
-    client_order_id: str
+    client_order_id: str              # UUID
     exchange_order_id: str
     market: str
     side: Side
@@ -97,7 +100,8 @@ class Venue(Protocol):
     def get_order(self, market: str, client_order_id: str) -> VenueOrder | None:
         """Order nach eigener ID. ``None``: die Boerse kennt sie nicht (nie angekommen)."""
 
-    def cancel(self, market: str, client_order_id: str, *, operator_id: int) -> VenueOrder: ...
+    def cancel(self, market: str, client_order_id: str, *, operator_id: int) -> None:
+        """Storniert. Die Antwort nennt keinen Zustand (Bitvavo): danach mit ``get_order`` nachsehen."""
 
     def open_orders(self, market: str) -> list[VenueOrder]: ...
 
