@@ -418,3 +418,19 @@ wo B nichts Genaueres sagt:
 - **Stablecoin-Wächter:** unbekannter USDC-Kurs zählt wie eine Abweichung (keine Einstiege auf USDC-Märkten).
 - **Ungenutztes USDC:** Grenze ist der Day-Trading-Topf laut Portfolio Manager (derzeit 0).
 - Ausstiege werden nie blockiert.
+
+## 232. Portfolio Manager (Phase 3, Bauplan C) und Migration 0008
+
+- `trading/portfolio.py` entscheidet je Takt über alle Wünsche der Strategien und ruft für jeden Einstieg den
+  Risk Manager auf; bereits freigegebene Einstiege desselben Takts zählen für die nächsten mit.
+- Rangfolge aus `[portfolio] ranking`; eine Strategie, die dort fehlt, handelt nicht.
+- **Gegensignale (Auslegung):** Will eine Strategie einen Coin kaufen, während eine andere ihn im selben Takt
+  verkauft, entfällt der Einstieg. Der Ausstieg läuft, weil Ausstiege nie blockiert werden.
+- Topf-Anteile `[portfolio.pot_share]`: Swing 1, Day Trading 0 (Entscheidung vom 09.12.2026). Der Day-Topf in Euro
+  ist zugleich die Grenze für ungenutztes USDC.
+- Live handeln nur Approved (fester Betrag als Obergrenze je Strategie) und Champions (gleiches Risiko je Trade);
+  Paper-Strategien handeln wie Champions.
+- **Vorschläge, offen für deine Entscheidung:** Obergrenze je Coin 20 %, je Strategie 20 %, fester Betrag für
+  Approved 100 €.
+- Migration 0008: `portfolio_decisions`, `osm_orders`, `osm_events`, `osm_fills`, `stop_flags`, `flatten_runs`,
+  `flatten_steps`. Protokolle nur anfügbar.

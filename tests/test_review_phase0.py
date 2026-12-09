@@ -536,7 +536,7 @@ def critic_llm():
 IMMUTABLE = ["audit_log", "trades", "journal", "holdout_usage", "transactions", "transaction_lots", "risk_config_versions",
              "guard_events", "datasets", "backtest_runs", "holdout_sets", "holdout_access_log", "news_source_changes", "source_files",
              "strategy_versions", "strategy_status_log", "gate_runs", "gate_results", "exam_results", "critic_reports",
-             "critic_closures"]
+             "critic_closures", "portfolio_decisions", "osm_events", "osm_fills", "stop_flags", "flatten_steps"]
 
 
 def test_exactly_the_expected_tables_are_immutable(conn):
@@ -602,6 +602,18 @@ def test_immutable_tables_reject_update_delete_and_truncate_with_real_rows(conn,
                          net_return=0.02, passed=True, detail={})
     report = critic.review(conn, version.id, {"flags": ["x"]}, critic_llm())[0]
     critic.close_objection(conn, report.report_id, 0, actor="admin", reason="Test")
+    # Phase 3: Order-Weg und Notabschaltung
+    conn.execute("INSERT INTO portfolio_decisions (account_id, ts, mode, strategy, market, action, approved, reason)"
+                 " VALUES (1, 1, 'dev', 's', 'BTC/EUR', 'entry', TRUE, 'x')")
+    oid = conn.execute("INSERT INTO osm_orders (account_id, mode, client_order_id, strategy, market, side, order_type, purpose,"
+                       " state, created_ts, updated_ts) VALUES (1, 'dev', 'c1', 's', 'BTC/EUR', 'buy', 'market', 'entry',"
+                       " 'created', 1, 1) RETURNING id").fetchone()[0]
+    conn.execute("INSERT INTO osm_events (account_id, order_id, ts, to_state) VALUES (1, ?, 1, 'created')", (oid,))
+    conn.execute("INSERT INTO osm_fills (account_id, order_id, fill_id, ts, qty, price) VALUES (1, ?, 'f1', 1, 1, 1)", (oid,))
+    conn.execute("INSERT INTO stop_flags (account_id, ts, level, actor, reason) VALUES (1, 1, 'pause', 'admin', 'x')")
+    run = conn.execute("INSERT INTO flatten_runs (account_id, mode, started_ts, status, actor, reason)"
+                       " VALUES (1, 'dev', 1, 'running', 'admin', 'x') RETURNING id").fetchone()[0]
+    conn.execute("INSERT INTO flatten_steps (account_id, run_id, ts, step, ok) VALUES (1, ?, 1, 1, TRUE)", (run,))
     conn.commit()
     count = conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
     assert count >= 1

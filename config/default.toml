@@ -92,6 +92,18 @@ max_cost_share_of_risk = "0.15"   # Trade nur, wenn erwartete Kosten <= 15 % des
 usdc_peg_tolerance = "0.01"       # Stablecoin-Waechter: USDC weicht mehr als 1 % ab
 trading_capital_eur = "1000"      # Boersenlimit. Fuer echtes Geld legst du diesen Betrag selbst fest.
 
+# Portfolio Manager (Bauplan V1.1 final, C). Die drei Werte unten nennt der Bauplan nicht: VORSCHLAG,
+# deine Entscheidung steht aus (docs/PHASE3-PLAN.md). Sie gelten nur gegen die simulierte Boerse und im Paper-Betrieb.
+[portfolio]
+ranking = ["sma_trend", "breakout", "rsi_reversion"]   # feste Rangfolge bei konkurrierenden Signalen
+max_per_coin = "0.20"            # Vorschlag: gebundenes Kapital je Coin hoechstens 20 %
+max_per_strategy = "0.20"        # Vorschlag: gebundenes Kapital je Strategie hoechstens 20 %
+approved_amount_eur = "100"      # Vorschlag: fester Betrag fuer Approved (gilt erst ab Phase 6)
+
+[portfolio.pot_share]
+swing = "1"
+daytrading = "0"                 # Day Trading pausiert (Entscheidung des Nutzers vom 09.12.2026)
+
 # Alte Grenzen aus V1. Sie steuern nur noch den bisherigen Risk Manager im Paper-Betrieb
 # und entfallen, sobald der neue Order-Weg (Phase 3) die Grenzen oben durchsetzt.
 [risk]
