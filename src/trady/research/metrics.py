@@ -9,6 +9,7 @@ from dataclasses import asdict, dataclass, field
 from trady.research.engine import BacktestResult
 from trady.core.regimes import UNKNOWN
 from trady.core.models import MS_PER_YEAR, timeframe_ms
+from trady.research.stats import sortino, trade_stats
 
 
 @dataclass
@@ -28,6 +29,12 @@ class Metrics:
     years: float
     curve_r2: float              # Glaette der Gewinnkurve (1.0 = Gerade)
     by_phase: dict[str, dict[str, float]] = field(default_factory=dict)
+    sortino: float = 0.0
+    calmar: float = 0.0               # Jahresrendite / max Drawdown
+    profit_factor: float | None = None
+    expectancy: float | None = None   # Erwartungswert je Trade, Quote-Waehrung
+    avg_win: float | None = None
+    avg_loss: float | None = None
 
     def to_dict(self) -> dict:
         out = asdict(self)
@@ -92,4 +99,6 @@ def compute_metrics(res: BacktestResult, phases: dict[int, str] | None = None) -
         missed_limits=res.missed_limits, limit_fallbacks=res.limit_fallbacks, fees=res.fees,
         exposure=sum(res.invested) / len(res.invested) if res.invested else 0.0,
         years=years, curve_r2=curve_r2(values), by_phase=by_phase,
+        sortino=sortino(returns, bars_per_year), calmar=annual / max_dd if max_dd > 1e-12 else 0.0,
+        **trade_stats(res.trades),
     )

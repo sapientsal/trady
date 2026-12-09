@@ -12,7 +12,9 @@ from abc import ABC, abstractmethod
 from typing import Any, ClassVar
 
 from trady.core.models import Bar, Candle, OrderType, Signal
-from trady.core.money import ZERO
+from decimal import Decimal
+
+from trady.core.money import ONE, ZERO, dec
 
 
 class NotRepeatable(RuntimeError):
@@ -27,6 +29,16 @@ class Strategy(ABC):
     why: ClassVar[str] = ""
     #: Standardparameter. Bewusst wenige.
     default_params: ClassVar[dict[str, Any]] = {}
+    #: Steckbrief (V1.1 final, D): wer auf der Gegenseite Geld verliert und warum
+    counterparty: ClassVar[str] = ""
+    #: Abstand des Stops unter dem Einstand als Anteil (z. B. 0.10). Grundlage fuer die Positionsgroesse
+    #: (Risiko / Abstand zum Stop) und fuer den Stop an der Boerse. Nur die Messlatte hat keinen.
+    stop_loss: ClassVar[float | None] = None
+    #: Stand der Handelslogik. Wer die Regeln einer Strategie aendert, zaehlt hoch: das ist dann eine neue Version
+    #: mit eigener Abschlusspruefung. Reines Umbauen des Codes ohne neue Regeln aendert die Zahl nicht.
+    revision: ClassVar[int] = 1
+    #: True nur fuer die Messlatte (Kaufen und Halten): kein Stop, kein Kandidat fuer eine Freigabe
+    benchmark: ClassVar[bool] = False
     #: swing | daytrading
     area: ClassVar[str] = "swing"
 
@@ -88,10 +100,30 @@ class Strategy(ABC):
         return {"name": self.name, "markets": list(self.markets), "params": dict(self.params),
                 "order_type": self.order_type.value}
 
+    def stop_distance(self) -> Decimal | None:
+        """Abstand des Stops unter dem Einstand. Hat die Strategie einen Parameter ``stop``, gilt der."""
+        value = self.params.get("stop", self.stop_loss)
+        if value is None:
+            return None
+        value = dec(str(value))
+        if not ZERO < value < ONE:
+            raise ValueError(f"{self.name}: Stop-Abstand muss zwischen 0 und 1 liegen, ist {value}")
+        return value
+
     @classmethod
     def profile(cls) -> str:
         params = ", ".join(f"{k}={v}" for k, v in cls.default_params.items()) or "keine"
-        return f"{cls.name} ({cls.area})\n  Idee: {cls.idea}\n  Parameter: {params}\n  Warum: {cls.why}"
+        stop = cls.default_params.get("stop", cls.stop_loss)
+        stop_text = "keiner (Messlatte)" if stop is None else f"{float(stop):.1%} unter dem Einstand"
+        return (f"{cls.name} ({cls.area})\n  Idee: {cls.idea}\n  Parameter: {params}\n  Warum: {cls.why}\n"
+                f"  Gegenseite: {cls.counterparty or '-'}\n  Stop: {stop_text}")
+
+    @classmethod
+    def profile_dict(cls) -> dict[str, Any]:
+        """Steckbrief zum Speichern im Register."""
+        stop = cls.default_params.get("stop", cls.stop_loss)
+        return {"name": cls.name, "area": cls.area, "idea": cls.idea, "why": cls.why,
+                "counterparty": cls.counterparty, "stop": None if stop is None else str(stop)}
 
 
 class TargetTracker:
@@ -120,6 +152,11 @@ def register(cls: type[Strategy]) -> type[Strategy]:
         raise ValueError(f"Strategie {cls.name!r} ist bereits angemeldet")
     if not cls.idea or not cls.why:
         raise ValueError(f"Strategie {cls.name!r} braucht einen Steckbrief (idea, why)")
+    if not cls.benchmark:
+        if not cls.counterparty:
+            raise ValueError(f"Strategie {cls.name!r} braucht im Steckbrief die Gegenseite (wer verliert und warum)")
+        if cls.default_params.get("stop", cls.stop_loss) is None:
+            raise ValueError(f"Strategie {cls.name!r} braucht einen Stop-Abstand (stop_loss oder Parameter stop)")
     _REGISTRY[cls.name] = cls
     return cls
 

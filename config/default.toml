@@ -45,6 +45,28 @@ initial_capital_eur = 1000.0
 min_trades_swing = 30
 min_trades_daytrading = 100
 
+# Freigabekriterien Validation -> Challenger (Bauplan V1.1 final, F). Die Schwellen der zehn Punkte stehen im
+# Bauplan; hier stehen nur die Stellgroessen, die der Bauplan offen laesst (siehe DECISIONS.md).
+[gates]
+min_groups_swing = 30            # unabhaengige Trade-Gruppen
+min_groups_daytrading = 100
+min_phases = 2                   # "ueber mehrere Marktphasen": so viele Phasen ...
+min_groups_per_phase = 3         # ... mit jeweils mindestens so vielen Gruppen
+bootstrap_level = 0.90
+bootstrap_draws = 5000
+min_block_days_swing = 5
+dsr_challenger = 0.90
+dsr_approved = 0.95
+random_strategies = 1000
+random_percentile = 0.95
+similar_risk = 1.2               # "aehnliches Risiko": Drawdown hoechstens das 1,2-Fache der Messlatte
+similar_return = 0.9             # "aehnliche Rendite": mindestens 90 % der Messlatte
+clearly_lower_drawdown = 0.7     # "deutlich geringerer Drawdown": hoechstens 70 % der Messlatte
+param_shift = 0.2
+seed = 20261209
+exam_alpha = 0.05                # Irrtumsschwelle der Abschlusspruefung, wird durch die Zahl der Pruefungen geteilt
+paper_weeks_without_exam = 12
+
 [suspicion]
 max_annual_return = 0.30
 max_sharpe = 2.0

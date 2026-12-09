@@ -22,3 +22,25 @@ Keine offenen Vorschläge.
 
 Die Prüfung von Phase 0 (`REVIEW.md`, `REVIEW-NACHPRUEFUNG.md`) hat keine Änderung am Bauplan nötig
 gemacht. Was aus der Prüfung bewusst in spätere Phasen gehört, steht in `docs/OFFENE-PUNKTE.md`.
+
+## 09.12.2026: Vorschlag (nicht umgesetzt): Maßstab der Abschlussprüfung
+
+**Anlass.** Der Bauplan (F) verlangt „Abschlussprüfung bestanden“ und „Das Sicherheitsniveau wird durch die
+Zahl bisheriger Prüfungen geteilt“, nennt aber nicht, was „bestanden“ heißt.
+
+**Umgesetzt ist die wörtliche Lesart** (DECISIONS 218): bestanden, wenn die untere Grenze der Nettorendite im
+Block-Bootstrap zur Irrtumsschwelle 5 % / k über null liegt.
+
+**Erkenntnis (Rechnung).** Sechs Monate sind dafür sehr wenig Daten. Eine Strategie mit einer wahren Sharpe
+Ratio von 1,5 erreicht in einem halben Jahr im Mittel nur etwa 1,06 Standardfehler Abstand zur Null, nötig sind
+1,645. Sie besteht die erste Prüfung nur in etwa 28 % der Fälle, die fünfte (Schwelle 1 %) in etwa 10 %. Eine
+gute Swing-Strategie fiele also meist durch und wäre danach Retired.
+
+**Vorschlag zur Entscheidung durch den Nutzer** (eine der beiden Varianten, bis dahin gilt die strenge):
+1. Die Prüfung fragt, ob das Ergebnis dem Backtest widerspricht, statt ob es für sich allein signifikant ist:
+   bestanden, wenn die Nettorendite nach Kosten positiv ist UND nicht unter der unteren Grenze des
+   Bootstrap-Intervalls liegt, das der Walk-Forward für sechs Monate erwarten lässt (Schwelle geteilt durch k).
+2. Die strenge Lesart bleibt, aber durchgefallen heißt nur dann Retired, wenn die Nettorendite negativ ist.
+   Bei positiver, aber nicht signifikanter Rendite bleibt die Version Challenger mit mindestens 12 Wochen Paper.
+
+Bis zur ersten Prüfung vergeht ohnehin Zeit: Punkt 8 (gemessener Spread) ist vorher nicht erfüllbar.

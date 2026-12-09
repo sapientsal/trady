@@ -19,6 +19,11 @@ class MomentumRotation(Strategy):
         "wenn der ganze Markt faellt."
     )
     default_params = {"lookback": 30, "hold_bars": 7}
+    counterparty = (
+        "Wer den schwaecheren Coin haelt, weil er billig aussieht, oder den staerksten zu frueh verkauft. "
+        "Sie verlieren, solange Kapital weiter in den Gewinner der letzten Wochen fliesst."
+    )
+    stop_loss = 0.15
 
     def __init__(self, markets: list[str], **params) -> None:
         super().__init__(markets, **params)

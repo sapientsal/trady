@@ -53,19 +53,51 @@ def test_walkforward_and_final_exam_commands(env, capsys):
     out = capsys.readouterr().out
     assert "NUR UNGESEHENE DATEN" in out and "4 Parametersaetze" in out and "(nicht benutzt)" in out
 
-    exam = ["--synthetic", "final-exam", "sma_trend", "-p", "fast=10", "-p", "slow=30"]
+    # Register: Version aus dem Walk-Forward-Lauf anmelden, Pruefprogramm, Abschlusspruefung nur ueber die Version
+    conn = db.connect()
+    run_id = conn.execute("SELECT id FROM backtest_runs WHERE kind = 'walkforward' ORDER BY id DESC LIMIT 1").fetchone()[0]
+    assert cli.main(["register", str(run_id)]) == 0
+    assert "Version 1: sma_trend v1" in capsys.readouterr().out
+    assert cli.main(["versions"]) == 0
+    assert "research" in capsys.readouterr().out
+
+    exam = ["--synthetic", "final-exam", "1"]
     assert cli.main(exam) == 2                                  # ohne Bestaetigung passiert nichts
     assert "genau einmal" in capsys.readouterr().out
-    conn = db.connect()
+    assert cli.main(exam + ["--confirm-once"]) == 4             # ohne erfuelltes Pruefprogramm: abgelehnt, kein Absturz
+    assert "Punkte 1 bis 8" in capsys.readouterr().err
     assert conn.execute("SELECT COUNT(*) FROM holdout_usage").fetchone()[0] == 0
 
-    assert cli.main(exam + ["--confirm-once"]) == 0
+    assert cli.main(["--synthetic", "validate", "1", "--train-days", "300", "--test-days", "90"]) == 1
     out = capsys.readouterr().out
-    assert "ABSCHLUSSPRUEFUNG" in out and "JETZT VERBRAUCHT" in out
-    assert cli.main(exam + ["--confirm-once"]) == 4                        # zweiter Versuch: abgelehnt, kein Absturz
-    assert "ABGELEHNT" in capsys.readouterr().err and "bereits verbraucht" not in out
-    assert conn.execute("SELECT COUNT(*) FROM holdout_usage").fetchone()[0] == 1
-    assert conn.execute("SELECT allowed FROM holdout_access_log ORDER BY id DESC LIMIT 1").fetchone()[0] is False
+    assert "FREIGABE-PRUEFPROGRAMM" in out and "bleibt in Validation" in out
+    assert " 8. Validierung auf dem Handelsmarkt: NICHT ERFUELLT" in out         # Testdaten sind kein Handelsmarkt
+    assert "10. Critic ohne offenen Einwand: NICHT ERFUELLT" in out               # kein Schluessel: Critic laeuft nicht
+    assert cli.main(["versions"]) == 0
+    assert "validation" in capsys.readouterr().out
+    assert cli.main(exam + ["--confirm-once"]) == 4
+    assert conn.execute("SELECT COUNT(*) FROM holdout_usage").fetchone()[0] == 0
+    assert cli.main(["--synthetic", "validate", "1", "--refresh"]) == 1
+    capsys.readouterr()
+
+    # Status: Challenger nicht ohne bestandenes Pruefprogramm, approved nie ohne dich
+    assert cli.main(["status-set", "1", "challenger", "--reason", "bitte"]) == 4
+    assert "ALLE zehn" in capsys.readouterr().err
+    assert cli.main(["status-set", "1", "retired", "--reason", "Test beendet", "--actor", "admin"]) == 0
+    assert "retired" in capsys.readouterr().out
+    assert cli.main(["--synthetic", "validate", "1", "--train-days", "300", "--test-days", "90"]) == 4
+
+    # Critic: Bericht ansehen, schliessen nur als admin mit Grund
+    assert cli.main(["critic", "1"]) == 0
+    out = capsys.readouterr().out
+    assert "NICHT GELAUFEN" in out and "(rules)" in out
+
+
+def test_cost_check_command(env, capsys):
+    assert cli.main(["cost-check", "--area", "daytrading"]) == 0
+    out = capsys.readouterr().out
+    assert "EUR, angenommener Spread" in out and "USDC, doppelter Spread" in out and "sma_trend" not in out
+    assert "Kleinster Stop-Abstand, mit dem die Regel erfuellt ist: 3.74%  2.72%  1.70%" in out
 
 
 def test_paper_loop_status_kill_and_resume(env, capsys):

@@ -13,6 +13,7 @@ class BuyAndHold(Strategy):
     idea = "Einmal kaufen (bei mehreren Coins zu gleichen Teilen) und halten."
     why = "Das ist die Messlatte. Eine Strategie, die das nach Kosten nicht schlaegt, ist wertlos."
     default_params = {}
+    benchmark = True
 
     @property
     def warmup(self) -> int:

@@ -19,9 +19,11 @@ from trady.research.engine import BacktestResult, Fx, run_backtest
 from trady.research.experiments import count_variants, record_experiment, sharpe_hurdle
 from trady.research.metrics import Metrics, compute_metrics
 from trady.core.regimes import label_candles
-from trady.research.runner import LEVEL_NAMES, MIX, run_benchmarks
+from trady.research.runner import LEVEL_NAMES, MIX, STRATEGY_STOP, run_benchmarks
 from trady.research.runs import RunContext, record_run
 from trady.intelligence.frozen import source_level
+from decimal import Decimal
+
 from trady.core.money import ONE, ZERO, dec
 from trady.research.suspicion import suspicion_flags
 from trady.intelligence.dataset import Dataset
@@ -162,11 +164,17 @@ def walk_forward(
     suspicion: dict | None = None,
     wrap=None,
     ctx: RunContext | None = None,
+    protective_stop: Decimal | str | None = STRATEGY_STOP,
+    gap_bars: int = 0,
 ) -> WalkForwardResult:
     """``grid``: Liste von Parametersaetzen (hoechstens 12). Ohne Angabe: nur die Standardwerte.
 
     ``wrap``: optionale Huelle um jede Strategie (z. B. Volatilitaetsfilter).
+    ``gap_bars``: Luecke zwischen Entwicklungs- und Testabschnitt. Sie soll mindestens so lang sein wie die
+    laengste Haltedauer (Bauplan F), damit kein Trade aus dem Entwicklungsabschnitt in den Test hineinreicht.
     """
+    if gap_bars < 0:
+        raise ValueError("gap_bars darf nicht negativ sein")
     grid = grid or [{}]
     initial_capital = dec(initial_capital)
     if len(grid) > MAX_GRID:
@@ -190,9 +198,13 @@ def walk_forward(
         audit(conn, "walkforward_params_skipped", {"skipped": skipped})
     grid = valid
     probe = make(grid[0])
+    # Stop an der Boerse: aus dem Steckbrief der Strategie, je Parametersatz (ein Parameter ``stop`` gilt vor)
+    def stop_of(strategy: Strategy) -> Decimal | None:
+        return strategy.stop_distance() if protective_stop == STRATEGY_STOP else \
+            (None if protective_stop is None else dec(protective_stop))
     warmup = max(make(p).warmup for p in grid)
     times = sorted({c.ts for m in markets for c in dataset.candles[m]})
-    if len(times) < warmup + train_bars + test_bars:
+    if len(times) < warmup + train_bars + gap_bars + test_bars:
         raise ValueError("Zu wenig Daten fuer Walk-Forward mit diesen Abschnittslaengen")
 
     folds: list[Fold] = []
@@ -204,10 +216,10 @@ def walk_forward(
     fold_fx = fx.without_fee() if fx is not None else None
     capital = {k: dec(initial_capital) * keep for k in parts}
     i = warmup
-    while i + train_bars + test_bars <= len(times):
+    while i + train_bars + gap_bars + test_bars <= len(times):
         train_start, train_end = times[i], times[i + train_bars]
-        test_start = train_end
-        last = i + train_bars + test_bars
+        test_start = times[i + train_bars + gap_bars]
+        last = i + train_bars + gap_bars + test_bars
         test_end = times[last] if last < len(times) else times[-1] + step
 
         # 1) Einstellen: bester Parametersatz auf den Daten VOR dem Testabschnitt
@@ -215,7 +227,7 @@ def walk_forward(
         best_params, best_sharpe = grid[0], float("-inf")
         for params in grid:
             run = run_backtest(make(params), train_set, costs, initial_capital=initial_capital, fx=fx,
-                               eval_start=train_start)
+                               eval_start=train_start, protective_stop=stop_of(make(params)))
             sharpe = compute_metrics(run).sharpe
             if sharpe > best_sharpe:
                 best_params, best_sharpe = params, sharpe
@@ -223,15 +235,17 @@ def walk_forward(
         # 2) Testen auf dem ungesehenen Abschnitt. Vorlauf fuer Indikatoren kommt aus den Daten davor.
         #    Jeder Abschnitt beginnt in bar und endet in bar: der Ausstieg am Ende kostet Gebuehr und Spread.
         test_set = dataset.slice(test_start - warmup * step, test_end)
+        stop = stop_of(make(best_params))
         runs = {
             "main": run_backtest(make(best_params), test_set, costs, initial_capital=capital["main"], fx=fold_fx,
-                                 eval_start=test_start, liquidate_at_end=True),
+                                 eval_start=test_start, liquidate_at_end=True, protective_stop=stop),
             "worst": run_backtest(make(best_params), test_set, costs, initial_capital=capital["worst"], fx=fold_fx,
-                                  eval_start=test_start, order_mode="market_only", liquidate_at_end=True),
+                                  eval_start=test_start, order_mode="market_only", liquidate_at_end=True,
+                                  protective_stop=stop),
             "stress": run_backtest(make(best_params), test_set, costs.stressed(2.0), initial_capital=capital["stress"],
-                                   fx=fold_fx, eval_start=test_start, liquidate_at_end=True),
+                                   fx=fold_fx, eval_start=test_start, liquidate_at_end=True, protective_stop=stop),
             "spread": run_backtest(make(best_params), test_set, costs.double_spread(), initial_capital=capital["spread"],
-                                   fx=fold_fx, eval_start=test_start, liquidate_at_end=True),
+                                   fx=fold_fx, eval_start=test_start, liquidate_at_end=True, protective_stop=stop),
         }
         for key, run in runs.items():
             parts[key].append(run)
@@ -271,7 +285,8 @@ def walk_forward(
             record_experiment(conn, strategy=s.name, params=s.params, variant_key=s.variant_key,
                               kind="walkforward-train", data_from=folds[0].train_start, data_to=folds[-1].train_end,
                               metrics={}, flags=[])
-        digest = hashlib.sha1(json.dumps([grid, train_bars, test_bars], sort_keys=True).encode()).hexdigest()[:10]
+        digest = hashlib.sha1(json.dumps([grid, train_bars, test_bars] + ([gap_bars] if gap_bars else []),
+                                         sort_keys=True).encode()).hexdigest()[:10]
         record_experiment(conn, strategy=probe.name, params={"grid": grid},
                           variant_key=f"wf|{probe.name}|{digest}|{','.join(sorted(markets))}", kind="walkforward",
                           data_from=folds[0].test_start, data_to=folds[-1].test_end,
@@ -282,7 +297,10 @@ def walk_forward(
         run_id = record_run(conn, kind="walkforward", strategy=probe, dataset=dataset, costs=costs, fx=fx,
                             result=chained["main"], metrics=stored,
                             spec={"walkforward": {"grid": grid, "train_bars": train_bars, "test_bars": test_bars,
-                                                  "initial_capital": format(initial_capital, "f")}},
+                                                  "initial_capital": format(initial_capital, "f"),
+                                                  "gap_bars": gap_bars,
+                                                  "protective_stop": protective_stop if protective_stop in (None, STRATEGY_STOP)
+                                                  else format(dec(protective_stop), "f")}},
                             seeds={}, ctx=ctx)
         eligible, reason = conn.execute("SELECT eligible, ineligible_reason FROM backtest_runs WHERE id = ?", (run_id,)).fetchone()
 

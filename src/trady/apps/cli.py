@@ -31,6 +31,8 @@ from trady.core import db
 from trady.core.costs import ConstantFx, CostModel, FxSeries
 from trady.research.runner import evaluate_strategy, final_exam
 from trady.research.controls import run_engine_controls
+from trady.research import costrule, critic, registry
+from trady.research.gates import GateConfig, refresh_gates, run_exam, run_gates
 from trady.research.runs import RunContext, rerun
 from trady.research.walkforward import expand_grid, walk_forward
 from trady.core.config import Config, ConfigError, load_config
@@ -43,7 +45,7 @@ from trady.intelligence.store import CandleStore
 from trady.core.models import MS_PER_YEAR, iso, timeframe_ms
 from trady.core.strategies.base import all_strategies, get_strategy
 from trady.core.strategies.vol_filter import VolatilityFilter
-from trady.intelligence.agents.llm import daily_costs
+from trady.intelligence.agents.llm import AnthropicLLM, MeteredLLM, NoKeyLLM, daily_costs
 from trady.core import heartbeat
 from trady.core.notify import Notifier
 from trady.trading.risk import config as risk_config
@@ -228,26 +230,169 @@ def cmd_walkforward(args, cfg: Config) -> int:
     return 0
 
 
+def _version(conn, version_id: int) -> registry.Version:
+    return registry.get_version(conn, version_id)
+
+
+def _critic_llm(conn, cfg: Config):
+    """Sprachmodell fuer den Critic. Der Schluessel kommt nur aus der Umgebung; ohne ihn laeuft der Critic nicht."""
+    if not os.environ.get("ANTHROPIC_API_KEY"):
+        return NoKeyLLM()
+    llm = AnthropicLLM(cfg.require("agents.model"), effort=cfg.require("agents.effort"),
+                       input_price=cfg.require("agents.prices.input_per_mtok"),
+                       output_price=cfg.require("agents.prices.output_per_mtok"))
+    return MeteredLLM(conn, llm, "critic", max_cost_per_day=cfg.require("agents.max_cost_usd_per_day"))
+
+
+def _venue_market(cfg: Config, version: registry.Version) -> tuple[str, str]:
+    """(Boerse, Quote-Waehrung) des Marktes, auf dem eine Strategie dieses Bereichs spaeter handelt."""
+    return cfg.require("general.exchange"), cfg.require("venue.quotes")[version.area]
+
+
+def cmd_register(args, cfg: Config) -> int:
+    conn = db.connect()
+    v = registry.register_version(conn, args.run_id)
+    print(f"Version {v.id}: {v.label}, Status {registry.status(conn, v.id)}")
+    return 0
+
+
+def cmd_versions(args, cfg: Config) -> int:
+    conn = db.connect()
+    versions = registry.list_versions(conn, args.family)
+    if not versions:
+        print("Noch keine Version im Register. Anmelden: trady register <Lauf>")
+        return 0
+    for v in versions:
+        gate = registry.latest_gate_run(conn, v.id)
+        done = ""
+        if gate is not None:
+            n = conn.execute("SELECT COUNT(*) FROM gate_results WHERE gate_run_id = ? AND passed", (gate[0],)).fetchone()[0]
+            done = f", Pruefprogramm {gate[0]}: {n} von 10 erfuellt"
+        exam = registry.exam_of(conn, v.exam_key)
+        exam_text = "" if exam is None else f", Abschlusspruefung {'bestanden' if exam['passed'] else 'NICHT bestanden'}"
+        print(f"{v.id:>4}  {registry.status(conn, v.id):<12} {v.label}  {v.params}{done}{exam_text}")
+    return 0
+
+
+def cmd_validate(args, cfg: Config) -> int:
+    """Freigabe-Pruefprogramm mit den zehn Kriterien (Bauplan V1.1 final, F)."""
+    conn = _connect(args, cfg)
+    store, guard = CandleStore(conn), HoldoutGuard(conn, cfg.require("data.holdout_months"))
+    v = _version(conn, args.version)
+    if args.refresh:
+        report = refresh_gates(conn, v, guard, GateConfig.from_config(cfg))
+        print(report.render())
+        return 0 if report.passed else 1
+    quote = v.markets[0].split("/")[1]
+    args.timeframe = v.timeframe
+    data = load_dataset(store, v.exchange, v.markets, v.timeframe, guard, **_data_args(args, cfg))
+    fx = _fx(cfg, store, v.exchange, quote, v.timeframe, data.end)
+    venue_exchange, venue_quote = _venue_market(cfg, v)
+    venue = venue_costs = venue_fx = None
+    # Testdaten haben keinen Handelsmarkt: Punkt 8 bleibt dann offen
+    if v.exchange != "synthetic" and (v.exchange, quote) != (venue_exchange, venue_quote):
+        venue_markets = [f"{m.split('/')[0]}/{venue_quote}" for m in v.markets]
+        venue = load_dataset(store, venue_exchange, venue_markets, v.timeframe, guard,
+                             max_gap_bars=allowed_gap_bars(v.timeframe, cfg.require("data.max_no_trade_hours")),
+                             **({"start": _day(args.venue_start)} if args.venue_start else {}))
+        venue_costs = CostModel.from_config(cfg, venue_quote)
+        venue_fx = _fx(cfg, store, venue_exchange, venue_quote, v.timeframe, venue.end)
+    options: dict[str, list[Any]] = {}
+    for item in args.grid:
+        key, _, raw = item.partition("=")
+        options[key] = [_parse_params([f"{key}={x}"])[key] for x in raw.split(",")]
+    per_day = 86_400_000 // timeframe_ms(v.timeframe)
+    report = run_gates(conn, v, data, CostModel.from_config(cfg, quote), train_bars=args.train_days * per_day,
+                       test_bars=args.test_days * per_day, grid=expand_grid(options) if options else None, fx=fx,
+                       venue=venue, venue_costs=venue_costs, venue_fx=venue_fx, guard=guard,
+                       ctx=RunContext.from_config(cfg), llm=_critic_llm(conn, cfg), cfg=GateConfig.from_config(cfg),
+                       initial_capital=cfg.require("backtest.initial_capital_eur"))
+    print(report.render())
+    return 0 if report.passed else 1
+
+
+def _day(text: str) -> int:
+    return int(datetime.strptime(text, "%Y-%m-%d").replace(tzinfo=timezone.utc).timestamp() * 1000)
+
+
 def cmd_final_exam(args, cfg: Config) -> int:
-    conn, store, exchange, markets, cls, guard, common = _setup(args, cfg)
-    params = _parse_params(args.param)
+    """Abschlusspruefung einer Version auf dem unberuehrten Datensatz ihres Handelsmarktes. Je Version genau einmal."""
+    conn = _connect(args, cfg)
+    store, guard = CandleStore(conn), HoldoutGuard(conn, cfg.require("data.holdout_months"))
+    v = _version(conn, args.version)
     if not args.confirm_once:
-        print("Die Abschlusspruefung verbraucht den unberuehrten Datensatz fuer diese Strategie. Das geht genau einmal.\n"
-              "Wer danach die Strategie aendert, hat keinen ungesehenen Datensatz mehr.\n"
+        print("Die Abschlusspruefung verbraucht den unberuehrten Datensatz fuer diese Version. Das geht genau einmal.\n"
+              "Faellt die Version durch, ist sie Retired: keine Nachbesserung auf demselben Datensatz.\n"
               "Zum Ausfuehren --confirm-once angeben.")
         return 2
-    bounds = guard.boundary()
-    if bounds is None:
-        print("Noch keine Daten geladen. Erst 'trady download' und Walk-Forward ausfuehren.")
-        return 1
-    fx_market = None if args.quote == cfg.require("general.base_currency") else f"{args.quote}/EUR"
-    ev = final_exam(conn, store, guard, exchange, cls, markets, params, args.timeframe,
-                    CostModel.from_config(cfg, args.quote), fx_market=fx_market,
-                    fx_fee=cfg.require(f"fees.{args.quote}.conversion") if fx_market else 0,
-                    max_gap_bars=allowed_gap_bars(args.timeframe, cfg.require("data.max_no_trade_hours")), **common)
+    exchange, quote = _venue_market(cfg, v)
+    markets = [f"{m.split('/')[0]}/{quote}" for m in v.markets]
+    fx_market = None if quote == cfg.require("general.base_currency") else f"{quote}/EUR"
+    ev, outcome = run_exam(conn, store, guard, v, CostModel.from_config(cfg, quote), exchange=exchange, markets=markets,
+                           fx_market=fx_market, fx_fee=cfg.require(f"fees.{quote}.conversion") if fx_market else 0,
+                           max_gap_bars=allowed_gap_bars(v.timeframe, cfg.require("data.max_no_trade_hours")),
+                           ctx=RunContext.from_config(cfg), cfg=GateConfig.from_config(cfg),
+                           initial_capital=cfg.require("backtest.initial_capital_eur"))
     print("ABSCHLUSSPRUEFUNG auf dem unberuehrten Datensatz\n")
-    print(ev.render().replace("BESTANDEN (vorlaeufig, Walk-Forward steht aus)", "BESTANDEN"))
+    print(ev.render().replace("BESTANDEN (vorlaeufig, Walk-Forward steht aus)", "siehe unten"))
+    lower = "nicht berechenbar" if outcome["lower_bound"] is None else f"{outcome['lower_bound']:.1%}"
+    print(f"\n{outcome['divisor']}. Pruefung auf diesem Datensatz, Irrtumsschwelle {outcome['alpha']:.3%}. "
+          f"Untere Grenze der Nettorendite: {lower}.")
+    print("ERGEBNIS: BESTANDEN" if outcome["passed"] else "ERGEBNIS: NICHT BESTANDEN. Die Version ist Retired.")
     _holdout_note(guard, used=True)
+    return 0 if outcome["passed"] else 1
+
+
+def cmd_status_set(args, cfg: Config) -> int:
+    conn = db.connect()
+    registry.set_status(conn, args.version, args.status, args.reason, actor=args.actor, approved_by=args.approved_by)
+    print(f"Version {args.version}: Status {registry.status(conn, args.version)}")
+    return 0
+
+
+def cmd_critic(args, cfg: Config) -> int:
+    conn = db.connect()
+    if args.close is not None:
+        report_id, objection = args.close
+        critic.close_objection(conn, report_id, objection, actor=args.actor, reason=args.reason or "")
+        print(f"Einwand {report_id}/{objection} geschlossen.")
+        return 0
+    rows = conn.execute("SELECT id, source, available, model FROM critic_reports WHERE version_id = ? ORDER BY id DESC LIMIT 2",
+                        (args.version,)).fetchall()
+    if not rows:
+        print("Fuer diese Version gibt es noch keinen Critic-Bericht (entsteht im Pruefprogramm: trady validate).")
+        return 0
+    for report_id, source, available, model in sorted(rows):
+        if not available:
+            print(f"Bericht {report_id} ({source}): NICHT GELAUFEN")
+            continue
+        opened = critic.open_objections(conn, int(report_id))
+        print(f"Bericht {report_id} ({source}{', ' + model if model else ''}): {len(opened)} offene Einwaende")
+        for index, objection in opened:
+            print(f"  {report_id}/{index} [{objection['severity']}] {objection['text']}")
+    print("\nSchliessen (nur du): trady critic <Version> --close <Bericht> <Nr> --actor admin --reason \"...\"")
+    return 0
+
+
+def cmd_cost_check(args, cfg: Config) -> int:
+    """Kostenregel: Kann eine Strategie mit ihrem Stop-Abstand die Grenze von 15 % ueberhaupt erfuellen?"""
+    limit = cfg.require("risk_limits.max_cost_share_of_risk")
+    for quote in args.quotes:
+        base = CostModel.from_config(cfg, quote)
+        for label, costs in ((f"{quote}, angenommener Spread", base), (f"{quote}, doppelter Spread", base.double_spread())):
+            print(f"\n{label} (Maker {float(costs.maker_fee):.2%}, Taker {float(costs.taker_fee):.2%}, halber Spread "
+                  f"{float(costs.half_spread):.2%}, Slippage {float(costs.slippage):.2%}); Grenze {float(limit):.0%} des Trade-Risikos")
+            for cls in all_strategies().values():
+                if cls.benchmark or (args.area and cls.area != args.area):
+                    continue
+                stop = cls.default_params.get("stop", cls.stop_loss)
+                cases = costrule.check(stop, costs, limit)
+                cells = "  ".join(f"{float(c.share):>5.0%} {'ok  ' if c.ok else 'NEIN'}" for c in cases)
+                print(f"  {cls.name:<24}{cls.area:<12}Stop {float(stop):>5.1%}   {cells}")
+            names = list(costrule.round_trip_costs(costs))
+            mins = "  ".join(f"{float(c.min_stop):.2%}" for c in costrule.check("0.01", costs, limit))
+            print(f"  Spalten: {' | '.join(names)}")
+            print(f"  Kleinster Stop-Abstand, mit dem die Regel erfuellt ist: {mins}")
     return 0
 
 
@@ -654,14 +799,49 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--vol-filter", action="store_true")
     p.set_defaults(func=cmd_walkforward)
 
-    p = sub.add_parser("final-exam", help="Abschlusspruefung auf dem unberuehrten Datensatz (einmalig)")
-    p.add_argument("strategy")
-    p.add_argument("--quote", default="EUR")
-    p.add_argument("--timeframe", default="1d")
-    p.add_argument("--coins", nargs="*")
-    p.add_argument("-p", "--param", action="append", default=[], metavar="name=wert")
+    p = sub.add_parser("register", help="Strategie eines gespeicherten Laufs als Version im Register anmelden")
+    p.add_argument("run_id", type=int)
+    p.set_defaults(func=cmd_register)
+
+    p = sub.add_parser("versions", help="Strategie-Register: Versionen mit Status")
+    p.add_argument("--family")
+    p.set_defaults(func=cmd_versions)
+
+    p = sub.add_parser("validate", help="Freigabe-Pruefprogramm: zehn Kriterien fuer Validation -> Challenger")
+    p.add_argument("version", type=int)
+    p.add_argument("--start", metavar="JJJJ-MM-TT", help="Entwicklungsdaten erst ab diesem Tag (UTC)")
+    p.add_argument("--venue-start", metavar="JJJJ-MM-TT", help="Daten des Handelsmarktes erst ab diesem Tag (UTC)")
+    p.add_argument("-g", "--grid", action="append", default=[], metavar="name=w1,w2")
+    p.add_argument("--train-days", type=int, default=730)
+    p.add_argument("--test-days", type=int, default=180)
+    p.add_argument("--refresh", action="store_true",
+                   help="nur die Punkte 9 und 10 nachziehen (nach Abschlusspruefung oder geschlossenen Einwaenden)")
+    p.set_defaults(func=cmd_validate)
+
+    p = sub.add_parser("final-exam", help="Abschlusspruefung einer Version auf dem unberuehrten Datensatz (einmalig)")
+    p.add_argument("version", type=int)
     p.add_argument("--confirm-once", action="store_true")
     p.set_defaults(func=cmd_final_exam)
+
+    p = sub.add_parser("status-set", help="Status einer Version setzen (approved und champion nur durch dich)")
+    p.add_argument("version", type=int)
+    p.add_argument("status", choices=registry.STATUSES)
+    p.add_argument("--reason", required=True)
+    p.add_argument("--actor", default="system")
+    p.add_argument("--approved-by")
+    p.set_defaults(func=cmd_status_set)
+
+    p = sub.add_parser("critic", help="Critic-Berichte einer Version; Einwand schliessen nur mit --actor admin")
+    p.add_argument("version", type=int)
+    p.add_argument("--close", nargs=2, type=int, metavar=("BERICHT", "NR"))
+    p.add_argument("--actor", default="system")
+    p.add_argument("--reason")
+    p.set_defaults(func=cmd_critic)
+
+    p = sub.add_parser("cost-check", help="Kostenregel (15 % des Trade-Risikos) je Strategie und Markt nachrechnen")
+    p.add_argument("--quotes", nargs="*", default=["EUR", "USDC"])
+    p.add_argument("--area", choices=["swing", "daytrading"])
+    p.set_defaults(func=cmd_cost_check)
 
     p = sub.add_parser("rerun", help="Gespeicherten Backtest-Lauf wiederholen und Ergebnis vergleichen")
     p.add_argument("run_id", type=int)
@@ -788,7 +968,8 @@ def main(argv: list[str] | None = None) -> int:
     except (ConfigError, db.DatabaseError) as exc:
         print(f"FEHLER: {exc}", file=sys.stderr)
         return 3
-    except (DataQualityError, HoldoutError) as exc:     # kein Backtest auf untauglichen oder gesperrten Daten
+    except (DataQualityError, HoldoutError, registry.RegistryError, RiskLimitError) as exc:
+        # kein Backtest auf untauglichen oder gesperrten Daten, kein Statuswechsel gegen die Regeln des Registers
         print(f"ABGELEHNT: {exc}", file=sys.stderr)
         return 4
 

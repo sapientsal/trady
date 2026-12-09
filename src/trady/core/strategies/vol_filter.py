@@ -33,6 +33,9 @@ class VolatilityFilter(Strategy):
         self.order_type = inner.order_type
         self._atr = {m: Atr(self.params["atr_period"]) for m in self.markets}
 
+    def stop_distance(self):
+        return self.inner.stop_distance()
+
     @property
     def warmup(self) -> int:
         return max(self.inner.warmup, self.params["atr_period"])

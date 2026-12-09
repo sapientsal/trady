@@ -285,7 +285,9 @@ def rerun(conn: Connection, run_id: int, *, guard: HoldoutGuard | None = None, c
             wrap = lambda s: VolatilityFilter(s, **wrap_params)   # noqa: E731
         outcome = walk_forward(None, get_strategy(recipe["name"]), recipe["markets"], dataset, costs, grid=wf["grid"],
                                train_bars=wf["train_bars"], test_bars=wf["test_bars"],
-                               initial_capital=wf["initial_capital"], fx=fx, wrap=wrap)
+                               initial_capital=wf["initial_capital"], fx=fx, wrap=wrap,
+                               # Laeufe von vor dem Stop im Steckbrief liefen ohne Stop und werden so wiederholt
+                               protective_stop=wf.get("protective_stop"), gap_bars=wf.get("gap_bars", 0))
         result, strategy = outcome.result, wrap(get_strategy(recipe["name"])(recipe["markets"], **wf["grid"][0])) if wrap \
             else get_strategy(recipe["name"])(recipe["markets"], **wf["grid"][0])
         extra = {"walkforward": wf}

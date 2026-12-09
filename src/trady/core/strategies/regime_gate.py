@@ -47,6 +47,9 @@ class RegimeGate(Strategy):
         self._clf = RegimeClassifier.for_timeframe(timeframe, days=self.params["regime_days"])
         self.phase = UNKNOWN
 
+    def stop_distance(self):
+        return self.inner.stop_distance()
+
     @property
     def warmup(self) -> int:
         return max(self.inner.warmup, self._clf.lookback + 1)

@@ -18,6 +18,12 @@ class SmaTrend(Strategy):
         "vermeidet die groessten Verluste, auch wenn er Wendepunkte spaet erwischt."
     )
     default_params = {"fast": 50, "slow": 200}
+    counterparty = (
+        "Wer in langen Abwaertstrends haelt oder nachkauft und wer nach einer Wende zu frueh verkauft: "
+        "Anleger, die auf eine schnelle Rueckkehr zum alten Kurs setzen. Sie verlieren, weil Trends bei Krypto "
+        "laenger laufen, als es der letzte Kurs nahelegt."
+    )
+    stop_loss = 0.15
 
     def __init__(self, markets: list[str], **params) -> None:
         super().__init__(markets, **params)

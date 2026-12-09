@@ -18,6 +18,11 @@ class RsiMeanReversion(Strategy):
         "Der Zeit-Ausstieg verhindert, dass aus einem Erholungs-Trade ein Dauerverlust im Crash wird."
     )
     default_params = {"period": 14, "entry": 30, "exit": 55, "max_bars": 10}
+    counterparty = (
+        "Zwangsverkaeufer und Panikverkaeufer: Haendler, die nach einem Absturz verkaufen muessen (Nachschuss, "
+        "Stop) oder aus Angst verkaufen. Sie geben Coins unter Wert ab, wer ihnen abkauft, bekommt die Erholung."
+    )
+    stop_loss = 0.06
 
     def __init__(self, markets: list[str], **params) -> None:
         super().__init__(markets, **params)

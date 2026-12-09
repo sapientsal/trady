@@ -108,6 +108,10 @@ class VwapReversion(IntradayStrategy):
         "Starke Abweichungen nach unten werden an ruhigen Tagen oft wieder aufgeholt."
     )
     default_params = {"entry_dev": 0.010, "stop": 0.015, "min_bars": 12}
+    counterparty = (
+        "Haendler, die an einem ruhigen Tag in eine kurze Schwaeche hinein verkaufen (grosse Market-Order, "
+        "ausgeloeste Stops). Sie zahlen fuer sofortige Ausfuehrung einen Preis unter dem Tagesdurchschnitt."
+    )
 
     def __init__(self, markets: list[str], **params) -> None:
         super().__init__(markets, **params)
@@ -159,6 +163,11 @@ class OpeningRangeBreakout(IntradayStrategy):
         "ersten Stunde ausbricht, haelt oft fuer den Rest des Tages."
     )
     default_params = {"range_minutes": 60}
+    counterparty = (
+        "Wer in der ersten Stunde gegen die Richtung des Tages steht und am Rand der Spanne verkauft. "
+        "Sie verlieren, wenn das Volumen der US-Eroeffnung den Kurs aus der Spanne traegt."
+    )
+    stop_loss = 0.02
     OPEN_MINUTE = 9 * 60 + 30
 
     def __init__(self, markets: list[str], **params) -> None:
@@ -217,6 +226,10 @@ class IntradayMomentum(IntradayStrategy):
         "Die Bewegung laeuft oft noch einige Kerzen weiter. Der enge Stop haelt Fehlsignale billig."
     )
     default_params = {"vol_mult": 3.0, "lookback": 20, "stop": 0.006, "hold_bars": 12}
+    counterparty = (
+        "Wer einem grossen Kaeufer frueh Coins verkauft, bevor dessen Auftrag abgearbeitet ist "
+        "(Market Maker und Gewinnmitnehmer). Sie verlieren die restliche Bewegung."
+    )
 
     def __init__(self, markets: list[str], **params) -> None:
         super().__init__(markets, **params)
@@ -265,6 +278,11 @@ class VolatilitySqueeze(IntradayStrategy):
         "Wer den Ausbruch aus der Ruhe kauft, ist frueh in der neuen Bewegung."
     )
     default_params = {"window": 20, "squeeze_lookback": 96, "squeeze_ratio": 0.5}
+    counterparty = (
+        "Wer in der ruhigen Phase auf weiter enge Kurse setzt und am oberen Band verkauft. "
+        "Sie verlieren, wenn die Schwankung zurueckkommt und der Kurs in Ausbruchsrichtung weiterlaeuft."
+    )
+    stop_loss = 0.015
     BAND = 2.0      # uebliche Bollinger-Breite, bewusst keine Stellschraube
 
     def __init__(self, markets: list[str], **params) -> None:

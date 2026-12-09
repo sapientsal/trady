@@ -18,6 +18,11 @@ class Breakout(Strategy):
         "Solche Ausbrueche setzen sich bei Krypto oft fort. Der Ausstieg am kuerzeren Tief begrenzt Verluste."
     )
     default_params = {"entry_lookback": 20, "exit_lookback": 10}
+    counterparty = (
+        "Wer am alten Hoch verkauft, weil der Kurs dort schon mehrmals gedreht hat, und wer gegen den Ausbruch "
+        "wettet. Sie verlieren, wenn neue Kaeufer den Kurs ueber die alte Grenze tragen."
+    )
+    stop_loss = 0.10
 
     def __init__(self, markets: list[str], **params) -> None:
         super().__init__(markets, **params)

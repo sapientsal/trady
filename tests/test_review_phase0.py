@@ -518,8 +518,15 @@ def test_chained_sections_keep_stops_rejections_and_cancellations():
 
 # --- F19: unveraenderliche Tabellen -----------------------------------------
 
+def critic_llm():
+    from trady.intelligence.agents.llm import NoKeyLLM
+    return NoKeyLLM()
+
+
 IMMUTABLE = ["audit_log", "trades", "journal", "holdout_usage", "transactions", "transaction_lots", "risk_config_versions",
-             "guard_events", "datasets", "backtest_runs", "holdout_sets", "holdout_access_log", "news_source_changes", "source_files"]
+             "guard_events", "datasets", "backtest_runs", "holdout_sets", "holdout_access_log", "news_source_changes", "source_files",
+             "strategy_versions", "strategy_status_log", "gate_runs", "gate_results", "exam_results", "critic_reports",
+             "critic_closures"]
 
 
 def test_exactly_the_expected_tables_are_immutable(conn):
@@ -569,6 +576,22 @@ def test_immutable_tables_reject_update_delete_and_truncate_with_real_rows(conn,
     sid = conn.execute("INSERT INTO news_sources (kind, identifier, name, added_by, added_ts) VALUES ('feed', 'f', 'F', 'admin', 1)"
                        " RETURNING id").fetchone()[0]
     conn.execute("INSERT INTO news_source_changes (ts, source_id, actor, action) VALUES (1, ?, 'admin', 'hinzugefuegt')", (sid,))
+    # Phase 2: Strategie-Register
+    from trady.core.strategies.base import get_strategy
+    from trady.research import critic, registry
+    sma = get_strategy("sma_trend")(["BTC/EUR"], fast=1, slow=2)
+    run_id = record_run(conn, kind="backtest", strategy=sma, dataset=data, costs=CostModel.free(), fx=None,
+                        result=run_backtest(get_strategy("sma_trend")(["BTC/EUR"], fast=1, slow=2), data, CostModel.free()),
+                        metrics={}, spec={}, seeds={}, ctx=None)
+    version = registry.register_version(conn, run_id)
+    gate_id = conn.execute("INSERT INTO gate_runs (ts, version_id, passed, conditions_json, seeds_json, git_commit, git_dirty,"
+                           " summary_json) VALUES (1, ?, FALSE, '[]', '{}', 'x', TRUE, '{}') RETURNING id", (version.id,)).fetchone()[0]
+    conn.execute("INSERT INTO gate_results (gate_run_id, version_id, criterion, name, passed, detail, values_json)"
+                 " VALUES (?, ?, 1, 'x', FALSE, 'x', '{}')", (gate_id, version.id))
+    registry.record_exam(conn, version, run_id=None, set_id=guard.current().id, divisor=1, alpha=0.05, lower_bound=0.01,
+                         net_return=0.02, passed=True, detail={})
+    report = critic.review(conn, version.id, {"flags": ["x"]}, critic_llm())[0]
+    critic.close_objection(conn, report.report_id, 0, actor="admin", reason="Test")
     conn.commit()
     count = conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
     assert count >= 1
