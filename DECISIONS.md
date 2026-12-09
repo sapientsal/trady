@@ -378,3 +378,11 @@ Ab hier gilt die V1.1-Ergänzung des Bauplans. Frühere Entscheidungen, die ihr 
   Handel angehalten.
 - Aus der Konfiguration entfernt: die Day-Trading-Strategien und `momentum_rotation` in `[paper.strategies]`,
   `[research.blocks.*]` und `[learning.grids.*]`.
+
+## 229. Zahlen aus dem Kerzenspeicher in eindeutiger Schreibweise (09.12.2026, offener Punkt 47)
+
+- `CandleStore.load` gibt Preise und Volumen über `money.canon` heraus (ohne Nullen am Ende, ohne Exponent), also
+  genau so, wie sie im abgelegten Datensatz stehen. Lauf und Wiederholung rechnen damit auf derselben Schreibweise; die
+  Ergebnis-Prüfsumme bleibt unverändert definiert, gespeicherte Bitvavo-Läufe stimmen weiter.
+- Kraken-Läufe von vor der Änderung (31, 32, 78) bleiben bei „weicht ab“: ihre Prüfsumme wurde über die alte
+  Schreibweise gerechnet, die sich aus dem abgelegten Datensatz nicht wiederherstellen lässt. Sie zählen für nichts.

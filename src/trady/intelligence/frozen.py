@@ -11,6 +11,7 @@ import hashlib
 import zlib
 from dataclasses import dataclass
 
+from trady.core.money import canon
 from trady.core.db import Connection, now_ms
 from trady.core.models import Candle, timeframe_ms
 from trady.intelligence.holdout import HoldoutError, HoldoutGrant, locked_from, log_access, use_exam_grant
@@ -28,8 +29,7 @@ def source_level(exchange: str, venue_exchange: str) -> str:
 
 def _num(value) -> str:
     """Eindeutige Schreibweise einer Zahl: 1.50 und 1.5 sind derselbe Inhalt."""
-    text = format(value.normalize(), "f")
-    return "0" if text in ("-0", "") else text
+    return str(canon(value))
 
 
 def canonical(exchange: str, market: str, timeframe: str, candles: list[Candle]) -> bytes:

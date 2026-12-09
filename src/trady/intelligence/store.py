@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from trady.core.money import canon
 from trady.core.db import Connection
 from typing import Iterable
 
@@ -76,7 +77,8 @@ class CandleStore:
             sql += " AND ts < ?"
             args.append(end)
         sql += " ORDER BY ts"
-        return [Candle(*row) for row in self.conn.execute(sql, args)]
+        # Schreibweise wie im abgelegten Datensatz (frozen.canonical), damit Lauf und Wiederholung gleich rechnen
+        return [Candle(row[0], *(canon(v) for v in row[1:])) for row in self.conn.execute(sql, args)]
 
     def span(self, exchange: str, market: str, timeframe: str) -> tuple[int, int, int] | None:
         """(erste ts, letzte ts, Anzahl) oder None, wenn nichts gespeichert ist."""

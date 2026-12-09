@@ -37,6 +37,16 @@ def dec(value: Any) -> Decimal:
     return out
 
 
+def canon(value: Any) -> Decimal:
+    """Derselbe Wert in eindeutiger Schreibweise ohne Exponent und ohne Nullen am Ende (8730.0 -> 8730).
+
+    Rechnerisch gleich, aber die Schreibweise geht in Pruefsummen ein: Kerzen aus dem Kerzenspeicher und aus einem
+    abgelegten Datensatz muessen gleich aussehen, sonst meldet ``trady rerun`` eine Abweichung, wo keine ist.
+    """
+    text = format(dec(value).normalize(), "f")
+    return Decimal("0" if text in ("-0", "") else text)
+
+
 def dec_or_none(value: Any) -> Decimal | None:
     return None if value is None else dec(value)
 

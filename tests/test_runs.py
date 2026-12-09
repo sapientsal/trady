@@ -363,3 +363,26 @@ def test_venue_result_says_when_spread_is_assumed_not_measured(conn, clean_git):
     conn.commit()
     ev = evaluate_strategy(conn, factory(), data, COSTS, ctx=CTX)
     assert not any("ANGENOMMEN" in n for n in ev.data_notes)
+
+
+def test_rerun_matches_when_stored_candles_carry_trailing_zeros(conn, clean_git):
+    """Offener Punkt 47: Kraken-Kerzen liegen als 8730.0 im Speicher, im abgelegten Datensatz als 8730."""
+    from dataclasses import replace
+
+    from trady.core.money import canon
+
+    store = CandleStore(conn, full_access="ingest")
+    src = SyntheticSource(start=T0, end=T0 + 900 * DAY, seed=5, max_limit=5000)
+    for m in MARKETS:
+        padded = [replace(c, open=D(f"{c.open:.2f}000"), high=D(f"{c.high:.2f}000"), low=D(f"{c.low:.2f}000"),
+                          close=D(f"{c.close:.2f}000"), volume=D(f"{c.volume:.2f}000"))
+                  for c in src.fetch_candles(m, "1d", T0, 5000)]
+        store.upsert("kraken", m, "1d", padded)
+    stored = conn.execute("SELECT close::text FROM candles WHERE exchange = 'kraken' LIMIT 1").fetchone()[0]
+    assert stored.endswith("0")                                           # Schreibweise mit Nullen am Ende liegt vor
+    guard = HoldoutGuard(conn)
+    data = load_dataset(CandleStore(conn), "kraken", MARKETS, "1d", guard)
+    assert all(str(c.close) == str(canon(c.close)) for c in data.candles[MARKETS[0]])
+    ev = evaluate_strategy(conn, factory(), data, COSTS, ctx=CTX)
+    report = rerun(conn, ev.run_id, guard=guard, ctx=CTX)
+    assert report.matches and report.new_checksum == report.original_checksum
