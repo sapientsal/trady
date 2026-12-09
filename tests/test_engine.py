@@ -283,3 +283,10 @@ def test_protective_stop_fills_at_open_when_price_gaps_below():
     data = Dataset("test", "1d", {M: candles}, "dev")
     res = run_backtest(Scripted([M], {0: [Signal(M, 1.0)]}), data, FREE, protective_stop=0.10)
     assert res.fills[-1].price == 70                # Kurs eroeffnet unter dem Stop: schlechtere Eroeffnung zaehlt
+
+
+def test_double_spread_changes_only_the_spread():
+    c = CostModel(0.001, 0.002, 0.003, 0.004, 0.0002)
+    d = c.double_spread()
+    assert d.half_spread == c.half_spread * 2
+    assert (d.maker_fee, d.taker_fee, d.slippage, d.limit_through) == (c.maker_fee, c.taker_fee, c.slippage, c.limit_through)

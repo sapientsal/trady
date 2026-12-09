@@ -241,10 +241,11 @@ def test_evaluate_strategy_end_to_end(conn, dev):
     # Messlatte und Strategie werden ueber denselben Zeitraum gemessen
     assert ev.result.start == dev.start + 40 * DAY
     assert ev.stressed.total_return <= ev.metrics.total_return
+    assert ev.stressed.total_return <= ev.spread_stress.total_return <= ev.metrics.total_return
     assert ev.worst_case.total_return == pytest.approx(ev.metrics.total_return)  # Strategie nutzt Market-Orders
     assert ev.passed is (ev.beats_buy_and_hold and not ev.flags and ev.metrics.sharpe >= ev.sharpe_hurdle)
     text = ev.render()
-    for needle in ("Kaufen+Halten Mischung", "doppelte Kosten", "Zukunftsdaten-Pruefung", "Gesamturteil"):
+    for needle in ("Kaufen+Halten Mischung", "doppelte Kosten", "doppelter Spread", "Zukunftsdaten-Pruefung", "Gesamturteil"):
         assert needle in text
 
     ev2 = evaluate_strategy(conn, lambda: SmaTrend(dev.markets, fast=20, slow=50), dev, costs)

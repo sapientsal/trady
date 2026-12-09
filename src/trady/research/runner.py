@@ -54,6 +54,7 @@ class Evaluation:
     data_notes: list[str] = field(default_factory=list)
     exchange: str = ""
     data_level: str = ""             # venue (Handelsplatz) | research (Forschung) | synthetic (Testdaten)
+    spread_stress: Metrics | None = None   # nur der Spread verdoppelt
     run_id: int | None = None        # Kennung des gespeicherten Laufs (trady rerun <id>)
     eligible: bool = False           # zaehlt fuer Freigaben
     ineligible_reason: str = ""
@@ -94,6 +95,8 @@ class Evaluation:
             row("  nur Market-Orders", self.worst_case),
             row("  doppelte Kosten", self.stressed),
         ]
+        if self.spread_stress is not None:
+            lines.append(row("  doppelter Spread", self.spread_stress))
         for name, m in self.benchmarks.items():
             lines.append(row(f"Kaufen+Halten {name}", m))
         lines.append("")
@@ -159,6 +162,7 @@ def evaluate_strategy(
     metrics = compute_metrics(result, phases)
     worst = compute_metrics(run_backtest(factory(), dataset, costs, order_mode="market_only", **kwargs), phases)
     stressed = compute_metrics(run_backtest(factory(), dataset, costs.stressed(2.0), **kwargs), phases)
+    spread2 = compute_metrics(run_backtest(factory(), dataset, costs.double_spread(), **kwargs), phases)
     benchmarks = {name: compute_metrics(r, phases)
                   for name, r in run_benchmarks(dataset, probe.markets, costs, **kwargs).items()}
 
@@ -173,7 +177,7 @@ def evaluate_strategy(
         record_experiment(conn, strategy=probe.name, params=probe.params, variant_key=probe.variant_key, kind=kind,
                           data_from=result.start, data_to=result.end, metrics=metrics.to_dict(), flags=flags)
         n_variants = count_variants(conn)
-        stored = {**metrics.to_dict(), "quote": result.quote,
+        stored = {**metrics.to_dict(), "return_double_spread": spread2.total_return, "quote": result.quote,
                   "return_quote": None if result.return_quote is None else float(result.return_quote)}
         run_id = record_run(conn, kind=kind, strategy=factory(), dataset=dataset, costs=costs, fx=fx,
                             result=result, metrics=stored,
@@ -191,7 +195,8 @@ def evaluate_strategy(
     return Evaluation(
         strategy=probe.name, variant_key=probe.variant_key, timeframe=dataset.timeframe,
         start=result.start, end=result.end, segment=dataset.segment, result=result, metrics=metrics,
-        worst_case=worst, stressed=stressed, benchmarks=benchmarks, flags=flags, n_variants=n_variants,
+        worst_case=worst, stressed=stressed, spread_stress=spread2, benchmarks=benchmarks, flags=flags,
+        n_variants=n_variants,
         sharpe_hurdle=sharpe_hurdle(n_variants, metrics.years), lookahead_cuts=cuts, data_notes=notes,
         exchange=dataset.exchange, data_level=level, run_id=run_id, eligible=bool(eligible), ineligible_reason=reason,
     )

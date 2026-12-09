@@ -37,6 +37,11 @@ class CostModel:
             half_spread=self.half_spread * factor,
         )
 
+    def double_spread(self) -> "CostModel":
+        """Nur der Spread verdoppelt, Gebuehren und Slippage bleiben. Wird bei jedem Ergebnis zusaetzlich ausgewiesen,
+        solange der Spread geschaetzt und nicht gemessen ist."""
+        return replace(self, half_spread=self.half_spread * 2)
+
     @classmethod
     def free(cls) -> "CostModel":
         return cls(ZERO, ZERO, ZERO, ZERO, ZERO)

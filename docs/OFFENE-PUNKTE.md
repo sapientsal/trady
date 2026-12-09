@@ -63,6 +63,7 @@ Ergänzung ab Phase 1 (Vorgabe vom 09.12.2026):
 | 29 | Vorgabe 09.12.2026 | Bei jeder Day-Trading-Strategie vermerken, wie viele unabhängige Trade-Gruppen die USDC-Historie (brauchbar ab 2025) hergibt. Reicht es nicht für die Mindestzahl (100), bleibt der Status Challenger mit verlängerter Paper-Phase (Bauplan E) | Phase 2 |
 | 30 | Vorgabe 09.12.2026 | Prüfen und berichten (keine Entscheidung treffen): Kann Day Trading auf den Euro-Paaren mit Limit-Orders die Kostenregel (Kosten höchstens 15 % des Trade-Risikos) überhaupt erfüllen? | Phase 2 |
 | 31 | Vorgabe 09.12.2026 | Server zunächst nur für Datenaufzeichnung (Spread, Tiefe, Kerzen) und als Ablage der Datensätze, ohne Handel und ohne Börsenschlüssel. Bitvavo- und Kraken-Daten dort dauerhaft ablegen | sobald der Server steht |
+| 32 | Dritte Prüfung Phase 1 | `load_dataset` lädt in der Abschlussprüfung erst die Kerzen und prüft danach den Euro-Kurs. Eigens dafür gebauter Code (mitlesende Unterklasse des Kerzenspeichers, erfundener Euro-Markt) sieht so gesperrte Kerzen, ohne dass der Versuch verbraucht wird. Alles wird protokolliert. Abhilfe: Rückgaben je Strategie und Datensatz begrenzen oder den Euro-Kurs vor den Kerzen prüfen; echte Trennung über Datenbank-Rollen (Punkt 10) | Phase 2 (Register) |
 
 ## Vermerk für Phase 4: Nachrichtenquellen und Quellenverwaltung (Vorgabe vom 09.12.2026)
 

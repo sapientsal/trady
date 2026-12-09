@@ -121,3 +121,56 @@ Offen (jeder Schritt steht im Protokoll, aber der Zähler steigt nicht):
   gesehen, nicht ausgeführt).
 - Belegtest `test_n2_exam_grant_for_an_invented_strategy_name_opens_nothing` um Börse und Märkte ergänzen, sonst
   prüft er den Fund nicht.
+
+## Nachtrag: Bestätigung R3-1 (Commit 10e3817)
+
+Geprüft wurde nur die Korrektur zu R3-1. Urteil: **behoben.** Offene Funde: hoch 0, mittel 0.
+
+Gesamtlauf: 463 Tests, 463 grün, 0 rot. Darin die vier Belege `test_b1` bis `test_b4` (vorher rot, jetzt grün) und
+drei neue Kontrolltests `test_c1` bis `test_c3` in `tests/test_review_phase1_r3.py`. Der Lauf enthielt fremde,
+noch nicht gespeicherte Änderungen im Arbeitsverzeichnis (`core/costs.py`, `research/runner.py`,
+`research/walkforward.py` und drei Testdateien); sie gehören nicht zu dieser Prüfung.
+
+### Frage 1: b1 bis b4 an der Ursache behoben?
+
+Ja, über die öffentliche Schnittstelle. Die Ursache war, dass Speicher und Ablage nur den Markt der Freigabe
+prüften. Jetzt gilt:
+
+| Versuch | Ergebnis |
+|---|---|
+| b1: `grant("exam")` mit erfundenem Namen, dann direkt lesen | Freigabe wird ausgestellt, öffnet aber nichts: abgelehnt und protokolliert |
+| b2: `load_dataset(claim=False)` | abgelehnt. Wer den Datensatz bekommt, hat verbraucht. |
+| b3: zurückgegebene Freigabe benutzen, zweimal zurückgeben | beides abgelehnt, höchstens eine offene Freigabe |
+| b4: `grant("rerun")`, dann Kerzen aus dem Speicher laden | abgelehnt |
+| Freigabe einer fertigen Prüfung (`dataset.grant`) direkt benutzen oder zurückgeben | beides abgelehnt, Zähler bleibt 1 |
+| `thaw` mit Wiederholungs-Freigabe auf einen anderen abgelegten Datensatz desselben Marktes | abgelehnt |
+| `thaw` mit Prüfungs-Freigabe | abgelehnt |
+| Zweite Prüfung derselben Strategie, anderer Parameter, als „name+filter“ | abgelehnt |
+| Offene Freigabe ohne Laden zurückgeben, danach Prüfung | geht genau einmal, Zähler steigt um 1 |
+| `final_exam` auf BTC/USDC: Euro-Kurs fehlt, endet 50 Tage zu früh, hat 10 Tage Lücke | dreimal Abbruch, Zähler 0, Strategie nicht verbraucht, Protokoll je Versuch „exam“ und „exam_released“ |
+| danach mit vollständigem Kurs | Prüfung läuft, Zähler 1. Jeder weitere Versuch (gleiche und andere Parameter) abgelehnt. |
+
+Die Anpassung an `test_b0_closed_paths` erhält den Sinn: die offene Freigabe entsteht jetzt direkt am Guard statt
+über `claim=False`, geprüft wird weiter, dass keine zweite ausgestellt wird (auch für „name+filter“).
+
+Einstufung der verbleibenden Grenzen, beide niedrig:
+
+- `thaw` mit Wiederholungs-Freigabe gibt die Kerzen des Prüfungslaufs an Python-Code heraus (bekannt, DECISIONS 205).
+  Jeder Zugriff ist protokolliert. Schutz erst mit getrennten Datenbank-Rollen.
+- Gleiche Klasse, neu gesehen: `load_dataset` lädt erst die Kerzen und prüft danach den Euro-Kurs. Übergibt man
+  einen eigenen Speicher (Unterklasse von `CandleStore`, die mitliest) und einen Euro-Markt, den es nicht gibt,
+  bricht die Prüfung ab und gibt die Freigabe zurück, die Unterklasse hat die Kerzen aber gesehen. Ausprobiert:
+  dreimal je 183 gesperrte Kerzen, Zähler 0, jeder Schritt im Protokoll. Das braucht absichtlich dafür gebauten
+  Code. Einfache Abhilfe: Rückgaben je Strategie und Datensatz begrenzen (z. B. drei), oder den Euro-Kurs vor den
+  Kerzen laden und prüfen.
+
+### Frage 2: Hat die Korrektur etwas beschädigt?
+
+Nein, nichts gefunden.
+
+| Prüfung | Ergebnis |
+|---|---|
+| `final_exam` BTC/USDC mit Tauschgebühr 0,10 % gegen eigene Rechnung auf denselben Kerzen | Endkapital bitgleich; mit/ohne Gebühr Faktor 0,998001 |
+| `rerun` dieses Prüfungslaufs (mit Euro-Kurs), zweimal | beide identisch, Zähler bleibt 1 |
+| Rotation: 5 Prüfungen, sechste abgelehnt, alter Datensatz danach in den Entwicklungsdaten, nach 300 Tagen neuer Daten Generation 2 ab dem Ende der alten | funktioniert. Neue Daten gesperrt, Prüfung auf Generation 2 läuft und zählt 1, alte Strategie bekommt keinen zweiten Versuch. |
+| Übriger Bestand | grün |

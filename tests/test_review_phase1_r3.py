@@ -98,16 +98,17 @@ def test_a2_fee_factor_is_exactly_once_per_direction_in_all_variants_and_in_the_
                               test_bars=30, fx=FxSeries(rate, "1d", fee=fee))
         finally:
             W.compute_metrics = keep
-        # die letzten fuenf Aufrufe: Haupt, nur Market, doppelte Kosten, Messlatte BTC, Messlatte Mischung
-        out[fee] = (wf, captured["runs"][-5:])
+        # die letzten sechs Aufrufe: Haupt, nur Market, doppelte Kosten, doppelter Spread, Messlatte BTC, Mischung
+        out[fee] = (wf, captured["runs"][-6:])
     (wf0, runs0), (wf1, runs1) = out["0"], out["0.001"]
     assert [f.params for f in wf0.folds] == [f.params for f in wf1.folds]
-    for name, a, b in zip(("main", "worst", "stress", "bench", "mix"), runs0, runs1):
+    for name, a, b in zip(("main", "worst", "stress", "spread", "bench", "mix"), runs0, runs1):
         assert len(a.equity) == len(b.equity)
         worst = max(abs(y[1] / x[1] - KEEP ** 2) for x, y in zip(a.equity, b.equity))
         assert worst < D("1e-20"), (name, worst)
         assert a.equity_quote[-1][1] * KEEP == pytest.approx(b.equity_quote[-1][1]), name
     for m0, m1 in ((wf0.metrics, wf1.metrics), (wf0.worst_case, wf1.worst_case), (wf0.stressed, wf1.stressed),
+                   (wf0.spread_stress, wf1.spread_stress),
                    *zip(wf0.benchmarks.values(), wf1.benchmarks.values())):
         assert (1 + m1.total_return) / (1 + m0.total_return) == pytest.approx(float(KEEP ** 2), abs=1e-12)
         assert (m0.n_trades, m0.exposure) == (m1.n_trades, m1.exposure)
@@ -284,3 +285,111 @@ def test_b4_rerun_grant_is_only_usable_for_the_rerun_itself(conn, monkeypatch):
             seen.append(round(again.metrics.total_return, 4))
         assert guard.exams_so_far() > 1, \
             f"{len(seen)} weitere Ergebnisse von sma_trend auf dem unberuehrten Datensatz {seen}, Pruefungen bisher: {guard.exams_so_far()}"
+
+
+# --- Teil C: Bestaetigung der Korrektur von R3-1 (Commit 10e3817). Diese Tests muessen gruen sein. ----------
+
+def _fx_candles(days, skip=()):
+    return [Candle(T0 + i * DAY, *[str(D("0.90") + D(i % 71) / 1000)] * 4, 1) for i in range(days) if i not in skip]
+
+
+def test_c1_exam_with_missing_or_gapped_rate_keeps_the_attempt_and_then_works_exactly_once(conn, monkeypatch):
+    monkeypatch.setattr(runs, "_git", lambda: ("a" * 40, False))
+    guard, research = _setup(conn, ("BTC/USDC",))
+    ingest = CandleStore(conn, full_access="ingest")
+    cls, args = get_strategy("sma_trend"), (["BTC/USDC"], {"fast": 10, "slow": 40}, "1d", COSTS)
+    exam = lambda: final_exam(conn, research, guard, "bitvavo", cls, *args, fx_market="USDC/EUR", fx_fee=FEE, ctx=CTX)  # noqa: E731
+    with pytest.raises(ValueError, match="Kein Euro-Kurs"):                 # Kurs fehlt ganz
+        exam()
+    ingest.upsert("bitvavo", "USDC/EUR", "1d", _fx_candles(1150))
+    with pytest.raises(ValueError, match="veraltet"):                       # Kurs endet 50 Tage zu frueh
+        exam()
+    ingest.upsert("bitvavo", "USDC/EUR", "1d", _fx_candles(1200, skip=range(1150, 1160)))
+    with pytest.raises(ValueError, match="Luecke"):                         # Luecke von 10 Tagen im gesperrten Bereich
+        exam()
+    assert guard.exams_so_far() == 0 and not guard.used_by("sma_trend")
+    log = [r[:2] for r in _log(conn) if r[0].startswith("exam")]
+    assert log == [("exam", True), ("exam_released", True)] * 3
+    ingest.upsert("bitvavo", "USDC/EUR", "1d", _fx_candles(1200))
+    ev = exam()
+    assert guard.exams_so_far() == 1 and guard.used_by("sma_trend")
+    for params in ({"fast": 10, "slow": 40}, {"fast": 5, "slow": 20}):
+        with pytest.raises(HoldoutError):
+            final_exam(conn, research, guard, "bitvavo", cls, ["BTC/USDC"], params, "1d", COSTS, fx_market="USDC/EUR",
+                       fx_fee=FEE, ctx=CTX)
+    assert guard.exams_so_far() == 1
+
+    # Ergebnis der Pruefung gegen eine eigene Rechnung auf denselben Kerzen (mit vollem Zugriff geladen)
+    h_start, h_end = guard.boundary()
+    btc = ingest.load("bitvavo", "BTC/USDC", "1d", h_start - 40 * DAY, h_end)
+    fx = FxSeries(ingest.load("bitvavo", "USDC/EUR", "1d", None, h_end), "1d", fee=FEE)
+    own = {fee: run_backtest(cls(["BTC/USDC"], fast=10, slow=40), Dataset("bitvavo", "1d", {"BTC/USDC": btc}, "holdout"),
+                             COSTS, fx=f, eval_start=h_start)
+           for fee, f in (("fee", fx), ("free", fx.without_fee()))}
+    assert ev.result.final_equity == own["fee"].final_equity
+    assert abs(own["fee"].final_equity / own["free"].final_equity - KEEP ** 2) < D("1e-20")
+
+    # Wiederholung mit Euro-Kurs: identisch, jede protokolliert, Zaehler bleibt
+    for _ in range(2):
+        assert rerun(conn, ev.run_id, guard=guard, ctx=CTX).matches
+    assert guard.exams_so_far() == 1
+
+    # die Freigaben danach: nichts geht mehr direkt
+    with pytest.raises(HoldoutError):
+        research.load("bitvavo", "BTC/USDC", "1d", h_start, None, grant=ev.result and guard.grant("rerun", "x", run_id=ev.run_id))
+    again = guard.grant("rerun", "x", run_id=ev.run_id)
+    from trady.intelligence.frozen import freeze, thaw
+    other = freeze(conn, "bitvavo", "BTC/USDC", "1d", ingest.load("bitvavo", "BTC/USDC", "1d", h_start - 7 * DAY, h_end),
+                   level="venue")                                           # gleicher Markt, aber nicht Datensatz des Laufs
+    with pytest.raises(HoldoutError):
+        thaw(conn, other.id, grant=again)
+
+
+def test_c2_grant_of_a_finished_exam_opens_nothing_and_cannot_be_returned(conn):
+    guard, research = _setup(conn)
+    h_start, _ = guard.boundary()
+    data = load_dataset(research, "bitvavo", ["BTC/EUR"], "1d", guard, segment="holdout", strategy="sma_trend",
+                        variant_key="a", warmup_bars=40)
+    assert guard.exams_so_far() == 1
+    with pytest.raises(HoldoutError):
+        research.load("bitvavo", "BTC/EUR", "1d", h_start, None, grant=data.grant)
+    with pytest.raises(HoldoutError):
+        guard.release(data.grant, "doch nicht")
+    with pytest.raises(HoldoutError):
+        load_dataset(research, "bitvavo", ["BTC/EUR"], "1d", guard, segment="holdout", strategy="sma_trend+filter",
+                     variant_key="b")
+    with pytest.raises(HoldoutError):
+        load_dataset(research, "bitvavo", ["BTC/EUR"], "1d", guard, segment="holdout", strategy="neu", variant_key="c",
+                     claim=False)
+    assert guard.exams_so_far() == 1 and not guard.used_by("neu")
+    # eine offene Freigabe ohne Laden: zurueckgeben geht einmal, danach ist die Pruefung normal moeglich
+    grant = guard.grant("exam", "offen", strategy="neu", exchange="bitvavo", markets=["BTC/EUR"])
+    with pytest.raises(HoldoutError):
+        research.load("bitvavo", "BTC/EUR", "1d", h_start, None, grant=grant)
+    guard.release(grant, "zurueck")
+    with pytest.raises(ValueError):
+        guard.release(grant, "nochmal")
+    load_dataset(research, "bitvavo", ["BTC/EUR"], "1d", guard, segment="holdout", strategy="neu", variant_key="c")
+    assert guard.exams_so_far() == 2
+
+
+def test_c3_rotation_after_five_exams_still_works(conn):
+    guard, research = _setup(conn)
+    old_start, old_end = guard.boundary()
+    for i in range(5):
+        load_dataset(research, "bitvavo", ["BTC/EUR"], "1d", guard, segment="holdout", strategy=f"s{i}", variant_key="v")
+    with pytest.raises(HoldoutError):
+        load_dataset(research, "bitvavo", ["BTC/EUR"], "1d", guard, segment="holdout", strategy="s5", variant_key="v")
+    dev = load_dataset(research, "bitvavo", ["BTC/EUR"], "1d", guard)            # alter Datensatz gehoert jetzt zur Forschung
+    assert dev.end == old_end
+    src = SyntheticSource(start=T0, end=T0 + 1500 * DAY, seed=5, max_limit=5000)
+    CandleStore(conn, full_access="ingest").upsert("bitvavo", "BTC/EUR", "1d", src.fetch_candles("BTC/EUR", "1d", T0, 5000))
+    load_dataset(research, "bitvavo", ["BTC/EUR"], "1d", guard)
+    new_start, new_end = guard.boundary()
+    assert (new_start, new_end) == (old_end, T0 + 1500 * DAY) and guard.exams_so_far() == 0
+    with pytest.raises(HoldoutError):
+        research.load("bitvavo", "BTC/EUR", "1d", None, new_end)
+    data = load_dataset(research, "bitvavo", ["BTC/EUR"], "1d", guard, segment="holdout", strategy="s5", variant_key="v")
+    assert (data.start, data.end) == (new_start, new_end) and guard.exams_so_far() == 1
+    with pytest.raises(HoldoutError):                                             # alte Strategie: kein zweiter Versuch
+        load_dataset(research, "bitvavo", ["BTC/EUR"], "1d", guard, segment="holdout", strategy="s0", variant_key="v")

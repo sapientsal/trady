@@ -46,6 +46,7 @@ def test_out_of_sample_curve_is_chained(conn, dev):
         growth *= 1 + f.test.total_return
     assert wf.metrics.total_return == pytest.approx(growth - 1)
     assert wf.stressed.total_return <= wf.metrics.total_return
+    assert wf.spread_stress is not None and "doppelter Spread" in wf.render()
     # Messlatte ueber genau denselben ungesehenen Zeitraum
     assert set(wf.benchmarks) == {"BTC", "ETH", MIX}
     assert wf.benchmarks[MIX].years == pytest.approx(wf.metrics.years)

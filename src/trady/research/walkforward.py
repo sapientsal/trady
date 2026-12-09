@@ -57,6 +57,7 @@ class WalkForwardResult:
     n_variants: int
     sharpe_hurdle: float
     result: BacktestResult = field(repr=False, default=None)  # type: ignore[assignment]
+    spread_stress: Metrics | None = None   # nur der Spread verdoppelt
     exchange: str = ""
     data_level: str = ""
     run_id: int | None = None
@@ -97,6 +98,8 @@ class WalkForwardResult:
             row("  nur Market-Orders", self.worst_case),
             row("  doppelte Kosten", self.stressed),
         ]
+        if self.spread_stress is not None:
+            lines.append(row("  doppelter Spread", self.spread_stress))
         lines += [row(f"Kaufen+Halten {name}", m) for name, m in self.benchmarks.items()]
         lines += ["", "Je Abschnitt (eingestellt auf den Daten davor, getestet auf ungesehenen):"]
         for f in self.folds:
@@ -193,7 +196,7 @@ def walk_forward(
         raise ValueError("Zu wenig Daten fuer Walk-Forward mit diesen Abschnittslaengen")
 
     folds: list[Fold] = []
-    parts: dict[str, list[BacktestResult]] = {"main": [], "worst": [], "stress": []}
+    parts: dict[str, list[BacktestResult]] = {"main": [], "worst": [], "stress": [], "spread": []}
     # Tauschgebuehr Euro <-> Quote-Waehrung: getauscht wird einmal am Anfang und (in der Bewertung) einmal am Ende,
     # nicht in jedem Testabschnitt. Die Abschnitte rechnen darum ohne Tauschgebuehr; der Hintausch wird vom
     # Startkapital abgezogen, der Ruecktausch von jedem Punkt der zusammengesetzten Wertkurve.
@@ -227,6 +230,8 @@ def walk_forward(
                                   eval_start=test_start, order_mode="market_only", liquidate_at_end=True),
             "stress": run_backtest(make(best_params), test_set, costs.stressed(2.0), initial_capital=capital["stress"],
                                    fx=fold_fx, eval_start=test_start, liquidate_at_end=True),
+            "spread": run_backtest(make(best_params), test_set, costs.double_spread(), initial_capital=capital["spread"],
+                                   fx=fold_fx, eval_start=test_start, liquidate_at_end=True),
         }
         for key, run in runs.items():
             parts[key].append(run)
@@ -243,6 +248,7 @@ def walk_forward(
     metrics = compute_metrics(chained["main"], phases)
     worst = compute_metrics(chained["worst"], phases)
     stressed = compute_metrics(chained["stress"], phases)
+    spread2 = compute_metrics(chained["spread"], phases)
 
     oos = dataset.slice(None, folds[-1].test_end)
     benchmarks = {
@@ -271,7 +277,7 @@ def walk_forward(
                           data_from=folds[0].test_start, data_to=folds[-1].test_end,
                           metrics=metrics.to_dict(), flags=flags)
         n_variants = count_variants(conn)
-        stored = {**metrics.to_dict(), "quote": chained["main"].quote,
+        stored = {**metrics.to_dict(), "return_double_spread": spread2.total_return, "quote": chained["main"].quote,
                   "return_quote": None if chained["main"].return_quote is None else float(chained["main"].return_quote)}
         run_id = record_run(conn, kind="walkforward", strategy=probe, dataset=dataset, costs=costs, fx=fx,
                             result=chained["main"], metrics=stored,
@@ -282,7 +288,8 @@ def walk_forward(
 
     return WalkForwardResult(
         strategy=probe.name, timeframe=dataset.timeframe, markets=list(markets), folds=folds, metrics=metrics,
-        worst_case=worst, stressed=stressed, benchmarks=benchmarks, flags=flags, grid_size=len(grid),
+        worst_case=worst, stressed=stressed, spread_stress=spread2, benchmarks=benchmarks, flags=flags,
+        grid_size=len(grid),
         n_variants=n_variants, sharpe_hurdle=sharpe_hurdle(n_variants, metrics.years), result=chained["main"],
         exchange=dataset.exchange, data_level=level, run_id=run_id, eligible=bool(eligible), ineligible_reason=reason,
     )
