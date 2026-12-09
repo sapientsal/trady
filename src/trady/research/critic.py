@@ -166,14 +166,19 @@ def close_objection(conn: Connection, report_id: int, objection: int, *, actor: 
 def verdict(conn: Connection, report_ids: list[int], *, version_id: int | None = None) -> tuple[bool, str]:
     """(ohne offenen Einwand?, Begruendung) ueber die Berichte eines Pruefprogramms.
 
-    Mit ``version_id`` zaehlen zusaetzlich alle frueheren Berichte des Sprachmodells zu dieser Version, in denen
+    Mit ``version_id`` zaehlen zusaetzlich alle frueheren Berichte des Sprachmodells zu dieser Version und zu jeder
+    anderen Version mit demselben Pruefungsschluessel, in denen
     noch ein Einwand offen ist: ein Einwand verschwindet nicht dadurch, dass das Pruefprogramm noch einmal laeuft.
     Schliessen kann ihn nur der Nutzer. (Die festen Regeln liefern bei gleichen Zahlen dieselben Einwaende neu.)
     """
     report_ids = list(report_ids)
     if version_id is not None:
-        earlier = conn.execute("SELECT id FROM critic_reports WHERE version_id = ? AND source = 'llm' AND available"
-                               " ORDER BY id", (version_id,)).fetchall()
+        # ueber den Pruefungsschluessel: eine neue Versionsnummer derselben Strategie (neuer Download, kosmetische
+        # Aenderung) erbt die offenen Einwaende ihrer Vorgaengerin
+        earlier = conn.execute(
+            "SELECT r.id FROM critic_reports r JOIN strategy_versions v ON v.id = r.version_id"
+            " WHERE v.exam_key = (SELECT exam_key FROM strategy_versions WHERE id = ?) AND r.source = 'llm' AND r.available"
+            " ORDER BY r.id", (version_id,)).fetchall()
         report_ids = sorted({int(r[0]) for r in earlier if open_objections(conn, int(r[0]))} - set(report_ids)) + report_ids
     reasons = []
     for report_id in report_ids:

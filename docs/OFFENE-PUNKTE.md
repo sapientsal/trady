@@ -73,6 +73,13 @@ Ergänzung ab Phase 1 (Vorgabe vom 09.12.2026):
 | 39 | Prüfung Phase 2, N07 | 12 von 40 Mutationen bemerkt kein Test (u. a. `approved` durch `system`, Stop im Walk-Forward, Punkt 8: Datenebene und Verlust, Bedingungen von Punkt 7, Bootstrap-Niveau). Der Code ist dort richtig, es fehlen Tests an der Grenze | Vollprüfung Ende Phase 3 |
 | 40 | Prüfung Phase 2, N08 | `kraken-fetch`: Prüfsummen-Liste und Teile kommen vom selben Server; doppelte Namen in der Liste werden nicht abgelehnt. Schutz ist der Vergleich des ganzen Archivs in `kraken-import` | sobald der Server steht (vor dem ersten Abruf dort) |
 | 41 | Prüfung Phase 2, N09 | Vermutung: die alte Funktion `final_exam` ist im Code weiter aufrufbar (nicht über die Kommandozeile) und würde einen Versuch am Register vorbei verbrauchen | Phase 3 (Vollprüfung) |
+| 42 | Nachprüfung Phase 2, L1 | Die Prüfprogramme der Day-Trading-Versionen 5 bis 8 wurden nach der Korrektur von Punkt 6 nicht neu gerechnet; ihr gespeicherter Punkt 6 nennt den Zeitanteil. Am Urteil ändert das nichts | bei der nächsten Prüfung dieser Versionen |
+| 43 | Nachprüfung Phase 2, L2 | Läuft während einer Abschlussprüfung in einem zweiten Prozess `validate` für dieselbe Version, wird „nicht bestanden“ nachgetragen und die Version ist Retired. Nötig: Sperre je Prüfungsschlüssel | **vor der ersten echten Abschlussprüfung** |
+| 44 | Nachprüfung Phase 2, L3 | Ein Abbruch zwischen Freigabe und Verbrauch lässt die Freigabe offen; die Version kann ihre Prüfung dann nicht mehr ablegen und ist auch nicht Retired | **vor der ersten echten Abschlussprüfung** |
+| 45 | Nachprüfung Phase 2, L4 und L6 | `set_status(approved)` trägt einen verlorenen Versuch nicht nach und liest die Deflated Sharpe Ratio aus dem letzten Prüfprogramm statt frisch | Phase 5 (vor Approved) |
+| 46 | Nachprüfung Phase 2, L5 | Die Code-Prüfsumme einer Strategie deckt `core/regimes.py` und künftige Importe nicht ab (heute ohne Wirkung) | Vollprüfung Ende Phase 3 |
+| 47 | Nachprüfung Phase 2, L7 | `trady rerun` meldet für Kraken-Läufe „ERGEBNIS WEICHT AB“, obwohl alle Kennzahlen gleich sind: die Prüfsumme rechnet über die Schreibweise von Dezimalzahlen (`8730.0` gegen `8730`). Bitvavo-Läufe sind identisch | Phase 3, früh (Reproduzierbarkeit) |
+| 48 | Nachprüfung Phase 2 | Sechs Mutationen an den Korrekturen bemerkt kein Test (Code-Prüfung in `run_exam`, frühere Einwände in `refresh_gates`, Approved trotz nicht bestandenem Prüfprogramm, Nachtrag aus F04) | Vollprüfung Ende Phase 3 |
 
 ## Vermerk für Phase 4: Nachrichtenquellen und Quellenverwaltung (Vorgabe vom 09.12.2026)
 

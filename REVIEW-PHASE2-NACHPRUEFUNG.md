@@ -143,7 +143,25 @@ Version regulär bis Challenger gebracht, mit `approved_level = False`. Versucht
 In einer getrennten Kopie (`git archive HEAD` im Scratch-Verzeichnis), dort `tests/test_gates.py` und
 `tests/test_review_phase2.py`. `src/` im Repository wurde nicht angefasst.
 
-MUTATIONSTABELLE
+Die unveränderte Kopie war grün (29 Tests). Ergebnis: **5 erkannt, 6 nicht erkannt**.
+
+| Nr. | Mutation | Ergebnis |
+|---|---|---|
+| M01 | `run_exam` ohne Code-Prüfung (`_same_code` entfernt) | **nicht erkannt**: der Belegtest zu F06 prüft nur `run_gates` |
+| M02 | `except BaseException` zurück zu `except Exception` | nicht erkannt: der spätere Nachtrag fängt den Fall auf (doppelte Absicherung) |
+| M03 | `run_exam` trägt nicht nach | nicht erkannt: Punkt 9 trägt nach, die Wiederholung scheitert am Verbrauch |
+| M04 | Punkt 9 (`_exam_criterion`) trägt nicht nach | nicht erkannt: im Test hat `run_exam` vorher schon nachgetragen |
+| M05 | `refresh_gates` wertet frühere Einwände nicht | **nicht erkannt**: der Belegtest zu F03 prüft nur `run_gates` |
+| M07 | Approved trotz nicht bestandenem letzten Prüfprogramm (nur „fehlt“ wird geprüft) | **nicht erkannt** |
+| M06 | Auflagen ohne Bestätigung | erkannt |
+| M08 | Verkettung ohne `invested_share` | erkannt |
+| M09 | Punkt 6 wieder mit Zeitanteil | erkannt |
+| M10 | `run_gates` ohne Code-Prüfung | erkannt |
+| M11 | `approved_level` nicht geprüft | erkannt |
+
+Der Code ist an allen sechs Stellen heute richtig (M01, M05 und M07 habe ich oben mit eigenen Versuchen geprüft); es
+fehlt je ein Test. Für die Liste, zu Punkt 39: Abschlussprüfung bei geändertem Code, `--refresh` mit altem offenen
+Einwand, Approved nach nicht bestandenem neueren Prüfprogramm, je einzeln Abbruch mit und ohne späteren Nachtrag.
 
 ## Nicht geprüft
 
@@ -155,4 +173,14 @@ MUTATIONSTABELLE
 
 ## Testlauf
 
-TESTLAUF
+Ganze Testreihe am Stand `531f0b0` mit meinem Belegtest (`pytest -q` ohne Dateiangabe): genau ein Test schlägt
+fehl, `tests/test_review_phase2_nach.py::test_p2_n10_open_llm_objection_also_counts_for_a_version_with_the_same_exam_key`,
+aus dem im Fund genannten Grund. Kein vorhandener Test schlägt fehl; die sechs Belegtests der ersten Prüfung sind grün.
+(Die Zeile mit der Gesamtzahl habe ich nicht mitgeschnitten.)
+
+## Korrektur nach der Nachprüfung (vom Erbauer)
+
+- **P2-N10 mittel: behoben.** `verdict` sucht frühere Berichte des Sprachmodells jetzt über den Prüfungsschlüssel
+  statt über die Versionsnummer. Der Belegtest besteht. Diese Korrektur hat kein unabhängiger Prüfer mehr gesehen
+  (zwei Runden sind die Grenze).
+- L1 bis L7 und die sechs unbemerkten Mutationen stehen in `docs/OFFENE-PUNKTE.md`, Punkte 42 bis 48.
