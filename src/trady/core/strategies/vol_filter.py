@@ -41,6 +41,9 @@ class VolatilityFilter(Strategy):
     def variant_key(self) -> str:
         return f"{self.inner.variant_key}+volfilter{sorted(self.params.items())}"
 
+    def recipe(self) -> dict[str, Any]:
+        return {"wrap": "volfilter", "params": dict(self.params), "inner": self.inner.recipe()}
+
     def on_bar(self, ts: int, bars: dict[str, Candle]) -> list[Signal]:
         for market, bar in bars.items():
             if market in self._atr:

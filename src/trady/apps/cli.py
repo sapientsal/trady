@@ -30,6 +30,7 @@ from typing import Any
 from trady.core import db
 from trady.core.costs import ConstantFx, CostModel, FxSeries
 from trady.research.runner import evaluate_strategy, final_exam
+from trady.research.runs import RunContext, rerun
 from trady.research.walkforward import expand_grid, walk_forward
 from trady.core.config import Config, ConfigError, load_config
 from trady.intelligence.dataset import HoldoutGuard, load_dataset
@@ -101,7 +102,7 @@ def cmd_strategies(args, cfg: Config) -> int:
 
 def cmd_download(args, cfg: Config) -> int:
     conn = _connect(args, cfg)
-    store = CandleStore(conn)
+    store = CandleStore(conn, full_access="ingest")
     timeframes = args.timeframes or cfg.require("data.timeframes")
     quotes = args.quotes or cfg.require("general.quote_candidates")
     years = args.years or cfg.require("data.history_years")
@@ -134,7 +135,7 @@ def _fx(cfg: Config, store: CandleStore, exchange: str, quote: str, timeframe: s
     candles = store.load(exchange, f"{quote}/EUR", timeframe, None, end)
     if not candles:
         raise SystemExit(f"Kein Euro-Kurs fuer {quote} gespeichert. Erst 'trady download' ausfuehren.")
-    return FxSeries(candles, timeframe)
+    return FxSeries(candles, timeframe, exchange=exchange, market=f"{quote}/EUR")
 
 
 def _setup(args, cfg: Config):
@@ -148,6 +149,7 @@ def _setup(args, cfg: Config):
         initial_capital=cfg.require("backtest.initial_capital_eur"),
         min_trades=cfg.require(f"backtest.min_trades_{cls.area}"),
         suspicion=cfg.require("suspicion"),
+        ctx=RunContext.from_config(cfg),
     )
     if args.synthetic:
         print("*** TESTDATEN (synthetisch). Das Ergebnis sagt nichts ueber echte Maerkte. ***\n")
@@ -207,12 +209,41 @@ def cmd_final_exam(args, cfg: Config) -> int:
     if bounds is None:
         print("Noch keine Daten geladen. Erst 'trady download' und Walk-Forward ausfuehren.")
         return 1
-    fx = _fx(cfg, store, exchange, args.quote, args.timeframe, bounds[1])
+    fx_market = None if args.quote == cfg.require("general.base_currency") else f"{args.quote}/EUR"
     ev = final_exam(conn, store, guard, exchange, cls, markets, params, args.timeframe,
-                    CostModel.from_config(cfg, args.quote), fx=fx, **common)
+                    CostModel.from_config(cfg, args.quote), fx_market=fx_market, **common)
     print("ABSCHLUSSPRUEFUNG auf dem unberuehrten Datensatz\n")
     print(ev.render().replace("BESTANDEN (vorlaeufig, Walk-Forward steht aus)", "BESTANDEN"))
     _holdout_note(guard, used=True)
+    return 0
+
+
+def cmd_rerun(args, cfg: Config) -> int:
+    """Wiederholt einen gespeicherten Backtest-Lauf und vergleicht das Ergebnis (Bauplan V1.1 final, G)."""
+    conn = db.connect()
+    guard = HoldoutGuard(conn, cfg.require("data.holdout_months"))
+    try:
+        report = rerun(conn, args.run_id, guard=guard, ctx=RunContext.from_config(cfg))
+    except (KeyError, ValueError) as exc:
+        print(f"Nicht wiederholt: {exc}")
+        return 2
+    print(report.render())
+    return 0 if report.matches else 1
+
+
+def cmd_runs(args, cfg: Config) -> int:
+    """Listet gespeicherte Backtest-Laeufe."""
+    conn = db.connect()
+    rows = conn.execute(
+        "SELECT id, ts, kind, strategy, data_level, segment, exchange, markets_json, git_commit, git_dirty, eligible,"
+        " ineligible_reason, rerun_of, matches FROM backtest_runs ORDER BY id DESC LIMIT ?", (args.limit,)).fetchall()
+    for r in rows:
+        state = "zaehlt" if r[10] else f"zaehlt nicht: {r[11]}"
+        again = f", Wiederholung von {r[12]} ({'identisch' if r[13] else 'ABWEICHEND'})" if r[12] is not None else ""
+        print(f"{r[0]:>5}  {iso(r[1])[:16]}  {r[2]:<11} {r[3]:<28} {r[4]:<9} {r[5]:<7} {r[6]} {r[7]}  "
+              f"Commit {r[8][:10]}{'+' if r[9] else ''}  [{state}{again}]")
+    if not rows:
+        print("Noch keine Laeufe gespeichert.")
     return 0
 
 
@@ -267,7 +298,7 @@ def cmd_paper(args, cfg: Config) -> int:
     now = _now_ms()
     if args.synthetic:
         source = SyntheticSource(start=now - 400 * 86_400_000, end=now)
-        prices = LastClosePrices(CandleStore(conn), source.name)
+        prices = LastClosePrices(CandleStore(conn, full_access="trading"), source.name)
         print("TESTDATEN: Zufallskurse, keine echten Maerkte.")
     else:
         source = CcxtSource(cfg.require("general.exchange"))
@@ -465,7 +496,7 @@ def cmd_reoptimize(args, cfg: Config) -> int:
     per_day = 86_400_000 // timeframe_ms(args.timeframe)
     pid = stage2.reoptimize(conn, args.strategy, markets, dataset, CostModel.from_config(cfg, args.quote), expand_grid(options),
                             train_bars=args.train_days * per_day, test_bars=args.test_days * per_day, now=_now_ms(),
-                            min_trades=common["min_trades"], suspicion=common["suspicion"])
+                            min_trades=common["min_trades"], suspicion=common["suspicion"], ctx=common["ctx"])
     if pid is None:
         print("Kein neuer Vorschlag: die Parameter bleiben, oder ein Vorschlag wird schon geprueft.")
     else:
@@ -542,6 +573,14 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("-p", "--param", action="append", default=[], metavar="name=wert")
     p.add_argument("--confirm-once", action="store_true")
     p.set_defaults(func=cmd_final_exam)
+
+    p = sub.add_parser("rerun", help="Gespeicherten Backtest-Lauf wiederholen und Ergebnis vergleichen")
+    p.add_argument("run_id", type=int)
+    p.set_defaults(func=cmd_rerun)
+
+    p = sub.add_parser("runs", help="Gespeicherte Backtest-Laeufe auflisten")
+    p.add_argument("--limit", type=int, default=20)
+    p.set_defaults(func=cmd_runs)
 
     p = sub.add_parser("record-spread", help="Spread und Orderbuchtiefe aufzeichnen")
     p.add_argument("--minutes", type=float, default=0, help="Dauer (0 = eine Messung)")

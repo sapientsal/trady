@@ -73,7 +73,7 @@ def build(now=T0 + 300 * HOUR, loose=True):
     notifier = Notifier(conn, transport=world.telegram, chat_id=7)
     engine = TradingEngine(conn, executor, RiskManager(conn, clock=world.clock), notify=notifier, clock=world.clock)
     engine.add_strategy(SmaTrend(MARKETS, fast=5, slow=20), timeframe="1h", capital=1000.0)
-    runner = LiveRunner(engine, world, world, CandleStore(conn), notifier, clock=world.clock, sleep=lambda s: None)
+    runner = LiveRunner(engine, world, world, CandleStore(conn, full_access="trading"), notifier, clock=world.clock, sleep=lambda s: None)
     return conn, world, engine, runner
 
 
@@ -106,7 +106,7 @@ def test_live_loop_matches_backtest_over_the_same_period():
     assert conn.execute("SELECT COUNT(*) FROM trades").fetchone()[0] > 5
     assert engine.reconcile() == []
 
-    devs = compare_paper_to_backtest(engine, CandleStore(conn), "synthetic",
+    devs = compare_paper_to_backtest(engine, CandleStore(conn, full_access="trading"), "synthetic",
                                      {"sma_trend": lambda: SmaTrend(MARKETS, fast=5, slow=20)}, COSTS)
     assert len(devs) == 1 and not devs[0].flagged and abs(devs[0].gap) < 1e-4
 
@@ -169,7 +169,7 @@ def test_deviation_from_backtest_is_flagged():
     # kuenstliche Abweichung: Paper-Kapital weicht 10 % vom Backtest ab
     conn.execute("UPDATE equity_snapshots SET equity = equity * 0.9 WHERE ts = (SELECT MAX(ts) FROM equity_snapshots)")
     alerts = []
-    devs = compare_paper_to_backtest(engine, CandleStore(conn), "synthetic",
+    devs = compare_paper_to_backtest(engine, CandleStore(conn, full_access="trading"), "synthetic",
                                      {"sma_trend": lambda: SmaTrend(MARKETS, fast=5, slow=20)}, COSTS,
                                      notify=lambda k, t: alerts.append(t))
     assert devs[0].flagged and "weicht vom Backtest" in alerts[0]

@@ -11,10 +11,13 @@ from trady.core.db import Connection
 from dataclasses import dataclass, field
 from typing import Callable
 
-from trady.core.costs import CostModel
+from trady.core.costs import CostModel, FxSeries
 from trady.research.engine import BacktestResult, Fx, run_backtest
 from trady.research.experiments import count_variants, record_experiment, sharpe_hurdle
 from trady.research.lookahead import check_no_lookahead
+from trady.research.runs import RunContext, record_run
+from trady.intelligence.frozen import source_level
+from trady.core.money import dec
 from trady.research.metrics import Metrics, compute_metrics
 from trady.core.regimes import PHASES, label_candles
 from trady.research.suspicion import suspicion_flags
@@ -25,6 +28,7 @@ from trady.core.strategies.base import Strategy
 from trady.core.strategies.buy_and_hold import BuyAndHold
 
 MIX = "Mischung"
+LEVEL_NAMES = {"venue": "Handelsplatzdaten", "research": "Forschungsdaten", "synthetic": "TESTDATEN (synthetisch)"}
 
 
 @dataclass
@@ -45,6 +49,11 @@ class Evaluation:
     sharpe_hurdle: float
     lookahead_cuts: int
     data_notes: list[str] = field(default_factory=list)
+    exchange: str = ""
+    data_level: str = ""             # venue (Handelsplatz) | research (Forschung) | synthetic (Testdaten)
+    run_id: int | None = None        # Kennung des gespeicherten Laufs (trady rerun <id>)
+    eligible: bool = False           # zaehlt fuer Freigaben
+    ineligible_reason: str = ""
 
     @property
     def beats_buy_and_hold(self) -> bool:
@@ -70,6 +79,12 @@ class Evaluation:
             f"Strategie {self.strategy}  [{self.variant_key}]",
             f"Zeitraum {iso(self.start)} bis {iso(self.end)} ({self.metrics.years:.1f} Jahre, {self.timeframe}, "
             f"Abschnitt: {self.segment}), Ergebnis in Euro nach Kosten",
+            f"Datenebene: {LEVEL_NAMES.get(self.data_level, 'nicht belegt')}, Markt: {', '.join(self.result.markets)}"
+            f" auf {self.exchange or '?'}",
+        ]
+        if self.result.quote and self.result.quote != "EUR" and self.result.return_quote is not None:
+            lines.append(f"Rendite in {self.result.quote}: {self.result.return_quote:.1%}, in Euro: {self.metrics.total_return:.1%}")
+        lines += [
             "",
             f"{'':<28}{'Rendite':>10}{'p.a.':>9}{'max DD':>9}{'Sharpe':>8}{'Treffer':>8}{'Trades':>8}{'im Markt':>10}",
             row(self.strategy, self.metrics),
@@ -99,6 +114,9 @@ class Evaluation:
             lines.append(f"  ! {flag}")
         for note in self.data_notes:
             lines.append(f"  Daten: {note}")
+        if self.run_id is not None:
+            counts = "zaehlt fuer Freigaben" if self.eligible else f"zaehlt NICHT fuer Freigaben ({self.ineligible_reason})"
+            lines.append(f"Lauf {self.run_id} gespeichert, {counts}. Wiederholen: trady rerun {self.run_id}")
         lines.append(f"Gesamturteil: {'BESTANDEN (vorlaeufig, Walk-Forward steht aus)' if self.passed else 'NICHT BESTANDEN'}")
         return "\n".join(lines)
 
@@ -121,6 +139,7 @@ def evaluate_strategy(
     suspicion: dict | None = None,
     kind: str = "backtest",
     lookahead_cuts: int = 3,
+    ctx: RunContext | None = None,
 ) -> Evaluation:
     probe = factory()
     step = timeframe_ms(dataset.timeframe)
@@ -145,10 +164,19 @@ def evaluate_strategy(
         flags.append("HAERTETEST: mit doppelten Kosten nicht mehr im Plus")
 
     n_variants = 1
+    run_id, eligible, reason = None, False, ""
+    level = ctx.level(dataset.exchange, list(probe.markets), probe.area) if ctx else source_level(dataset.exchange, "")
     if conn is not None:
         record_experiment(conn, strategy=probe.name, params=probe.params, variant_key=probe.variant_key, kind=kind,
                           data_from=result.start, data_to=result.end, metrics=metrics.to_dict(), flags=flags)
         n_variants = count_variants(conn)
+        stored = {**metrics.to_dict(), "quote": result.quote,
+                  "return_quote": None if result.return_quote is None else float(result.return_quote)}
+        run_id = record_run(conn, kind=kind, strategy=factory(), dataset=dataset, costs=costs, fx=fx,
+                            result=result, metrics=stored,
+                            spec={"engine": {"initial_capital": format(dec(initial_capital), "f"), "eval_start": eval_start}},
+                            seeds={"lookahead": list(range(1, cuts + 1))}, ctx=ctx)
+        eligible, reason = conn.execute("SELECT eligible, ineligible_reason FROM backtest_runs WHERE id = ?", (run_id,)).fetchone()
 
     notes = [f"{m}: {n} Kerzen ohne Handel flach aufgefuellt" for m, n in dataset.filled.items() if n]
     return Evaluation(
@@ -156,6 +184,7 @@ def evaluate_strategy(
         start=result.start, end=result.end, segment=dataset.segment, result=result, metrics=metrics,
         worst_case=worst, stressed=stressed, benchmarks=benchmarks, flags=flags, n_variants=n_variants,
         sharpe_hurdle=sharpe_hurdle(n_variants, metrics.years), lookahead_cuts=cuts, data_notes=notes,
+        exchange=dataset.exchange, data_level=level, run_id=run_id, eligible=bool(eligible), ineligible_reason=reason,
     )
 
 
@@ -169,14 +198,22 @@ def final_exam(
     params: dict,
     timeframe: str,
     costs: CostModel,
+    fx_market: str | None = None,
     **kwargs,
 ) -> Evaluation:
     """Abschlusspruefung auf dem unberuehrten Datensatz. Geht je Strategie genau einmal.
 
     Der Zugriff wird vor dem Rechnen unveraenderbar protokolliert. Ein zweiter
     Versuch (auch mit anderen Parametern) wird abgelehnt.
+    ``fx_market``: Markt fuer den Euro-Kurs der Quote-Waehrung (z. B. ``USDC/EUR``). Er wird mit derselben
+    Freigabe geladen wie die Kerzen der Pruefung.
     """
     probe = cls(markets, **params)
     dataset = load_dataset(store, exchange, markets, timeframe, guard, segment="holdout",
                            strategy=probe.name, variant_key=probe.variant_key, warmup_bars=probe.warmup)
+    if fx_market is not None:
+        candles = store.load(exchange, fx_market, timeframe, None, dataset.end, grant=dataset.grant)
+        if not candles:
+            raise ValueError(f"Kein Euro-Kurs {fx_market} gespeichert")
+        kwargs["fx"] = FxSeries(candles, timeframe, exchange=exchange, market=fx_market)
     return evaluate_strategy(conn, lambda: cls(markets, **params), dataset, costs, kind="holdout", **kwargs)

@@ -19,7 +19,10 @@ from trady.research.engine import BacktestResult, Fx, run_backtest
 from trady.research.experiments import count_variants, record_experiment, sharpe_hurdle
 from trady.research.metrics import Metrics, compute_metrics
 from trady.core.regimes import label_candles
-from trady.research.runner import MIX, run_benchmarks
+from trady.research.runner import LEVEL_NAMES, MIX, run_benchmarks
+from trady.research.runs import RunContext, record_run
+from trady.intelligence.frozen import source_level
+from trady.core.money import dec
 from trady.research.suspicion import suspicion_flags
 from trady.intelligence.dataset import Dataset
 from trady.core.models import iso, timeframe_ms
@@ -54,6 +57,11 @@ class WalkForwardResult:
     n_variants: int
     sharpe_hurdle: float
     result: BacktestResult = field(repr=False, default=None)  # type: ignore[assignment]
+    exchange: str = ""
+    data_level: str = ""
+    run_id: int | None = None
+    eligible: bool = False
+    ineligible_reason: str = ""
 
     @property
     def beats_buy_and_hold(self) -> bool:
@@ -78,6 +86,11 @@ class WalkForwardResult:
             f"Walk-Forward {self.strategy} auf {', '.join(self.markets)} ({self.timeframe})",
             f"{len(self.folds)} Abschnitte, ungesehen getestet von {iso(first.test_start)} bis {iso(last.test_end)}, "
             f"{self.grid_size} Parametersaetze je Abschnitt zur Auswahl",
+            f"Datenebene: {LEVEL_NAMES.get(self.data_level, 'nicht belegt')}, Boerse: {self.exchange or '?'}",
+        ]
+        if self.result is not None and self.result.quote != "EUR" and self.result.return_quote is not None:
+            lines.append(f"Rendite in {self.result.quote}: {self.result.return_quote:.1%}, in Euro: {self.metrics.total_return:.1%}")
+        lines += [
             "",
             f"{'NUR UNGESEHENE DATEN':<28}{'Rendite':>10}{'p.a.':>9}{'max DD':>9}{'Sharpe':>8}{'Treffer':>8}{'Trades':>8}{'im Markt':>10}",
             row(self.strategy, self.metrics),
@@ -100,6 +113,9 @@ class WalkForwardResult:
             f" (Mischung: {'ja' if self.beats_mix else 'nein'})",
         ]
         lines += [f"  ! {flag}" for flag in self.flags]
+        if self.run_id is not None:
+            counts = "zaehlt fuer Freigaben" if self.eligible else f"zaehlt NICHT fuer Freigaben ({self.ineligible_reason})"
+            lines.append(f"Lauf {self.run_id} gespeichert, {counts}. Wiederholen: trady rerun {self.run_id}")
         lines.append(f"Gesamturteil: {'BESTANDEN (Abschlusspruefung steht aus)' if self.passed else 'NICHT BESTANDEN'}")
         return "\n".join(lines)
 
@@ -109,8 +125,10 @@ def _chain(parts: list[BacktestResult], template: BacktestResult, capital: float
         strategy=template.strategy, params={}, variant_key=template.variant_key, markets=template.markets,
         timeframe=template.timeframe, initial_capital=capital, start=parts[0].start, end=parts[-1].end,
     )
+    out.initial_quote = parts[0].initial_quote
     for part in parts:
         out.equity += part.equity
+        out.equity_quote += part.equity_quote
         out.invested += part.invested
         out.fills += part.fills
         out.trades += part.trades
@@ -140,12 +158,14 @@ def walk_forward(
     min_trades: int = 30,
     suspicion: dict | None = None,
     wrap=None,
+    ctx: RunContext | None = None,
 ) -> WalkForwardResult:
     """``grid``: Liste von Parametersaetzen (hoechstens 12). Ohne Angabe: nur die Standardwerte.
 
     ``wrap``: optionale Huelle um jede Strategie (z. B. Volatilitaetsfilter).
     """
     grid = grid or [{}]
+    initial_capital = dec(initial_capital)
     if len(grid) > MAX_GRID:
         raise ValueError(f"Zu viele Parametersaetze ({len(grid)}). Erlaubt sind hoechstens {MAX_GRID}.")
     step = timeframe_ms(dataset.timeframe)
@@ -228,6 +248,8 @@ def walk_forward(
         flags.append("HAERTETEST: mit doppelten Kosten nicht mehr im Plus")
 
     n_variants = len(grid)
+    run_id, eligible, reason = None, False, ""
+    level = ctx.level(dataset.exchange, list(markets), probe.area) if ctx else source_level(dataset.exchange, "")
     if conn is not None:
         # Jeder ausprobierte Parametersatz zaehlt als Versuch
         for params in grid:
@@ -241,11 +263,20 @@ def walk_forward(
                           data_from=folds[0].test_start, data_to=folds[-1].test_end,
                           metrics=metrics.to_dict(), flags=flags)
         n_variants = count_variants(conn)
+        stored = {**metrics.to_dict(), "quote": chained["main"].quote,
+                  "return_quote": None if chained["main"].return_quote is None else float(chained["main"].return_quote)}
+        run_id = record_run(conn, kind="walkforward", strategy=probe, dataset=dataset, costs=costs, fx=fx,
+                            result=chained["main"], metrics=stored,
+                            spec={"walkforward": {"grid": grid, "train_bars": train_bars, "test_bars": test_bars,
+                                                  "initial_capital": format(initial_capital, "f")}},
+                            seeds={}, ctx=ctx)
+        eligible, reason = conn.execute("SELECT eligible, ineligible_reason FROM backtest_runs WHERE id = ?", (run_id,)).fetchone()
 
     return WalkForwardResult(
         strategy=probe.name, timeframe=dataset.timeframe, markets=list(markets), folds=folds, metrics=metrics,
         worst_case=worst, stressed=stressed, benchmarks=benchmarks, flags=flags, grid_size=len(grid),
         n_variants=n_variants, sharpe_hurdle=sharpe_hurdle(n_variants, metrics.years), result=chained["main"],
+        exchange=dataset.exchange, data_level=level, run_id=run_id, eligible=bool(eligible), ineligible_reason=reason,
     )
 
 

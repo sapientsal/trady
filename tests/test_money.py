@@ -83,7 +83,7 @@ def test_database_returns_decimal_and_keeps_every_digit(conn):
     ex.deposit("BTC", "0.000000000000000001")
     assert ex.balances()["BTC"] == D("1e-18") and isinstance(ex.balances()["BTC"], D)
     CandleStore(conn).upsert("x", "BTC/EUR", "1d", [Candle(T0, "0.1", "0.3", "0.1", "0.2", "1.23456789")])
-    (loaded,) = CandleStore(conn).load("x", "BTC/EUR", "1d")
+    (loaded,) = CandleStore(conn, full_access="ingest").load("x", "BTC/EUR", "1d")
     assert loaded == Candle(T0, D("0.1"), D("0.3"), D("0.1"), D("0.2"), D("1.23456789")) and isinstance(loaded.close, D)
 
 

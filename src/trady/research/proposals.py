@@ -26,6 +26,7 @@ from trady.core.costs import CostModel
 from trady.research.engine import run_backtest
 from trady.research.walkforward import MIX, walk_forward
 from trady.intelligence.dataset import Dataset
+from trady.intelligence.holdout import log_access
 from trady.intelligence.store import CandleStore
 from trady.core.db import DEFAULT_ACCOUNT_ID, audit
 from trady.core.models import timeframe_ms
@@ -145,11 +146,11 @@ def _wf_passes(wf) -> str | None:
 
 def reoptimize(conn: Connection, strategy: str, markets: list[str], dataset: Dataset, costs: CostModel,
                grid: list[dict[str, Any]], *, train_bars: int, test_bars: int, now: int, min_trades: int = 30,
-               suspicion: dict | None = None) -> int | None:
+               suspicion: dict | None = None, ctx=None) -> int | None:
     """Monatliche Neu-Optimierung. Liefert die Nummer des Vorschlags oder None, wenn sich nichts aendert."""
     cls = get_strategy(strategy)
     wf = walk_forward(conn, cls, markets, dataset, costs, grid=grid, train_bars=train_bars, test_bars=test_bars,
-                      min_trades=min_trades, suspicion=suspicion)
+                      min_trades=min_trades, suspicion=suspicion, ctx=ctx)
     new = {**cls.default_params, **wf.folds[-1].params}        # Auswahl im juengsten Trainingsfenster
     current = {**cls.default_params, **active_params(conn, strategy)}
     if new == current:
@@ -172,7 +173,12 @@ def reoptimize(conn: Connection, strategy: str, markets: list[str], dataset: Dat
 def _forward(strategy: Strategy, store: CandleStore, exchange: str, timeframe: str, start: int, now: int, costs: CostModel):
     step = timeframe_ms(timeframe)
     lo = start - (strategy.warmup + 50) * step
-    candles = {m: store.load(exchange, m, timeframe, lo, now) for m in strategy.markets}
+    # Der Vorwaertstest rechnet auf Kerzen, die erst NACH dem Vorschlag entstanden sind (wie ein Schatten-Paper-Lauf).
+    # Die liegen zwangslaeufig im gesperrten Bereich, darum der Zugriff wie der Handelsprozess. Der Zugriff wird
+    # protokolliert. Ab Phase 2 ersetzt die Challenger-Phase des Registers diesen Test (docs/OFFENE-PUNKTE.md).
+    log_access(store.conn, "forward_test", True, f"{strategy.variant_key} {exchange} {timeframe} {lo} bis {now}")
+    live = CandleStore(store.conn, full_access="trading")
+    candles = {m: live.load(exchange, m, timeframe, lo, now) for m in strategy.markets}
     if not all(candles.values()):
         return None
     res = run_backtest(strategy, Dataset(exchange, timeframe, candles, "paper"), costs, eval_start=start)
@@ -228,11 +234,11 @@ class Stage2Jobs:
     def __init__(self, conn: Connection, store: CandleStore, exchange: str, markets: list[str], costs: CostModel, *,
                  dataset_for: Callable[[str], Dataset | None], timeframes: dict[str, str], grids: dict[str, list[dict[str, Any]]],
                  clock: Callable[[], float], every_days: int = 30, check_days: int = 7,
-                 min_trades: dict[str, int] | None = None, suspicion: dict | None = None) -> None:
+                 min_trades: dict[str, int] | None = None, suspicion: dict | None = None, ctx=None) -> None:
         self.conn, self.store, self.exchange, self.markets, self.costs = conn, store, exchange, markets, costs
         self.dataset_for, self.timeframes, self.grids = dataset_for, timeframes, grids
         self._clock, self.every, self.check = clock, every_days * DAY, check_days * DAY
-        self.min_trades, self.suspicion = min_trades or {}, suspicion
+        self.min_trades, self.suspicion, self.ctx = min_trades or {}, suspicion, ctx
 
     def _due(self, key: str, every: int, now: int) -> bool:
         from trady.core.db import kv_get, kv_set
@@ -269,7 +275,8 @@ class Stage2Jobs:
                     raise RuntimeError(f"keine Entwicklungsdaten fuer {timeframe}")
                 area = get_strategy(strategy).area
                 return reoptimize(self.conn, strategy, self.markets, dataset, self.costs, grid, train_bars=730 * per_day,
-                                  test_bars=180 * per_day, now=now, min_trades=self.min_trades.get(area, 30), suspicion=self.suspicion)
+                                  test_bars=180 * per_day, now=now, min_trades=self.min_trades.get(area, 30), suspicion=self.suspicion,
+                                  ctx=self.ctx)
             self._safe(f"neu-optimierung {strategy}", job)
 
     def tick(self) -> None:

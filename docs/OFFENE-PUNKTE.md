@@ -16,6 +16,18 @@ Risikogrenzen stehen hier nie: sie werden immer sofort behoben.
 - Bleibt nach der zweiten Runde ein hoher oder mittlerer Fund offen, entscheidet der Nutzer.
 - Im Etappenbericht: Zahl der Funde je Stufe, was behoben ist, was hier steht.
 
+Ergänzung ab Phase 1 (Vorgabe vom 09.12.2026):
+
+- **Beleg:** Zu jedem Fund der Stufe hoch oder mittel liefert der Prüfer ein konkretes Beispiel
+  (Eingabe, erwartetes Ergebnis, tatsächliches Ergebnis), möglichst als Test, der vor der Korrektur
+  fehlschlägt. Funde ohne Beleg gelten als Vermutung und kommen auf diese Liste.
+- **Stufen:**
+  - hoch: kann Geld kosten, eine falsche Order auslösen, eine Risikogrenze umgehen, ein
+    Backtest-Ergebnis verfälschen oder Schlüssel offenlegen.
+  - mittel: falsches Verhalten unter realistischen Bedingungen ohne direkten Geldschaden, oder eine
+    fehlende Prüfung an einer Stelle, die der Bauplan verlangt.
+  - niedrig: Stil, Lesbarkeit, unwahrscheinliche Randfälle, Verbesserungsvorschläge.
+
 ## Liste
 
 | Nr. | Aus | Punkt | Geplant |
@@ -28,3 +40,54 @@ Risikogrenzen stehen hier nie: sie werden immer sofort behoben.
 | 6 | Phase 0, F20 | Umgebung `dev` ohne `--synthetic` liest echte öffentliche Marktdaten. Orders gehen in `dev` immer an die simulierte Börse. Klären, ob `dev` auch für Daten nur Testdaten nutzen soll | Phase 1 |
 | 7 | Phase 0, F9 | Hält der Bot an (Abgleich, gescheiterte Stornierung), sehen die Strategien in dieser Zeit keine Kerzen. Nach der Freigabe ist ein Neustart mit Aufwärmen nötig, damit die Indikatoren stimmen | Phase 3 (Ablauf Notabschaltung und Halt) |
 | 8 | Phase 0 | Nicht prüfbar ohne Zugang: Anthropic- und Telegram-Anbindung gegen den echten Dienst, Docker-Build | Phase 4, sobald Schlüssel und Server da sind |
+| 9 | Vorgabe 09.12.2026 | Ein gescheiterter Verkauf darf erst wiederholt werden, nachdem per eigener Order-ID bei der Börse geprüft wurde, ob der vorige Versuch doch ausgeführt wurde. Kein blindes Wiederholen (heute wiederholt `_retry_later` im Paper-Betrieb ohne diese Rückfrage) | Phase 3 (Order State Manager) |
+| 10 | Vorgabe 09.12.2026 | Getrennte Datenbankrechte für Agenten und Research müssen aktiv sein, BEVOR der erste Agent läuft (verschärft Punkt 2) | Phase 4, vor dem ersten Agentenlauf |
+| 11 | Vorgabe 09.12.2026 | Die Zeit vor Phase 3 (alte Risikogrenzen, alter Order-Weg) zählt nicht für die 6 Wochen Paper Trading der Go/No-Go-Kriterien. Die Frist beginnt mit den neuen Grenzen und dem neuen Order-Weg. Der Beginn wird beim Start des neuen Order-Wegs als Datum festgehalten | Phase 3 (Datum setzen), Phase 4/5 (Frist prüfen) |
+| 12 | Vorgabe 09.12.2026 | Nachrichtenquellen und Quellenverwaltung, siehe Abschnitt unten. Das Datenmodell (`news_sources`, `news_source_changes`) ist angelegt, gebaut wird in Phase 4 | Phase 4 |
+| 13 | Phase 1 | Der Vorwärtstest des Lernkreislaufs rechnet auf Kerzen aus dem gesperrten Bereich (Kerzen, die nach dem Vorschlag entstanden sind). Der Zugriff ist protokolliert und auf diese eine Stelle begrenzt. Sauber wird es, wenn die Challenger-Phase des Registers (Paper) diesen Test ersetzt | Phase 2 (Register) |
+| 14 | Phase 1 | „Je Version genau eine Abschlussprüfung“ gilt heute strenger je Strategie (alle Varianten zusammen). Die Zuordnung je Version, „durchgefallen = Retired“ und das geteilte Sicherheitsniveau in der Statistik kommen mit dem Register. Zähler und Teiler (`significance_divisor`) sind vorhanden | Phase 2 |
+
+## Vermerk für Phase 4: Nachrichtenquellen und Quellenverwaltung (Vorgabe vom 09.12.2026)
+
+Alles im Schattenmodus. Jetzt angelegt ist nur das Datenmodell (Migration 0005).
+
+**Quellen als Daten**
+- Tabelle `news_sources`: Typ, Kennung, Name, Status (Beobachtung, aktiv, pausiert, entfernt),
+  hinzugefügt von, Datum, Rolle (Kanal oder Referenzquelle), Kennzeichen „bestätigend“.
+- Startliste Telegram: AMK_Mapping, GeoPWatch, thecradlemedia, MegaGeopolitics, ClashReport,
+  Bellum Acta, OnlyFinance_Pro, BitcoinInsightsDaily, WatcherGuru. Die Liste ist noch NICHT
+  eingetragen: beim Einrichten wird je Kanal geprüft, ob er existiert und der echte ist. Unklare
+  Kanäle werden gemeldet, nicht geraten.
+- Dazu Agenturen und Originalquellen (Zentralbanken, Behörden) über Feeds als Referenzquellen.
+
+**Verwaltung im Dashboard**
+- Admin-Formular unter AI Agents/Intelligence: Quelle hinzufügen, pausieren, entfernen. Nur Rolle admin.
+- Beim Hinzufügen eines Kanals: Existenz prüfen, Name, Abonnentenzahl und Alter anzeigen, erst nach
+  Bestätigung speichern.
+- Neue Quellen starten immer im Status Beobachtung und zählen nie automatisch als bestätigende
+  Quelle. Hochstufen nur durch den Nutzer.
+- Jede Änderung unveränderlich protokollieren (`news_source_changes`).
+- Das ist die EINZIGE Schreibfunktion im Dashboard. Risikogrenzen, Kapital, Strategie-Status und
+  Schlüssel bleiben außerhalb. Abweichung vom Bauplan: siehe `docs/BAUPLAN-AENDERUNGEN.md`.
+
+**Verarbeitung**
+- Vor der KI ein Stichwortfilter auf Marktthemen (Zinsen, Zentralbanken, Öl, Sanktionen,
+  Regulierung, große Eskalation).
+- Gleiche Meldungen aus mehreren Kanälen zu EINEM Ereignis mit EINEM KI-Aufruf zusammenfassen.
+- Das KI-Tageslimit gilt unabhängig von der Zahl der Quellen.
+- Texte aus Kanälen sind fremde Daten: nur lesen, feste strukturierte Ausgabe, kein Zugriff auf
+  Orders oder Konfiguration.
+
+**Messung**
+- Je Ereignis: welche Kanäle es wann gemeldet haben, ob und wann eine Referenzquelle es bestätigt
+  hat, Bewertung des Agenten, Kursreaktion von BTC, ETH, XRP nach 15 Minuten, 1 Stunde, 24 Stunden.
+- Je Kanal: Bestätigungsquote, Zeitvorsprung in Minuten, Falschmeldungen, Anteil der Meldungen mit
+  Marktreaktion.
+- Zwei Varianten parallel: (a) Telegram allein zählt als Auslöser, (b) nur mit Bestätigung durch
+  eine Referenzquelle. Für beide: Hätte die Warnung Verluste vermieden oder Gewinne gekostet?
+- Auswertung im Dashboard, Bericht nach 4 Wochen Laufzeit.
+
+**Zugang**
+- Telegram-Kanäle mitlesen braucht ein Nutzerkonto. Der Nutzer richtet ein eigenes Konto mit
+  separater Nummer ein. In Phase 4 melden, was gebraucht wird. Zugangsdaten nur über
+  Umgebungsvariablen.

@@ -91,9 +91,11 @@ class FxSeries:
     Ein Kurs gilt erst ab dem Schluss seiner Kerze als bekannt.
     """
 
-    def __init__(self, candles: Sequence[Candle], timeframe: str) -> None:
+    def __init__(self, candles: Sequence[Candle], timeframe: str, *, exchange: str = "", market: str = "") -> None:
         if not candles:
             raise ValueError("FxSeries braucht Kerzen")
+        # Herkunft merken: ein Backtest-Lauf legt auch den Wechselkurs als Datensatz ab (Reproduzierbarkeit)
+        self.candles, self.timeframe, self.exchange, self.market = list(candles), timeframe, exchange, market
         step = timeframe_ms(timeframe)
         self._times = [c.ts + step for c in candles]
         self._rates = [dec(c.close) for c in candles]

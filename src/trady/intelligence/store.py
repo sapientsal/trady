@@ -6,11 +6,38 @@ from trady.core.db import Connection
 from typing import Iterable
 
 from trady.core.models import Candle
+from trady.intelligence.holdout import HoldoutError, HoldoutGrant, locked_from, log_access
+
+FULL_ACCESS = ("trading", "ingest")     # Handelsprozess und Daten-Download brauchen die juengsten Kerzen
 
 
 class CandleStore:
-    def __init__(self, conn: Connection) -> None:
+    """Kerzenspeicher mit Sperre fuer den unberuehrten Datensatz.
+
+    Ohne ``full_access`` (also fuer Research) gibt ``load`` keine Kerze aus dem gesperrten Bereich
+    heraus, ausser mit einer Freigabe des ``HoldoutGuard``. Ein Versuch wird protokolliert und
+    abgelehnt, nicht still gekuerzt.
+    """
+
+    def __init__(self, conn: Connection, *, full_access: str | None = None) -> None:
+        if full_access is not None and full_access not in FULL_ACCESS:
+            raise ValueError(f"full_access muss einer von {FULL_ACCESS} sein")
         self.conn = conn
+        self.full_access = full_access
+
+    def _check_lock(self, exchange: str, market: str, timeframe: str, end: int | None, grant: HoldoutGrant | None) -> None:
+        if self.full_access is not None or isinstance(grant, HoldoutGrant):
+            return
+        limit = locked_from(self.conn)
+        detail = f"{exchange} {market} {timeframe} bis {end}"
+        if limit is None:
+            log_access(self.conn, "research", False, f"{detail}: Grenze noch nicht festgeschrieben")
+            raise HoldoutError("Die Grenze des unberuehrten Datensatzes ist noch nicht festgeschrieben. "
+                               "Research darf vorher keine Kerzen lesen.")
+        if end is None or end > limit:
+            log_access(self.conn, "research", False, f"{detail}: gesperrt ab {limit}")
+            raise HoldoutError(f"Kerzen ab {limit} gehoeren zum unberuehrten Datensatz und sind fuer Research gesperrt "
+                               f"(angefragt bis {end}).")
 
     def upsert(self, exchange: str, market: str, timeframe: str, candles: Iterable[Candle]) -> int:
         rows = [(exchange, market, timeframe, c.ts, c.open, c.high, c.low, c.close, c.volume) for c in candles]
@@ -24,8 +51,9 @@ class CandleStore:
         return len(rows)
 
     def load(self, exchange: str, market: str, timeframe: str,
-             start: int | None = None, end: int | None = None) -> list[Candle]:
+             start: int | None = None, end: int | None = None, *, grant: HoldoutGrant | None = None) -> list[Candle]:
         """Kerzen mit ``start <= ts < end``, aufsteigend."""
+        self._check_lock(exchange, market, timeframe, end, grant)
         sql = "SELECT ts, open, high, low, close, volume FROM candles WHERE exchange = ? AND market = ? AND timeframe = ?"
         args: list = [exchange, market, timeframe]
         if start is not None:

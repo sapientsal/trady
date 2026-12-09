@@ -10,87 +10,15 @@ from __future__ import annotations
 
 from trady.core.db import Connection
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
 
 from trady.intelligence.quality import QualityReport, check_candles, fill_small_gaps
 from trady.intelligence.store import CandleStore
-from trady.core.db import audit, now_ms
-from trady.core.models import Candle, from_ms, iso, timeframe_ms, to_ms
+from trady.intelligence.holdout import HoldoutError, HoldoutGrant, HoldoutGuard, locked_from, months_before  # noqa: F401  (hier weiter importierbar)
+from trady.core.models import Candle, timeframe_ms
 
 
 class DataQualityError(RuntimeError):
     """Die Daten haben die Pruefung nicht bestanden. Kein Backtest."""
-
-
-class HoldoutError(RuntimeError):
-    """Unerlaubter Zugriff auf den unberuehrten Datensatz."""
-
-
-def months_before(ts: int, months: int) -> int:
-    dt = from_ms(ts)
-    total = dt.year * 12 + (dt.month - 1) - months
-    year, month = divmod(total, 12)
-    day = min(dt.day, 28)  # vermeidet ungueltige Tage wie 31. Februar
-    return to_ms(datetime(year, month + 1, day, tzinfo=timezone.utc))
-
-
-class HoldoutGuard:
-    def __init__(self, conn: Connection, months: int = 6) -> None:
-        self.conn = conn
-        self.months = months
-
-    def boundary(self) -> tuple[int, int] | None:
-        rows = dict(self.conn.execute("SELECT key, value FROM meta WHERE key IN ('holdout_start', 'holdout_end')").fetchall())
-        if "holdout_start" not in rows:
-            return None
-        return int(rows["holdout_start"]), int(rows["holdout_end"])
-
-    def pin(self, data_end: int) -> tuple[int, int]:
-        """Schreibt die Grenze fest. ``data_end`` ist das (exklusive) Ende der Historie.
-
-        Ein zweiter Aufruf aendert nichts mehr.
-        """
-        existing = self.boundary()
-        if existing:
-            return existing
-        start = months_before(data_end, self.months)
-        self.conn.execute("INSERT INTO meta (key, value) VALUES ('holdout_start', ?)", (str(start),))
-        self.conn.execute("INSERT INTO meta (key, value) VALUES ('holdout_end', ?)", (str(data_end),))
-        self.conn.commit()
-        audit(self.conn, "holdout_pinned", {"from": iso(start), "to": iso(data_end), "months": self.months})
-        return start, data_end
-
-    @staticmethod
-    def base_name(strategy: str) -> str:
-        """Eine Strategie mit Filter (``name+filter``) ist dieselbe Strategie: sie bekommt keinen zweiten Versuch."""
-        return strategy.split("+")[0]
-
-    def used_by(self, strategy: str) -> bool:
-        return self.conn.execute("SELECT 1 FROM holdout_usage WHERE strategy = ?",
-                                 (self.base_name(strategy),)).fetchone() is not None
-
-    def check_unused(self, strategy: str) -> None:
-        if self.used_by(strategy):
-            raise HoldoutError(
-                f"Strategie {self.base_name(strategy)!r} hat den unberuehrten Datensatz bereits verbraucht. "
-                "Wer danach die Strategie aendert, hat keinen ungesehenen Datensatz mehr."
-            )
-
-    def claim(self, strategy: str, variant_key: str, note: str = "") -> tuple[int, int]:
-        """Verbraucht den unberuehrten Datensatz fuer diese Strategie. Geht nur einmal."""
-        bounds = self.boundary()
-        if bounds is None:
-            raise HoldoutError("Grenze des unberuehrten Datensatzes ist noch nicht festgeschrieben")
-        self.check_unused(strategy)
-        note = note or (f"Variante {strategy}" if strategy != self.base_name(strategy) else "")
-        strategy = self.base_name(strategy)
-        self.conn.execute(
-            "INSERT INTO holdout_usage (ts, strategy, variant_key, holdout_from, holdout_to, note) VALUES (?, ?, ?, ?, ?, ?)",
-            (now_ms(), strategy, variant_key, bounds[0], bounds[1], note),
-        )
-        self.conn.commit()
-        audit(self.conn, "holdout_used", {"strategy": strategy, "variant_key": variant_key})
-        return bounds
 
 
 @dataclass
@@ -100,7 +28,8 @@ class Dataset:
     candles: dict[str, list[Candle]]
     segment: str                       # dev | holdout
     reports: dict[str, QualityReport] = field(default_factory=dict)
-    filled: dict[str, int] = field(default_factory=dict)
+    filled: dict[str, int] = field(default_factory=dict)   # je Markt: als "kein Handel" aufgefuellte Kerzen
+    grant: HoldoutGrant | None = field(default=None, repr=False, compare=False)   # nur bei segment='holdout'
 
     @property
     def markets(self) -> list[str]:
@@ -157,16 +86,20 @@ def load_dataset(
     if segment == "holdout":
         if not strategy or not variant_key:
             raise HoldoutError("Der unberuehrte Datensatz braucht Strategie und Variante (wird protokolliert)")
-        guard.check_unused(strategy)        # schon verbraucht: gar nicht erst laden
+        guard.check_available(strategy)     # schon verbraucht: gar nicht erst laden (Ablehnung wird protokolliert)
+        grant = guard.grant("exam", f"{strategy} [{variant_key}] {exchange} {','.join(markets)} {timeframe}")
         lo, hi = h_start - warmup_bars * step, h_end
     else:
-        lo, hi = start, h_start
+        grant = None
+        # Ende der Entwicklungsdaten: der Beginn des unberuehrten Datensatzes. Ist der verbraucht, gehoert er
+        # zu den Forschungsdaten, und gesperrt ist erst, was danach kommt.
+        lo, hi = start, locked_from(store.conn)
 
     data: dict[str, list[Candle]] = {}
     reports: dict[str, QualityReport] = {}
     filled: dict[str, int] = {}
     for market in markets:
-        raw = store.load(exchange, market, timeframe, lo, hi)
+        raw = store.load(exchange, market, timeframe, lo, hi, grant=grant)
         candles, n_filled = fill_small_gaps(raw, timeframe, max_gap_bars)
         kwargs = dict(quality_kwargs or {})
         kwargs.setdefault("max_gap_bars", 0)  # nach dem Fuellen darf keine Luecke mehr offen sein
@@ -180,4 +113,4 @@ def load_dataset(
         # Verbraucht wird erst jetzt: die Daten sind geladen und geprueft, die Auswertung findet wirklich statt.
         # Scheitert vorher die Datenpruefung, bleibt der einmalige Versuch erhalten.
         guard.claim(strategy, variant_key)
-    return Dataset(exchange, timeframe, data, segment, reports, filled)
+    return Dataset(exchange, timeframe, data, segment, reports, filled, grant)

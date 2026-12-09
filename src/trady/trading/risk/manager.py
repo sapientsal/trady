@@ -28,6 +28,8 @@ from trady.trading.risk.limits import require_human, RiskLimitError, RiskLimits,
 
 DAY_MS = 86_400_000
 KILL = "kill_switch"
+ALLOWED_DIRECTION = "long"
+ALLOWED_INSTRUMENT = "spot"
 
 
 @dataclass(frozen=True)
@@ -40,6 +42,8 @@ class OrderIntent:
     price: Decimal             # Referenzpreis (letzter Schlusskurs)
     ts: int
     reason: str = ""
+    direction: str = "long"    # long | short. In V1 ist nur long erlaubt
+    instrument: str = "spot"   # spot | future. In V1 ist nur spot erlaubt
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "qty", dec(self.qty))
@@ -167,6 +171,11 @@ class RiskManager:
 
     def _decide(self, intent: OrderIntent, ctx: RiskContext, emergency: bool = False) -> RiskDecision:
         limits = self.limits
+        # V1 handelt nur Kaeufe und Verkaeufe eigener Bestaende am Kassamarkt. Alles andere wird abgelehnt,
+        # auch bei der Notabschaltung: eine Short- oder Futures-Logik gibt es nicht.
+        if intent.direction != ALLOWED_DIRECTION or intent.instrument != ALLOWED_INSTRUMENT:
+            return RiskDecision(False, ZERO, (f"nur {ALLOWED_DIRECTION}/{ALLOWED_INSTRUMENT} erlaubt, "
+                                              f"nicht {intent.direction}/{intent.instrument}",))
         if intent.pot not in limits.pots:
             return RiskDecision(False, ZERO, (f"unbekannter Topf {intent.pot!r}",))
         if intent.qty <= 0 or intent.price <= 0:

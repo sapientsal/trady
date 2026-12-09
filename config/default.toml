@@ -8,7 +8,14 @@ base_currency = "EUR"            # Alles wird in Euro abgerechnet (Bauplan 2)
 coins = ["BTC", "ETH", "XRP"]
 quote_candidates = ["USDC", "EUR"]  # Offene Entscheidung, Wahl nach Spread-Messung
 
+# Auf welchem Markt die Strategien eines Bereichs spaeter handeln (Bauplan V1.1 final, E und J).
+# Nur Ergebnisse auf genau diesem Markt zaehlen als Handelsplatzdaten, alles andere als Forschungsdaten.
+[venue.quotes]
+swing = "EUR"
+daytrading = "USDC"
+
 [data]
+research_exchange = "kraken"     # zweite Boerse fuer Forschungsdaten (nur lesen)
 history_years = 5
 timeframes = ["1h", "1d"]
 holdout_months = 6               # Unberuehrter Datensatz (Bauplan 5)

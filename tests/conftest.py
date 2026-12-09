@@ -79,7 +79,7 @@ def conn():
 
 @pytest.fixture
 def store(conn):
-    return CandleStore(conn)
+    return CandleStore(conn, full_access="ingest")
 
 
 @pytest.fixture

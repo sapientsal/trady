@@ -515,7 +515,7 @@ def test_chained_sections_keep_stops_rejections_and_cancellations():
 # --- F19: unveraenderliche Tabellen -----------------------------------------
 
 IMMUTABLE = ["audit_log", "trades", "journal", "holdout_usage", "transactions", "transaction_lots", "risk_config_versions",
-             "guard_events"]
+             "guard_events", "datasets", "backtest_runs", "holdout_sets", "holdout_access_log", "news_source_changes"]
 
 
 def test_exactly_the_expected_tables_are_immutable(conn):
@@ -545,6 +545,23 @@ def test_immutable_tables_reject_update_delete_and_truncate_with_real_rows(conn,
     sell_id = conn.execute(tx, (2, "sell")).fetchone()[0]
     conn.execute("INSERT INTO transaction_lots (account_id, mode, asset, buy_tx_id, sell_tx_id, qty, cost_eur, proceeds_eur,"
                  " acquired_ts, disposed_ts, holding_days) VALUES (1, 'paper', 'BTC', ?, ?, 1, 100, 100, 1, 2, 0)", (buy_id, sell_id))
+    # Phase 1: Datensaetze, Laeufe, unberuehrter Datensatz, Quellenprotokoll
+    from trady.core.costs import CostModel
+    from trady.core.strategies.buy_and_hold import BuyAndHold
+    from trady.intelligence.dataset import Dataset
+    from trady.intelligence.holdout import HoldoutGuard
+    from trady.research.engine import run_backtest
+    from trady.research.runs import record_run
+    data = Dataset("x", "1d", {"BTC/EUR": [Candle(i * 86_400_000, 1, 2, 1, 2, 1) for i in range(5)]}, "dev")
+    strategy = BuyAndHold(["BTC/EUR"])
+    record_run(conn, kind="backtest", strategy=strategy, dataset=data, costs=CostModel.free(), fx=None,
+               result=run_backtest(BuyAndHold(["BTC/EUR"]), data, CostModel.free()), metrics={}, spec={}, seeds={}, ctx=None)
+    guard = HoldoutGuard(conn)
+    guard.pin(10 * 365 * 86_400_000)
+    guard.grant("rerun", "x")
+    sid = conn.execute("INSERT INTO news_sources (kind, identifier, name, added_by, added_ts) VALUES ('feed', 'f', 'F', 'admin', 1)"
+                       " RETURNING id").fetchone()[0]
+    conn.execute("INSERT INTO news_source_changes (ts, source_id, actor, action) VALUES (1, ?, 'admin', 'hinzugefuegt')", (sid,))
     conn.commit()
     count = conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
     assert count >= 1
@@ -688,7 +705,7 @@ def test_restart_between_candle_close_and_execution_fills_at_the_next_open_via_t
         engine = TradingEngine(conn, PaperExecutor(conn, R.COSTS), RiskManager(conn, clock=world.clock), notify=notifier,
                                clock=world.clock)
         engine.add_strategy(SmaTrend(R.MARKETS, fast=5, slow=20), timeframe="1h", capital=1000.0)
-        return conn, LiveRunner(engine, world, world, CandleStore(conn), notifier, clock=world.clock, sleep=lambda s: None)
+        return conn, LiveRunner(engine, world, world, CandleStore(conn, full_access="trading"), notifier, clock=world.clock, sleep=lambda s: None)
 
     def run(crashes):
         new_database()

@@ -15,6 +15,10 @@ from trady.core.models import Bar, Candle, OrderType, Signal
 from trady.core.money import ZERO
 
 
+class NotRepeatable(RuntimeError):
+    """Die Strategie laesst sich aus gespeicherten Angaben nicht neu bauen."""
+
+
 class Strategy(ABC):
     #: Eindeutiger Name des Plugins
     name: ClassVar[str] = ""
@@ -77,6 +81,13 @@ class Strategy(ABC):
         params = json.dumps(self.params, sort_keys=True)
         return f"{self.name}|{params}|{self.order_type.value}|{','.join(sorted(self.markets))}"
 
+    def recipe(self) -> dict[str, Any]:
+        """Alles, was noetig ist, um genau diese Strategie neu zu bauen (fuer wiederholbare Backtest-Laeufe)."""
+        if _REGISTRY.get(self.name) is not type(self):
+            raise NotRepeatable(f"Strategie {self.name!r} ist nicht angemeldet und darum nicht wiederholbar")
+        return {"name": self.name, "markets": list(self.markets), "params": dict(self.params),
+                "order_type": self.order_type.value}
+
     @classmethod
     def profile(cls) -> str:
         params = ", ".join(f"{k}={v}" for k, v in cls.default_params.items()) or "keine"
@@ -119,6 +130,20 @@ def get_strategy(name: str) -> type[Strategy]:
         return _REGISTRY[name]
     except KeyError:
         raise KeyError(f"Unbekannte Strategie {name!r}. Vorhanden: {sorted(_REGISTRY)}") from None
+
+
+def build_from_recipe(recipe: dict[str, Any]) -> Strategy:
+    """Gegenstueck zu ``Strategy.recipe``."""
+    if "wrap" in recipe:
+        if recipe["wrap"] != "volfilter":
+            raise ValueError(f"Unbekannte Huelle {recipe['wrap']!r}")
+        from trady.core.strategies.vol_filter import VolatilityFilter
+
+        return VolatilityFilter(build_from_recipe(recipe["inner"]), **recipe["params"])
+    params = dict(recipe["params"])
+    if recipe["order_type"] != "market":
+        params["order_type"] = recipe["order_type"]
+    return get_strategy(recipe["name"])(list(recipe["markets"]), **params)
 
 
 def all_strategies() -> dict[str, type[Strategy]]:

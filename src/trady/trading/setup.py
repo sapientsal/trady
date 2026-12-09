@@ -92,7 +92,7 @@ def build_paper(conn: Connection, cfg: Config, *, source: Any = None, prices: An
 
     if source is None:
         return engine, None
-    store = CandleStore(conn)
+    store = CandleStore(conn, full_access="trading")
 
     background = []
     if agents is not False and cfg.require("agents.enabled"):

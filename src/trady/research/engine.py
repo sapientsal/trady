@@ -85,6 +85,8 @@ class BacktestResult:
     start: int
     end: int
     equity: list[tuple[int, Decimal]] = field(default_factory=list)   # (Schlusszeit, Euro)
+    equity_quote: list[tuple[int, Decimal]] = field(default_factory=list)   # dasselbe in der Quote-Waehrung
+    initial_quote: Decimal = ZERO              # Startkapital in der Quote-Waehrung (zum Kurs des ersten Messbalkens)
     invested: list[bool] = field(default_factory=list)
     fills: list[Fill] = field(default_factory=list)
     trades: list[RoundTrip] = field(default_factory=list)
@@ -101,6 +103,17 @@ class BacktestResult:
     @property
     def final_equity(self) -> Decimal:
         return self.equity[-1][1] if self.equity else self.initial_capital
+
+    @property
+    def quote(self) -> str:
+        return self.markets[0].split("/")[1] if self.markets else ""
+
+    @property
+    def return_quote(self) -> Decimal | None:
+        """Nettorendite in der Quote-Waehrung (z. B. USDC), ohne den Wechselkurs zum Euro."""
+        if not self.equity_quote or self.initial_quote <= 0:
+            return None
+        return self.equity_quote[-1][1] / self.initial_quote - 1
 
 
 def run_backtest(
@@ -225,6 +238,7 @@ def run_backtest(
         if measuring and cash is None:
             # Startkapital in Euro wird zum zuletzt bekannten Kurs in die Quote-Waehrung getauscht
             cash = initial_capital / fx.rate_at(ts)
+            res.initial_quote = cash
 
         # 1) Offene Orders aus frueheren Kerzen ausfuehren: Verkaeufe zuerst, dann Kaeufe
         if pending:
@@ -272,6 +286,7 @@ def run_backtest(
             position_value = sum((qty[m] * last_close[m] for m in qty if qty[m] > 0), ZERO)
             equity_quote = cash + position_value
             res.equity.append((close_time, equity_quote * fx.rate_at(close_time)))
+            res.equity_quote.append((close_time, equity_quote))
             res.invested.append(position_value > DUST)
 
         # 3) Strategie sieht die eben geschlossene Kerze und nichts sonst
@@ -334,5 +349,6 @@ def run_backtest(
             res.fills.append(Fill(res.end, market, Side.SELL, amount, price, last_close[market], fee,
                                   OrderType.MARKET, last_ts, "Abschnittsende"))
         res.equity[-1] = (res.end, cash * fx.rate_at(res.end))
+        res.equity_quote[-1] = (res.end, cash)
     res.open_positions = {m: q for m, q in qty.items() if q > 0}
     return res

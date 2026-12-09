@@ -18,6 +18,7 @@ from trady.core.db import audit, kv_get, kv_set
 from trady.core.notify import Notifier
 from trady.intelligence.dataset import DataQualityError, HoldoutError, HoldoutGuard, load_dataset
 from trady.intelligence.store import CandleStore
+from trady.research.runs import RunContext
 from trady.research.compare import compare_paper_to_backtest
 from trady.research.proposals import Stage2Jobs
 from trady.trading.risk.limits import RiskLimitError
@@ -49,7 +50,7 @@ class ResearchJobs:
                                  timeframes=dict(cfg.require("paper.strategies")), grids=grids, clock=clock,
                                  every_days=int(cfg.require("learning.reoptimize_days")),
                                  min_trades={a: cfg.require(f"backtest.min_trades_{a}") for a in ("swing", "daytrading")},
-                                 suspicion=cfg.require("suspicion"))
+                                 suspicion=cfg.require("suspicion"), ctx=RunContext.from_config(cfg))
 
     def compare(self) -> list:
         """Abgleich Paper gegen Backtest (Bauplan 6). Liest den Stand des Handelsprozesses, veraendert ihn nicht."""
@@ -58,7 +59,9 @@ class ResearchJobs:
         except RiskLimitError:      # der Handelsprozess lief noch nie: es gibt nichts zu vergleichen
             return []
         factories = {name: factory for name, (_, factory) in strategy_factories(self.cfg, self.conn).items()}
-        return compare_paper_to_backtest(engine, self.store, self.exchange, factories, self.costs,
+        # Der Vergleich rechnet genau die Kerzen nach, auf denen Paper gehandelt hat. Die liegen im gesperrten Bereich.
+        # Er dient dem Betrieb (stimmt Paper mit dem Backtest ueberein?), nicht der Entwicklung von Strategien.
+        return compare_paper_to_backtest(engine, CandleStore(self.conn, full_access="trading"), self.exchange, factories, self.costs,
                                          tolerance=self.cfg.require("paper.deviation_tolerance"), notify=self.notifier.send)
 
     def tick(self) -> None:
