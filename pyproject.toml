@@ -25,6 +25,9 @@ trady = "trady.apps.cli:main"
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+"trady.core.migrations" = ["script.py.mako", "versions/*.py"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"

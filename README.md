@@ -1,6 +1,6 @@
 # trady
 
-Krypto-Trading-System V1 für BTC, ETH und XRP (Spot, Long-only) auf Bitvavo.
+Krypto-Trading-System (Bauplan V1.1 final) für BTC, ETH und XRP (Spot, Long-only) auf Bitvavo.
 Der Bauplan liegt in [docs/BAUPLAN.md](docs/BAUPLAN.md), die technischen
 Entscheidungen in [DECISIONS.md](DECISIONS.md).
 
@@ -8,9 +8,23 @@ Entscheidungen in [DECISIONS.md](DECISIONS.md).
 
 ## Einrichten
 
+Gebraucht werden Python ab 3.11, [uv](https://docs.astral.sh/uv/), PostgreSQL 16 und gitleaks.
+
 ```bash
-pip install -e ".[dev]"
-python -m pytest
+uv sync --all-extras --frozen        # feste Versionen aus uv.lock
+scripts/install-hooks.sh             # gitleaks als Pre-Commit-Hook
+.venv/bin/python -m pytest           # startet für die Tests einen eigenen Wegwerf-Cluster von PostgreSQL
+```
+
+Es gibt drei Umgebungen mit je eigener Datenbank und eigener Datei in `config/`:
+`dev` (simulierte Börse, Testdaten), `paper` (echte Daten, virtuelles Geld) und `live`
+(echtes Geld, nur hier werden Börsenschlüssel gelesen). Ohne `TRADY_ENV` und
+`TRADY_DATABASE_URL` startet nichts. Eine Datenbank gehört zu genau einer Umgebung.
+
+```bash
+export TRADY_ENV=dev
+export TRADY_DATABASE_URL=postgresql://trady:...@localhost/trady_dev
+trady db upgrade                     # Schema anlegen oder aktualisieren (Alembic)
 ```
 
 ## Benutzen
@@ -30,16 +44,17 @@ trady kill --reason "..."        # Notabschaltung
 trady risk show
 trady journal
 trady agents                     # Agenten im Schattenmodus: Urteile und API-Kosten
-trady proposals                  # Vorschläge des Lernkreislaufs (Freigabe nur durch dich)
+trady research-jobs               # Research-Prozess: eigener Dienst neben dem Bot, sendet nie Orders
+trady proposals                  # Vorschläge des Research-Prozesses (Freigabe nur durch dich)
 trady reoptimize sma_trend -g fast=20,50 -g slow=100,200
 trady dashboard-user <name>      # Admin für das Dashboard anlegen
-trady dashboard                  # Dashboard starten
+trady dashboard                  # Dashboard starten (nur lesend)
 ```
 
 Betrieb auf dem Server: [docs/DEPLOY.md](docs/DEPLOY.md).
 
-Ohne Netzzugang lässt sich die ganze Kette mit Testdaten durchspielen. Sie liegen
-in einer eigenen Datenbank und sind in jeder Ausgabe als Testdaten markiert:
+Ohne Netzzugang lässt sich die ganze Kette mit Testdaten durchspielen. Das geht nur in
+der Umgebung `dev`, und jede Ausgabe ist als Testdaten markiert:
 
 ```bash
 trady --synthetic download
@@ -48,28 +63,29 @@ trady --synthetic backtest sma_trend
 
 ## Aufbau
 
+Ein Repo, eine Datenbank, vier Pakete. Ein Test prüft die Abhängigkeiten: `core` kennt keines
+der anderen, `intelligence` weder `trading` noch `research`, und `trading` kennt `research` nicht.
+
 | Pfad | Inhalt |
 |---|---|
-| `src/trady/db.py` | Datenbank, Konto-ID in allen fachlichen Tabellen, unveränderbares Protokoll |
-| `src/trady/data/` | Datenquellen, Download, Datenprüfung, unberührter Datensatz, Spread-Messung |
-| `src/trady/strategies/` | Strategien als Plugins (Daten rein, Signal raus) |
-| `src/trady/backtest/` | Engine, Kosten, Kennzahlen, Marktphasen, Misstrauens-Alarm, Prüflauf |
-| `src/trady/risk/` | Risk Manager: Grenzen, Tages-Stopp, Gesamt-Stopp, Notabschaltung |
-| `src/trady/execution/` | Ausführung: Paper (virtuell) und Bitvavo (vorbereitet, gesperrt) |
-| `src/trady/trading/` | Handels-Engine, Dauerschleife, Trade-Tagebuch, Abgleich Paper gegen Backtest |
-| `src/trady/agents/` | KI-Agenten im Schattenmodus: News, Sentiment, Analyse, Makro. Kostenprotokoll |
-| `src/trady/learning/` | Lernkreislauf: Kapital umverteilen, Marktphasen, Agenten bewerten, Vorschläge, Research-Agent |
-| `src/trady/dashboard/` | Dashboard mit Anmeldung und Not-Aus-Knopf |
-| `src/trady/ops/` | Telegram-Meldungen, Lebenszeichen, Wächter |
-| `config/default.toml` | Annahmen und Schwellen. Eigene Werte in `config/local.toml` |
+| `src/trady/core/` | Datenbank (PostgreSQL, Alembic-Migrationen), Konfiguration, Geld (Decimal), Datentypen, Kostenmodell, Strategien, Meldungen |
+| `src/trady/trading/` | Handels-Engine, Dauerschleife, Risk Manager und Risikokonfiguration, Börsen (Paper, Bitvavo gesperrt), Tagebuch |
+| `src/trady/intelligence/` | Marktdaten, Datenprüfung, unberührter Datensatz, Spread-Messung, Agenten im Schattenmodus |
+| `src/trady/research/` | Backtest, Walk-Forward, Kennzahlen, Vorschläge. Läuft als eigener Prozess, nie im Handelsprozess |
+| `src/trady/apps/` | Einstiegspunkte: Kommandozeile und Dashboard |
+| `config/` | `default.toml` und je Umgebung `dev.toml`, `paper.toml`, `live.toml` |
+| `docs/` | Bauplan, Migrationsplan V1.1, Änderungen am Bauplan, Betrieb |
 
 ## Sicherheitsregeln
 
-- Die letzten 6 Monate der Historie sind gesperrt. Sie lassen sich je Strategie genau einmal laden.
-- Jeder Prüflauf zählt als Versuch. Mit jedem Versuch steigt die Hürde für ein gutes Ergebnis.
-- Zu gute Ergebnisse werden als „erst prüfen“ markiert, nicht als Gewinner.
-- Schlüssel stehen nur in Umgebungsvariablen (siehe `.env.example`), nie im Repo.
-- Risikogrenzen ändert nur ein Mensch. Bot, Agenten und Lernkreislauf werden abgewiesen, jede Änderung steht im Protokoll.
-- Echte Orders sind doppelt gesperrt (Konfiguration und Umgebungsvariable). Auszahlungen kennt der Code nicht.
+- Schlüssel stehen nur in Umgebungsvariablen (siehe `.env.example`), nie im Repo. gitleaks prüft jeden Commit und läuft im Test.
+- Geld, Preise und Stückzahlen sind `Decimal`. Ein Test verbietet Gleitkomma in allen Modulen, die Geld bewegen.
+- Zeiten sind UTC. Der Handelstag ist der UTC-Tag.
+- Abhängigkeiten sind fest gepinnt (`uv.lock`, `requirements.lock`). Der Test prüft sie auf bekannte Schwachstellen.
+- Kein stiller Ersatzwert bei Fehlern: fehlende Konfiguration, falsche Umgebung oder ein veraltetes Schema stoppen den Start.
+- Risikogrenzen ändert nur ein Mensch (Rolle admin), mit Grund. Jede Änderung ist eine neue, unveränderliche Zeile.
+- Protokoll, Trades, Tagebuch und Transaktionen lassen sich nicht ändern oder löschen (Trigger in der Datenbank).
+- Die letzten 6 Monate der Historie sind gesperrt. Jeder Prüflauf zählt als Versuch.
+- Echte Orders sind mehrfach gesperrt: Umgebung `live`, Konfiguration und Umgebungsvariable. Auszahlungen kennt der Code nicht.
 - Agenten laufen im Schattenmodus. Sie bewerten, lösen aber nichts aus und verhindern nichts.
-- Der Lernkreislauf verteilt Kapital nur innerhalb fester Grenzen um. Neue Parameter und Ideen sind Vorschläge, die erst nach bestandenem Test und deiner Freigabe gelten.
+- Das Dashboard ist nur lesend. Kapital wird nie automatisch verschoben.

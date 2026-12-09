@@ -22,7 +22,7 @@ import psycopg
 
 from trady.core.money import jsonable
 
-SCHEMA_HEAD = "0001"            # muss der neuesten Migration entsprechen (Test prueft das)
+SCHEMA_HEAD = "0002"            # muss der neuesten Migration entsprechen (Test prueft das)
 SYSTEM_ACCOUNT_ID = 0
 DEFAULT_ACCOUNT_ID = 1
 ENVIRONMENTS = ("dev", "paper", "live")

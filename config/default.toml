@@ -42,6 +42,27 @@ min_curve_r2 = 0.97      # auffaellig glatte Gewinnkurve
 # Risikogrenzen. Diese Werte sind nur die STARTWERTE beim ersten Anlegen der
 # Datenbank. Danach gelten die Werte in der Datenbank. Aendern darf sie nur ein
 # Mensch (trady risk set ...), der Bot fasst sie nie an (Bauplan 8b, Stufe 3).
+# Risikogrenzen nach Bauplan V1.1 final, Abschnitt B. Das sind nur die Startwerte fuer ein
+# neues Konto. Danach gilt der Stand in der Datenbank. Aendern kann ihn nur ein Mensch
+# (Rolle admin), jede Aenderung wird protokolliert.
+[risk_limits]
+risk_per_trade_swing = "0.005"    # 0,5 % des Gesamtkapitals je Swing-Trade (Verlust am Stop inkl. Kosten)
+risk_per_trade_day = "0.0025"     # 0,25 % je Day-Trade
+max_open_risk = "0.015"           # offenes Gesamtrisiko hoechstens 1,5 %
+risk_block = ["BTC", "ETH", "XRP"]  # zaehlen als ein Risikoblock
+max_committed = "0.50"            # gebundenes Kapital hoechstens 50 %
+max_committed_swing = "0.35"
+max_committed_day = "0.15"
+daily_loss = "0.015"              # 1,5 %: keine neuen Einstiege bis zum naechsten UTC-Tag
+weekly_loss = "0.04"              # 4 %: keine neuen Einstiege bis zur naechsten Woche
+drawdown_pause = "0.10"           # 10 % vom Hoechststand: Pause, nur Stops aktiv
+drawdown_flatten = "0.15"         # 15 %: glattstellen, Stopp, Neustart nur durch dich
+max_cost_share_of_risk = "0.15"   # Trade nur, wenn erwartete Kosten <= 15 % des Trade-Risikos
+usdc_peg_tolerance = "0.01"       # Stablecoin-Waechter: USDC weicht mehr als 1 % ab
+trading_capital_eur = "1000"      # Boersenlimit. Fuer echtes Geld legst du diesen Betrag selbst fest.
+
+# Alte Grenzen aus V1. Sie steuern nur noch den bisherigen Risk Manager im Paper-Betrieb
+# und entfallen, sobald der neue Order-Weg (Phase 3) die Grenzen oben durchsetzt.
 [risk]
 total_loss_pct = 0.30            # Gesamtverlust: stoppt das ganze System, ohne Ausnahme
 max_orders_per_minute = 10       # Bremse gegen Order-Stuerme
