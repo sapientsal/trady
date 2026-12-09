@@ -397,3 +397,24 @@ Ab hier gilt die V1.1-Ergänzung des Bauplans. Frühere Entscheidungen, die ihr 
 - `settle_lost_exam` trägt nichts nach, solange ein anderer Prozess die Sperre hält; Kriterium 9 meldet dann
   „Abschlussprüfung läuft gerade“. Erst wenn die Sperre frei ist (Prozess beendet), gilt ein verbrauchter Versuch
   ohne Ergebnis als verloren.
+
+## 231. Risk Manager V1.1 (Phase 3, Bauplan B)
+
+`trading/risk/rules.py`, Tests zuerst (`tests/test_risk_v11.py`, je Grenze ein auslösender Test). Auslegungen,
+wo B nichts Genaueres sagt:
+
+- **Kapital** für Risiko und Kapitalbindung ist der Kontowert in Euro, höchstens `trading_capital_eur`
+  (Börsenlimit). Liegt mehr auf der Börse, meldet der Wächter den Betrag darüber.
+- **Offenes Gesamtrisiko:** offene Positionen und offene Einstiegs-Orders zählen mit dem Verlust bis zum Stop
+  plus Verkaufskosten, nie unter null. Weil BTC, ETH und XRP ein Block sind, werden ihre Risiken ohne Abschlag
+  addiert. Ein neuer Einstieg wird auf den verbleibenden Rest verkleinert oder abgelehnt.
+- **Kapitalbindung:** Wert der Positionen und Einstiegs-Orders je Topf und insgesamt; verkleinern oder ablehnen.
+  Nach dem Verkleinern muss der Mindestwert der Börse erreicht sein.
+- **Drawdown 10 %:** Pause, solange der Drawdown bei mindestens 10 % liegt (B nennt für diese Stufe keinen
+  Neustart durch den Nutzer). **Drawdown 15 %:** Stopp mit Kennzeichen, das bestehen bleibt, auch wenn der Kurs
+  sich erholt; aufheben nur durch `admin` mit Grund, der Höchststand beginnt dann neu.
+- **Woche** beginnt Montag 00:00 UTC, **Tag** um 00:00 UTC. Tages- und Wochenbeginn sind der erste Kontostand
+  im neuen Zeitraum.
+- **Stablecoin-Wächter:** unbekannter USDC-Kurs zählt wie eine Abweichung (keine Einstiege auf USDC-Märkten).
+- **Ungenutztes USDC:** Grenze ist der Day-Trading-Topf laut Portfolio Manager (derzeit 0).
+- Ausstiege werden nie blockiert.
