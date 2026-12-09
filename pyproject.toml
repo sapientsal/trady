@@ -7,13 +7,17 @@ name = "trady"
 version = "0.1.0"
 description = "Krypto-Trading-System V1 (BTC, ETH, XRP, Spot, Long-only) nach docs/BAUPLAN.md"
 requires-python = ">=3.11"
+# Feste Versionen. Aenderungen nur bewusst, danach `uv lock` und Tests (inklusive Audit).
 dependencies = [
-    "ccxt>=4.4",
+    "ccxt==4.5.96",
+    "psycopg[binary]==3.3.10",
+    "alembic==1.20.1",
+    "sqlalchemy==2.1.10",
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8"]
-agents = ["anthropic>=1.0"]      # nur fuer die KI-Agenten mit echtem Schluessel
+agents = ["anthropic==2.18.0"]      # nur fuer die KI-Agenten mit echtem Schluessel
+dev = ["pytest==9.2.0", "pip-audit==2.10.1"]
 
 [project.scripts]
 trady = "trady.cli:main"

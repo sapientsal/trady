@@ -53,14 +53,13 @@ def _clean(text: str | None, limit: int) -> str:
 def _parse_time(text: str | None) -> int | None:
     if not text:
         return None
-    try:
-        return int(parsedate_to_datetime(text.strip()).timestamp() * 1000)
-    except (TypeError, ValueError):
-        pass
     m = re.match(r"(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)", text.strip())
     if m:       # Atom-Zeitstempel; Zeitzone wird als UTC gelesen (Genauigkeit auf Stunden reicht hier)
         return calendar.timegm(tuple(int(g) for g in m.groups()) + (0, 0, 0)) * 1000
-    return None
+    try:
+        return int(parsedate_to_datetime(text.strip()).timestamp() * 1000)
+    except (TypeError, ValueError):
+        return None     # unlesbares Datum: der Aufrufer setzt den Abrufzeitpunkt ein
 
 
 def parse_feed(name: str, raw: bytes, now: int) -> list[NewsItem]:

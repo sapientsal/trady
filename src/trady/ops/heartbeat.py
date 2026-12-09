@@ -16,9 +16,10 @@ import time
 import urllib.request
 from typing import Callable
 
-from trady.db import kv_get, kv_set
+from trady.db import audit, kv_get, kv_set
 
 KEY = "heartbeat"
+PING_ERROR = "heartbeat_ping_error"
 MAX_AGE_S = 300
 
 
@@ -26,10 +27,18 @@ def beat(conn: sqlite3.Connection, *, clock: Callable[[], float] = time.time,
          ping: Callable[[], None] | None = None) -> None:
     kv_set(conn, KEY, str(int(clock() * 1000)))
     if ping:
+        failed = kv_get(conn, PING_ERROR)
         try:
             ping()
-        except Exception:
-            pass        # der Ping ist ein Zusatz; faellt er aus, meldet sich der Dienst von selbst
+        except Exception as exc:        # der Handel laeuft weiter, aber der Ausfall wird festgehalten (einmal, nicht je Durchlauf)
+            if failed is None:
+                kv_set(conn, PING_ERROR, f"{type(exc).__name__}: {exc}")
+                audit(conn, "heartbeat_ping_failed", {"error": f"{type(exc).__name__}: {exc}"})
+        else:
+            if failed is not None:
+                conn.execute("DELETE FROM kv WHERE key = ?", (PING_ERROR,))
+                conn.commit()
+                audit(conn, "heartbeat_ping_recovered", {})
 
 
 def url_ping(url: str) -> Callable[[], None]:

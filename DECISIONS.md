@@ -204,3 +204,17 @@ unter `[risk]` und sind unten im Etappenbericht als offene Frage an dich aufgef�
 | 126 | Höchstens 3 Ideen je Monat. Jede Idee zählt als Versuch und erhöht die Hürde. Schon geprüfte Ideen laufen nicht noch einmal | Bauplan 5: wer viel probiert, findet Zufallstreffer |
 | 127 | Neue Ideen müssen im Vorwärtstest Kaufen und Halten schlagen. Danach warten sie auf deine Freigabe | Grundregel 1 des Bauplans gilt für jede Strategie |
 | 128 | Fehler in Stufe 2 (keine Daten, Modell nicht erreichbar) werden protokolliert und halten weder den Handel noch die anderen Aufgaben auf | Der Lernkreislauf ist eine Nebenaufgabe |
+
+# V1.1
+
+Ab hier gilt die V1.1-Ergänzung des Bauplans. Frühere Entscheidungen, die ihr widersprechen, sind überholt und unten genannt.
+
+## Phase 0: Migration
+
+| # | Entscheidung | Warum |
+|---|---|---|
+| 129 | Abhängigkeiten geprüft und auf feste Versionen gepinnt: ccxt 4.5.96 (Börsen-Bibliothek, sehr verbreitet, tägliche Releases), psycopg 3.3.10 (Standard-Treiber für PostgreSQL), alembic 1.20.1 und sqlalchemy 2.1.10 (Standard für Migrationen, vom selben Team), anthropic 2.18.0 (offizielles SDK, nur für die Agenten), pytest 9.2.0, pip-audit 2.10.1 (von der Python Packaging Authority) | Sicherheitsregel: existiert, verbreitet, gepflegt. Alle kommen von PyPI |
+| 130 | Lockfile `uv.lock` (mit Prüfsummen) und daraus `requirements.lock`. Ein Test prüft, dass beide zu `pyproject.toml` passen | Gleiche Versionen auf jedem Rechner |
+| 131 | `pip-audit` läuft im Test gegen das Lockfile. Ohne Netz schlägt der Test fehl, außer `TRADY_OFFLINE=1` ist bewusst gesetzt | Ein Audit, das still ausfällt, ist keins |
+| 132 | gitleaks 8.21.2 als Pre-Commit-Hook (`.githooks/pre-commit`, aktiviert mit `scripts/install-hooks.sh`) und im Test. Fehlt gitleaks, schlagen Hook und Test fehl. Ein zweiter Test legt einen erfundenen Schlüssel ab und prüft, dass der Scanner ihn findet | Ein Scanner, der nichts finden kann, schützt nicht |
+| 133 | Tests gegen stille Fehlerbehandlung (`except` ohne Typ, `except: pass`) und gegen Platzhalter (TODO, NotImplementedError) im Code | Arbeitsregeln V1.1. Der Test fand fünf Stellen, alle behoben: Fehler werden jetzt festgehalten oder gemeldet |

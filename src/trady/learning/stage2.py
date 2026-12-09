@@ -242,6 +242,7 @@ class ResearchAgent:
 
     def __init__(self, llm: LLM) -> None:
         self.llm = llm
+        self.rejected: list[str] = []
 
     def schema(self) -> dict[str, Any]:
         names = sorted({c.name for c in all_strategies().values()} - {"buy_and_hold"})
@@ -260,8 +261,8 @@ class ResearchAgent:
             try:
                 params = {p["name"]: p["value"] for p in raw.get("params", [])}
                 out.append(validate_spec({**raw, "params": params}))
-            except (ValueError, KeyError, TypeError):
-                continue        # ausserhalb der Bausteine: verworfen, ohne dass etwas laeuft
+            except (ValueError, KeyError, TypeError) as exc:    # ausserhalb der Bausteine: verworfen, ohne dass etwas laeuft
+                self.rejected.append(str(exc))
         return out
 
 

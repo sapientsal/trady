@@ -70,20 +70,24 @@ def _markets(cfg: Config, quote: str) -> list[str]:
     return [f"{coin}/{quote}" for coin in cfg.get("general.coins")]
 
 
+def _cast(raw: str) -> Any:
+    """Zahl, wenn es eine ist, sonst der Text."""
+    try:
+        return int(raw)
+    except ValueError:
+        try:
+            return float(raw)
+        except ValueError:
+            return raw
+
+
 def _parse_params(items: list[str]) -> dict[str, Any]:
     out: dict[str, Any] = {}
     for item in items:
-        key, _, raw = item.partition("=")
-        if not _:
+        key, sep, raw = item.partition("=")
+        if not sep:
             raise SystemExit(f"Parameter muss die Form name=wert haben: {item!r}")
-        for cast in (int, float):
-            try:
-                out[key] = cast(raw)
-                break
-            except ValueError:
-                continue
-        else:
-            out[key] = raw
+        out[key] = _cast(raw)
     return out
 
 

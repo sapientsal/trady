@@ -13,6 +13,7 @@ import sqlite3
 from dataclasses import dataclass, field
 from typing import Any
 
+from trady.db import audit
 from trady.backtest.costs import CostModel
 from trady.backtest.engine import BacktestResult, Fx, run_backtest
 from trady.backtest.experiments import count_variants, record_experiment, sharpe_hurdle
@@ -150,15 +151,17 @@ def walk_forward(
         strategy = cls(markets, **params)
         return wrap(strategy) if wrap else strategy
 
-    valid = []
+    valid, skipped = [], []
     for params in grid:
         try:
             make(params)
             valid.append(params)
-        except ValueError:
-            continue        # unsinnige Kombination (z. B. fast >= slow) wird uebersprungen
+        except ValueError as exc:       # unsinnige Kombination (z. B. fast >= slow): nicht pruefen, aber festhalten
+            skipped.append({"params": params, "grund": str(exc)})
     if not valid:
-        raise ValueError("Kein gueltiger Parametersatz")
+        raise ValueError(f"Kein gueltiger Parametersatz: {skipped}")
+    if skipped and conn is not None:
+        audit(conn, "walkforward_params_skipped", {"skipped": skipped})
     grid = valid
     probe = make(grid[0])
     warmup = max(make(p).warmup for p in grid)
