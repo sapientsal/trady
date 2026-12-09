@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "trady"
+version = "0.1.0"
+description = "Krypto-Trading-System V1 (BTC, ETH, XRP, Spot, Long-only) nach docs/BAUPLAN.md"
+requires-python = ">=3.11"
+dependencies = [
+    "ccxt>=4.4",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[project.scripts]
+trady = "trady.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

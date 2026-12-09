@@ -1,0 +1,41 @@
+# Standard-Konfiguration. Ueberschreiben in config/local.toml (nicht im Repo).
+# Geheimnisse stehen nie hier, nur in Umgebungsvariablen.
+
+[general]
+exchange = "bitvavo"
+base_currency = "EUR"            # Alles wird in Euro abgerechnet (Bauplan 2)
+coins = ["BTC", "ETH", "XRP"]
+quote_candidates = ["USDC", "EUR"]  # Offene Entscheidung, Wahl nach Spread-Messung
+db_path = "data/trady.sqlite"
+
+[data]
+history_years = 5
+timeframes = ["1h", "1d"]
+holdout_months = 6               # Unberuehrter Datensatz (Bauplan 5)
+outlier_return_threshold = 0.35  # Kerzenrendite, ab der ein Ausreisser gemeldet wird
+
+# Rechengrundlage fuer den Backtest (Stand Dez. 2026). Im Live-Betrieb werden
+# die Gebuehren ueber die API abgefragt und ueberschreiben diese Annahmen.
+[fees.USDC]
+maker = 0.0005
+taker = 0.0005
+
+[fees.EUR]
+maker = 0.0015
+taker = 0.0025
+
+# Annahmen, bis die Spread-Messung echte Werte liefert.
+[costs]
+slippage = 0.0005        # je Market-Order, Anteil vom Preis
+half_spread = 0.0003     # halber Spread, Anteil vom Preis
+limit_through = 0.0002   # Limit gilt erst als gefuellt, wenn der Kurs so weit DURCH das Limit handelt
+
+[backtest]
+initial_capital_eur = 1000.0
+min_trades_swing = 30
+min_trades_daytrading = 100
+
+[suspicion]
+max_annual_return = 0.30
+max_sharpe = 2.0
+min_curve_r2 = 0.97      # auffaellig glatte Gewinnkurve

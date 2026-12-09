@@ -1,0 +1,484 @@
+# Bauplan Krypto-Trading-Bot V1
+
+Dec 9, 2026 · Salem
+
+## 1. Ziel und Grundregeln
+
+V1 ist ein Trading-System für den eigenen Einsatz. Es soll in 2–3 Wochen gebaut sein und
+zeigen, ob es einen echten Vorteil gegenüber einfachem Halten gibt. Es ist noch kein
+Produkt für andere.
+
+- **Coins:** BTC, ETH, XRP
+- **Markt:** nur Spot, kein Hebel, keine Futures
+- **Messlatte:** Jede Strategie muss „Kaufen und Halten“ nach Gebühren und Slippage
+  schlagen. Sonst ist sie wertlos.
+- **Startkapital:** 3–5k € insgesamt, davon zum Start live nur 500–1.000 €
+- **Grundsatz:** Ausführlich bauen ist erlaubt, ausführlich glauben nicht. Jede Strategie
+  und jeder Agent besteht dieselbe Prüfung, bevor echtes Geld fließt.
+- **Rollen:** Die KI stellt Thesen auf, die Mathematik prüft sie, fester Code führt aus. Die KI
+  handelt nie direkt mit Geld.
+
+## 2. Architektur
+
+Modular aufgebaut: Jedes Modul hat eine klare Schnittstelle, damit später Börsen, Coins
+und Agenten andocken können, ohne dass der Kern umgebaut werden muss.
+
+1. **Data Layer:** holt und speichert Kursdaten (historisch und live)
+2. **Strategy Engine:** Strategien als austauschbare Plugins, alle mit derselben
+   Schnittstelle (Daten rein, Signal raus)
+3. **Backtest-Engine:** spielt Strategien auf historischen Daten durch, mit allen Kosten
+4. **Validierung:** Walk-Forward-Tests und Vergleich mit Kaufen und Halten
+5. **Paper-Trading-Engine:** führt Signale live mit virtuellem Geld aus
+6. **Risk Manager:** prüft jedes Signal vor der Ausführung und kann alles stoppen
+7. **Execution Layer:** Börsenanbindung, zuerst nur Paper, später live
+8. **Agenten-Schicht (Schattenmodus):** bewertet Signale, beeinflusst aber nichts
+9. **Logging und Datenbank:** jedes Signal, jeder Trade, jede Agenten-Bewertung mit
+   Zeitstempel
+10. **Dashboard:** zeigt alles an
+
+Technik-Vorschlag: Python, PostgreSQL oder SQLite für den Anfang, Börsenanbindung
+über die Bibliothek ccxt, Betrieb auf dem eigenen Hetzner-Server über Coolify.
+
+### Börse: Bitvavo
+
+- **Warum:** MiCA-reguliert (gilt in Deutschland), WebSocket- und REST-API, sehr
+  niedrige Gebühren auf USDC-Märkten
+- **Gebühren als Rechengrundlage im Backtest** (Stand Dez. 2026, vor dem Start im
+  Konto prüfen): USDC-Paare 0,05 % Maker / 0,05 % Taker; Euro-Paare 0,15 % Maker /
+  0,25 % Taker
+- **Bevorzugt USDC-Paare** (BTC/USDC, ETH/USDC, XRP/USDC, falls vorhanden), sonst
+  Euro-Paare
+- Gebühren werden beim Start live über die API abgefragt, nicht fest im Code
+  hinterlegt
+- Binance fällt raus (keine MiCA-Lizenz), Kraken ist auf der Einstiegsstufe für Day
+  Trading zu teuer
+
+**Offene Entscheidung: USDC oder Euro.** Die Wahl wird erst nach einer Messung
+getroffen, nicht vorab:
+
+- **Währungsrisiko:** Geht der Bot auf USDC-Märkten „in Cash“, hält er Dollar. Fällt der
+  Dollar gegen den Euro, verliert das Konto ohne Trade an Wert. Der Backtest rechnet
+  deshalb alles in Euro und bezieht den EUR/USD-Kurs ein.
+- **Spread messen:** In Woche 1 eine Woche lang Spread und Orderbuchtiefe für BTC, ETH
+  und XRP auf USDC- und Euro-Märkten aufzeichnen. Gewählt wird der Markt mit den
+  niedrigeren Gesamtkosten (Gebühr plus Spread).
+- **Gebühr prüfen:** Im Konto klären, ob die 0,05 % auf USDC-Paaren dauerhaft gelten
+  oder eine Aktion sind.
+- **Börsenrisiko:** Auf Bitvavo liegt nur das Trading-Kapital, nie mehr.
+
+### Vorbereitung für spätere Kunden
+
+V1 läuft nur für den eigenen Einsatz. Die Architektur wird aber so angelegt, dass später
+Kunden dazukommen können, ohne den Kern umzubauen. Das kostet jetzt fast nichts und
+spart später den Umbau.
+
+- **Konto als eigene Ebene:** Jede Tabelle (Positionen, Orders, Trades, Tagebuch,
+  Risikogrenzen, Kapitaltöpfe) trägt von Anfang an eine Konto-ID. In V1 gibt es genau
+  ein Konto.
+- **Trennung Signal und Ausführung:** Strategien und Agenten erzeugen Signale einmal
+  zentral. Die Ausführung läuft pro Konto, mit eigenem Kapital und eigenen
+  Risikogrenzen.
+- **Schlüssel pro Konto:** Börsenschlüssel werden verschlüsselt und getrennt je Konto
+  gespeichert, nie im Code.
+- **Börse austauschbar:** Die Börsenanbindung hängt hinter einer einheitlichen
+  Schnittstelle, damit Kunden später andere Börsen nutzen können.
+- **Rechte:** Das Dashboard bekommt von Anfang an eine Anmeldung mit Rollen (in V1 nur
+  Admin).
+- **Nachvollziehbarkeit:** Jede Order und jede Änderung an Einstellungen wird
+  unveränderbar protokolliert.
+
+**Bewusst nicht in V1:** Kundenregistrierung, Abrechnung, Kundenoberfläche. Vor dem
+ersten Kunden muss geklärt sein, welche Lizenz im jeweiligen Land nötig ist.
+
+## 3. Daten
+
+- **Historisch:** Kerzendaten (OHLCV) für BTC, ETH und XRP von einer großen Börse,
+  mindestens 4–5 Jahre, mit Bullenmarkt, Crash und Seitwärtsphase. Zeitrahmen: 1
+  Stunde und 1 Tag, optional 15 Minuten.
+- **Live:** laufende Kurse über die Börsen-API für Paper Trading.
+- **Kosten:** in V1 nur kostenlose Datenquellen. Kostenpflichtige Daten (z. B. On-Chain,
+  Liquidationen) erst, wenn klar ist, dass sie etwas bringen.
+- **Datenqualität:** Lücken und Ausreißer automatisch prüfen und melden. Ein Backtest
+  auf fehlerhaften Daten ist schlimmer als keiner.
+
+## 4. Strategien
+
+Das Framework nimmt beliebig viele Strategien auf. Zum Start 4–6 bekannte, einfache
+Typen, damit klar ist, ob die Prüfkette funktioniert:
+
+- **Trendfolge:** gleitende Durchschnitte (z. B. 50/200), steigt bei Aufwärtstrend ein
+- **Breakout:** Kauf, wenn der Kurs ein Hoch der letzten X Tage durchbricht
+- **Mean Reversion:** Kauf nach starkem Rückgang, z. B. über RSI oder Bollinger-Bänder
+- **Momentum-Rotation:** hält jeweils den stärksten der drei Coins oder geht in Cash
+- **Volatilitätsfilter:** als Zusatz für alle, nimmt Risiko raus, wenn der Markt extrem
+  schwankt
+
+Regeln:
+
+- Pro Strategie nur wenige Parameter. Je mehr Stellschrauben, desto eher passt sie sich
+  zufällig an die Vergangenheit an.
+- Keine massenhaften Parameter-Suchen. Wenn, dann nur mit Walk-Forward-Prüfung
+  (siehe Abschnitt 5).
+- Jede Strategie bekommt einen Steckbrief: Idee, Parameter, warum sie funktionieren
+  könnte.
+
+### Ausrichtung: Long-only, zwei Bereiche
+
+Der Bot handelt nur Long (Spot). Im Abwärtstrend geht er in Cash statt Short. Es gibt zwei
+getrennte Bereiche mit eigenem Kapital und eigenen Risikogrenzen:
+
+- **Swing:** Stunden- und Tageskerzen, Haltedauer Tage bis Wochen
+- **Day Trading:** 1-, 5- und 15-Minuten-Kerzen, Positionen werden spätestens am Ende
+  des Tages geschlossen
+
+### Day Trading im Detail
+
+**Daten:** Minutenkerzen für BTC, ETH, XRP, mindestens 1–2 Jahre. Live zusätzlich
+Orderbuch-Snapshots und Trades über WebSocket, damit Slippage realistisch gemessen
+werden kann.
+
+**Start-Strategien Intraday:**
+
+- **VWAP-Reversion:** Kauf, wenn der Kurs deutlich unter dem Tages-VWAP liegt,
+  Ausstieg bei Rückkehr
+- **Opening-Range-Breakout:** Ausbruch aus der Spanne der ersten Stunde nach US-
+  Börsenöffnung (15:30 Uhr deutscher Zeit)
+- **Intraday-Momentum:** Einstieg bei starkem Volumenanstieg mit Richtung, enger Stop
+- **Volatilitäts-Squeeze:** Ausbruch nach Phasen sehr geringer Schwankung
+
+**Gebühren sind hier entscheidend:**
+
+- Wo möglich Limit-Orders (Maker) statt Market-Orders (Taker), das senkt die
+  Gebühren deutlich
+- Backtest rechnet mit den echten Gebühren des eigenen Kontos
+- Härtetest: Jede Intraday-Strategie muss auch mit doppelten Gebühren und doppelter
+  Slippage noch im Plus sein
+
+**Eigene Risikogrenzen Day Trading:**
+
+- Eigener Kapitaltopf (Vorschlag: max. 30–40 % des Testkapitals)
+- Tagesverlust-Limit −3 %, danach Stopp bis zum nächsten Tag
+- Max. Anzahl Trades pro Tag, damit ein Fehler im Code nicht hunderte Trades auslöst
+- Alle Positionen werden vor Tagesende automatisch geschlossen
+
+**Vorteil fürs Testen:** Day Trading liefert viel schneller viele Trades. Nach 2–3 Wochen Paper
+Trading gibt es hier genug Daten für eine echte Aussage, beim Swing Trading nicht.
+
+**Agenten:** laufen auch hier im Schattenmodus, aber nur bei Signalen, nicht bei jeder Kerze,
+wegen API-Kosten und Geschwindigkeit.
+
+## 5. Backtest und Validierung
+
+Das ist das wichtigste Modul. Hier entscheidet sich, ob etwas echt ist oder Zufall.
+
+- **Kosten realistisch:** Börsengebühren je Trade, Slippage, Spread
+- **Walk-Forward:** Daten in Abschnitte teilen. Strategie auf Abschnitt A einstellen, auf
+  dem ungesehenen Abschnitt B testen, dann weiterschieben. Nur das Ergebnis auf
+  ungesehenen Daten zählt.
+- **Kennzahlen je Strategie:** Rendite netto, maximaler Drawdown, Sharpe Ratio,
+  Trefferquote, Anzahl Trades, Ergebnis je Marktphase
+- **Vergleich:** immer neben Kaufen und Halten von BTC, ETH, XRP und einer Mischung
+- **Keine Zukunftsdaten:** Jede Entscheidung darf nur Daten nutzen, die zu dem
+  Zeitpunkt bekannt waren. Der Code prüft das automatisch.
+
+### Schutz vor Selbsttäuschung
+
+- **Unberührter Datensatz:** Die letzten 6 Monate Daten werden komplett weggelegt und
+  weder beim Entwickeln noch im Walk-Forward benutzt. Sie werden genau einmal
+  verwendet, als Abschlussprüfung vor dem Paper Trading. Wer danach die Strategie
+  ändert, hat den Datensatz verbraucht.
+- **Mindestzahl Trades:** Ein Ergebnis zählt erst ab einer Mindestzahl an Trades
+  (Vorschlag: 100 im Day Trading, 30 im Swing). Darunter ist es Zufall.
+- **Zahl der Versuche mitzählen:** Das System protokolliert, wie viele Strategie- und
+  Parameter-Varianten getestet wurden. Je mehr Versuche, desto höher die Hürde für
+  ein „gutes“ Ergebnis.
+
+### Ehrliche Simulation von Limit-Orders
+
+Kerzendaten zeigen nicht, ob eine Limit-Order wirklich ausgeführt worden wäre. Limit-
+Orders werden zudem bevorzugt gefüllt, wenn der Kurs gegen einen läuft.
+
+- Eine Limit-Order gilt im Backtest und im Paper Trading nur als ausgeführt, wenn der
+  Kurs klar **durch** das Limit gehandelt hat, nicht wenn er es nur berührt.
+- Nicht ausgeführte Orders werden als verpasste Trades gezählt, nicht ignoriert.
+- Zusätzlich wird jede Strategie mit reinen Market-Orders (Taker-Gebühr plus Spread)
+  gerechnet. Das ist der Worst Case.
+- Die echten Werte liefert erst die Mikro-Live-Phase (siehe Abschnitt 11).
+
+### Derselbe Code für Backtest und Live
+
+- Die Strategie bekommt im Backtest die Daten Kerze für Kerze, genau wie im Live-
+  Betrieb, über dieselbe Schnittstelle und mit demselben Code. Sie sieht nie die ganze
+  Zeitreihe. So kann sie technisch nicht in die Zukunft schauen.
+- Signal bei Kerzenschluss, Ausführung frühestens zum nächsten Kurs, nie zum selben
+  Schlusskurs.
+
+### Misstrauens-Alarm
+
+Ergebnisse, die zu gut aussehen, werden automatisch als „erst prüfen“ markiert, nicht als
+Gewinner. Schwellen als Start: über 30 % Jahresrendite, Sharpe Ratio über 2 oder eine
+auffällig glatte Gewinnkurve. Solche Strategien werden zuerst auf Fehler im Test
+untersucht.
+
+### Datenpflichten
+
+- **Vollständige Historie:** Börsen liefern Kursdaten seitenweise. Der Download lädt alle
+  Seiten und prüft die Vollständigkeit, bevor gerechnet wird.
+- **Aufwärmphase:** Indikatoren brauchen Vorlauf. Die ersten Kerzen ohne gültige Werte
+  erzeugen keine Signale.
+
+## 6. Paper Trading
+
+- Alle Strategien, die Abschnitt 5 bestehen, laufen live mit virtuellem Geld.
+- Gleiche Kosten- und Slippage-Annahmen wie im Backtest.
+- Läuft 24/7 auf dem Server und läuft auch nach dem Live-Start parallel weiter.
+- Täglicher Abgleich: Weicht das Paper-Ergebnis stark vom Backtest ab, wird die
+  Strategie markiert und geprüft.
+
+## 7. Risikomanagement
+
+Fester Code, keine KI. Jedes Signal läuft hier durch, bevor es ausgeführt wird.
+
+- **Positionsgröße:** max. X % des Kapitals pro Trade (Start: 20–25 %)
+- **Verlust pro Tag:** bei −5 % Stopp für den Tag
+- **Gesamtverlust:** bei −30 % auf das Testkapital stoppt das ganze System, ohne
+  Ausnahme
+- **Notabschaltung:** ein Knopf (und ein Telegram-Befehl), der alle Positionen schließt
+  und den Bot stoppt
+- **Technische Sicherungen:** keine Trades bei veralteten Daten, Verbindungsfehlern oder
+  ungewöhnlich großen Kurssprüngen
+- **API-Schlüssel:** nur Handelsrecht, niemals Auszahlungsrecht
+
+### Betriebssicherungen (Pflicht vor echtem Geld)
+
+1. **Stop-Loss direkt an der Börse:** Jede offene Position hat eine Stop-Order, die bei
+   Bitvavo liegt. So ist sie geschützt, auch wenn Server oder Bot ausfallen.
+2. **Abgleich mit dem Börsenkonto:** Der Bot gleicht regelmäßig (z. B. jede Minute) seine
+   Positionen und Guthaben mit dem echten Konto ab. Bei Abweichungen (z. B. teilweise
+   ausgeführte Orders) stoppt er und meldet sich.
+3. **Lebenszeichen und Alarm:** Ein externer Check warnt per Telegram, wenn sich der Bot
+   5 Minuten nicht meldet.
+4. **Marktphasen-Erkennung:** Ein Filter erkennt Trend, Seitwärts und Chaos und schaltet
+   die passenden Strategien an oder aus.
+5. **Positionsgröße nach Schwankung:** Bei hoher Volatilität automatisch kleinere
+   Positionen (z. B. über ATR).
+
+**Sicherheit:** API-Schlüssel ohne Auszahlungsrecht, 2FA, IP-Sperre auf die Server-IP.
+
+### Robustheit im Live-Betrieb
+
+Erfahrungsberichte von Bot-Betreibern zeigen: Im Live-Betrieb scheitert selten die
+Strategie, meistens die Technik darum herum.
+
+1. **Eindeutige Order-ID:** Jede Order bekommt eine eigene ID, die der Bot vergibt. So
+   kann dieselbe Order nie doppelt abgeschickt werden.
+2. **Abgleich nach Abbruch und Neustart:** Nach jedem Verbindungsabbruch, Absturz
+   oder Server-Neustart gleicht der Bot zuerst offene Orders, Ausführungen und
+   Positionen mit der Börse ab. Erst danach handelt er weiter.
+3. **Bremse gegen Order-Stürme:** Ein zentraler Begrenzer für alle Anfragen an die Börse,
+   dazu eine Sperre, die bei ungewöhnlich vielen Orders pro Minute alles stoppt und
+   alarmiert.
+4. **Drift-Überwachung pro Trade:** Bei jedem Trade werden erwarteter und tatsächlicher
+   Preis gespeichert. Wächst die Abweichung über Wochen, warnt das System.
+5. **Prüfung vor jeder Order:** Mindestordergröße, Mindestwert und Preisgenauigkeit der
+   Börse werden vor dem Absenden geprüft.
+6. **Uhrzeit:** Die Serveruhr läuft synchron (NTP), sonst lehnt die Börse Anfragen ab.
+7. **Fehler sichtbar machen:** Jede abgelehnte Order und jeder API-Fehler wird
+   protokolliert und gemeldet, nichts wird still verschluckt.
+
+### Zwei feste Regeln für dich
+
+- **Keine Änderung am laufenden System**, ohne dass sie vorher denselben Backtest,
+  Walk-Forward und Paper-Test durchläuft. Kein Eingreifen aus Frust nach Verlusttagen.
+- **Trade-Tagebuch:** Jeder Trade wird mit Begründung gespeichert (Strategie, Signal,
+  Marktphase, Agenten-Meinung, Ergebnis). Entscheidungen werden anhand dieser
+  Daten getroffen, nicht aus dem Bauch.
+
+## 8. KI-Agenten im Schattenmodus
+
+Die Agenten werden in V1 komplett gebaut und laufen ab Tag 1 mit. Sie beeinflussen aber
+keinen Trade.
+
+**Warum Schattenmodus:** KI-Modelle kennen die Vergangenheit aus ihren Trainingsdaten.
+Ein Backtest mit Agenten wäre deshalb geschönt. Ehrlich messen lässt sich ihr Nutzen
+nur live, ab heute.
+
+**Agenten:**
+
+- **News-Agent:** liest Krypto-Nachrichten und bewertet sie (positiv, negativ, neutral,
+  Wichtigkeit)
+- **Sentiment-Agent:** bewertet die Marktstimmung, z. B. Fear & Greed Index und Social
+  Media
+- **Analyse-Agent:** bekommt jedes Strategie-Signal mit Kontext und sagt: zustimmen,
+  ablehnen oder neutral, mit Begründung
+
+### Makro- und Politik-Agent
+
+Vierter Agent, ebenfalls im Schattenmodus. Er beobachtet politische und wirtschaftliche
+Nachrichten, die Krypto bewegen: Zinsentscheidungen, Regulierung, Zölle, Konflikte,
+ETF-Entscheidungen.
+
+- **Rolle:** Risikofilter, kein Kaufsignal. Er meldet, wenn etwas Großes passiert, und
+  empfiehlt „Risiko runter“ oder „Day Trading pausieren“. Bei der Geschwindigkeit kann
+  er nicht gewinnen, beim Schutz vor schlechten Tagen schon.
+- **Quellen:** Nachrichten-Feeds und News-Schnittstellen als Basis, dazu eine feste Liste
+  geprüfter Telegram-Kanäle (Nachrichtenagenturen, offizielle Stellen). Signal- und
+  Pump-Gruppen bleiben draußen.
+- **Bestätigung:** Eine Meldung zählt erst, wenn zwei unabhängige Quellen sie
+  bestätigen.
+- **Absicherung:** Texte aus Kanälen sind fremde Inhalte. Der Agent gibt nur eine feste
+  Bewertung aus (Thema, Richtung, Wichtigkeit, Empfehlung) und kann selbst nichts
+  auslösen.
+- **Technik:** Telegram-Kanäle mitlesen geht nur über ein eigenes Nutzerkonto mit
+  Telefonnummer, nicht über einen normalen Bot.
+- **Auswertung:** wie bei den anderen Agenten nach 4–6 Wochen: Hätten seine
+  Warnungen Verluste vermieden?
+
+**Was gespeichert wird:** jede Bewertung mit Zeitstempel und Bezug zum Signal, z. B.
+„Agent hätte diesen Trade blockiert“.
+
+**Auswertung nach 4–6 Wochen:** Wären die Ergebnisse mit dem Agenten-Filter besser
+gewesen als ohne? Nur wenn ja, werden die Agenten scharfgeschaltet, zuerst als Filter
+(Trades blockieren), nicht als Auslöser.
+
+**Kosten:** API-Kosten pro Tag mitloggen und im Dashboard anzeigen.
+
+## 8b. Lernkreislauf
+
+Der Bot lernt von Anfang an aus seinen eigenen Trades, aber mit klaren Freigabestufen. Er
+soll Muster lernen, nicht dem Zufall hinterherlaufen. Grundlage ist das Trade-Tagebuch.
+
+**Stufe 1: darf der Bot alleine (ab Tag 1)**
+
+- **Kapital umverteilen:** Strategien mit guter Leistung in den letzten Wochen bekommen
+  mehr Kapital, schwache weniger. Feste Grenzen: keine Strategie unter 5 % oder über
+  40 %.
+- **Marktphasen lernen:** speichern, welche Strategie in welcher Phase funktioniert, und
+  danach gewichten
+- **Agenten bewerten:** messen, welcher Agent im Schattenmodus richtig lag
+
+**Stufe 2: darf der Bot vorschlagen, nur über den Test**
+
+- **Parameter nachjustieren:** monatliche Neu-Optimierung per Walk-Forward. Die neue
+  Version läuft im Paper Trading gegen die alte und ersetzt sie nur, wenn sie über
+  mehrere Wochen besser ist.
+- **Research-Agent:** formuliert neue Strategie-Ideen, die automatisch Backtest, Walk-
+  Forward und Paper Trading durchlaufen
+
+**Stufe 3: braucht immer deine Freigabe**
+
+- Eine Strategie bekommt echtes Geld
+- Risikogrenzen ändern (der Bot fasst sie nie selbst an)
+- Agenten scharfschalten
+
+**Wöchentlicher Lernbericht per Telegram:** Was hat funktioniert, was nicht, welche
+Vorschläge warten auf Freigabe.
+
+## 9. Dashboard
+
+Einfach und funktional, kein Schnickschnack in V1.
+
+- Übersicht: Kapital (Paper und live), Rendite gegenüber Kaufen und Halten
+- Tabelle aller Strategien: Backtest-Ergebnis, Walk-Forward-Ergebnis, Paper-Ergebnis,
+  Status
+- Offene Positionen und letzte Trades
+- Agenten-Auswertung: Wie oft lagen sie richtig, wie hätte der Filter gewirkt
+- Risiko-Status: Verlustgrenzen, Notabschaltung
+- Benachrichtigungen per Telegram bei Trades, Fehlern und Stopps
+
+## 10. Zeitplan (3 Wochen)
+
+**Woche 1: Fundament**
+
+- Projekt aufsetzen, Datenbank, Data Layer
+- Historische Daten laden und prüfen
+- Backtest-Engine mit Kosten
+- Erste 2 Strategien plus Vergleich mit Kaufen und Halten
+
+**Woche 2: Strategien und Prüfung**
+
+- Alle Start-Strategien einbauen
+- Walk-Forward-Validierung
+- Risk Manager
+- Agenten bauen und anbinden (Schattenmodus)
+
+**Woche 3: Live mit virtuellem Geld**
+
+- Paper Trading auf dem Server starten
+- Dashboard und Telegram-Benachrichtigungen
+- Notabschaltung testen
+- Börsenanbindung für echtes Geld vorbereiten (noch nicht aktiv)
+
+**Ergänzungen im Zeitplan:** Bitvavo-Anbindung, Trade-Tagebuch und Lernkreislauf Stufe 1
+in Woche 2. Betriebssicherungen (Börsen-Stop, Kontoabgleich, Alarm) und Lernkreislauf
+Stufe 2 in Woche 3. Ohne Betriebssicherungen kein echtes Geld.
+
+### Reihenfolge, wenn die Zeit knapp wird
+
+Ein Modul gilt erst als fertig, wenn es getestet ist. Lieber weniger Module, denen man
+trauen kann. Priorität von oben nach unten:
+
+1. Daten, Backtest mit Kosten, unberührter Datensatz
+2. Swing- und Day-Trading-Strategien mit Walk-Forward
+3. Risk Manager, Betriebssicherungen, Trade-Tagebuch
+4. Paper Trading auf dem Server
+5. Agenten im Schattenmodus, Lernkreislauf Stufe 1
+6. Dashboard (einfach)
+7. Lernkreislauf Stufe 2 und Research-Agent (rutschen notfalls in Woche 4–5)
+
+**Dauerbetrieb:** Ein System, das rund um die Uhr läuft, braucht nach dem Bau dauerhaft ein
+paar Stunden Pflege pro Woche (Updates, Fehler, API-Änderungen der Börse).
+
+**Aussagekraft:** Drei Wochen Paper Trading decken nur eine Marktphase ab. Ein gutes
+Ergebnis dort ist ein Hinweis, kein Beweis.
+
+## 11. Go/No-Go für echtes Geld
+
+Echtes Geld (500–1.000 €) erst, wenn alle Punkte erfüllt sind:
+
+- Mindestens eine Strategie schlägt Kaufen und Halten auf **ungesehenen** Daten, nach
+  Kosten
+- Der maximale Drawdown ist für dich aushaltbar
+- Paper Trading widerspricht dem Backtest nicht
+- Risk Manager und Notabschaltung sind getestet
+
+Zusätzlich vor dem Start mit 500–1.000 €:
+
+- Die Strategie hat die Abschlussprüfung auf dem unberührten Datensatz bestanden
+- **Mikro-Live-Phase:** 1–2 Wochen mit 50–100 € echtem Geld, nur um Ausführung,
+  Füllrate der Limit-Orders und Slippage zu messen. Weichen die echten Werte deutlich
+  vom Backtest ab, wird der Backtest mit den echten Werten neu gerechnet, bevor
+  mehr Geld fließt.
+
+Aufstocken Richtung 3–5k erst, wenn die echten Ergebnisse 1–2 Monate zum Test passen.
+
+**Abbruch:** −30 % auf das Testkapital, oder nach 3 Monaten keine Strategie, die Kaufen und
+Halten schlägt. Dann ist Schluss, ohne „noch ein Versuch“.
+
+## 12. Bewusst später
+
+- Agenten scharfschalten (nur nach positiver Schatten-Auswertung)
+- On-Chain-Daten, Liquidationen, Funding Rates (kostenpflichtig)
+- Weitere Coins und Börsen
+- Selbstlernendes Strategy Lab, das neue Strategien vorschlägt
+- Chat-Assistent für das System
+- Produkt für andere (nur mit Prüfung der Regulierung, BaFin und MiCA)
+- Memecoins: nicht im Bot
+
+Ebenfalls später: echtes maschinelles Lernen (neuronale Netze, Reinforcement Learning).
+Dafür sind die Datenmengen am Anfang zu klein, und solche Modelle passen sich
+besonders leicht an Zufall an.
+
+## 13. Startanweisung für Claude Code
+
+Diesen Text als erste Nachricht an Claude Code geben, zusammen mit diesem Bauplan:
+
+> Wir bauen ein Krypto-Trading-System in Python nach dem beiliegenden Bauplan, mit
+> Bitvavo als Börse (über ccxt bzw. die Bitvavo-API) für BTC, ETH und XRP, Long-only,
+> mit Swing- und Day-Trading-Bereich. Starte mit Woche 1: Projektstruktur, Datenbank
+> mit Trade-Tagebuch, Data Layer, Backtest-Engine mit Gebühren und Slippage sowie
+> Vergleich mit Kaufen und Halten. Baue modular, jede Strategie als Plugin mit
+> einheitlicher Schnittstelle. Achte streng darauf, dass keine Entscheidung
+> Zukunftsdaten nutzt, und schreibe Tests dafür. Keine echten Trades, keine API-
+> Schlüssel mit Auszahlungsrecht. Zeig mir nach jedem Schritt die Ergebnisse, bevor
+> du weitermachst.
