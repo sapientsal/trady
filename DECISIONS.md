@@ -386,3 +386,14 @@ Ab hier gilt die V1.1-Ergänzung des Bauplans. Frühere Entscheidungen, die ihr 
   Ergebnis-Prüfsumme bleibt unverändert definiert, gespeicherte Bitvavo-Läufe stimmen weiter.
 - Kraken-Läufe von vor der Änderung (31, 32, 78) bleiben bei „weicht ab“: ihre Prüfsumme wurde über die alte
   Schreibweise gerechnet, die sich aus dem abgelegten Datensatz nicht wiederherstellen lässt. Sie zählen für nichts.
+
+## 230. Sperre je Prüfungsschlüssel (09.12.2026, offene Punkte 43 und 44)
+
+- `holdout.exam_lock(conn, schluessel)`: Postgres-Sitzungssperre (`pg_try_advisory_lock`, eigener Namensraum),
+  im selben Prozess verschachtelbar, belegt → `HoldoutError`. Endet der Prozess, gibt Postgres sie frei.
+- `run_exam` läuft ganz unter dieser Sperre. Zu Beginn gibt sie offene Freigaben derselben Strategie zurück
+  (`release_orphans`, Grund im Zugriffsprotokoll): Unter der Sperre läuft sicher keine andere Prüfung, eine offene
+  Freigabe kann also nur aus einem abgebrochenen Lauf stammen.
+- `settle_lost_exam` trägt nichts nach, solange ein anderer Prozess die Sperre hält; Kriterium 9 meldet dann
+  „Abschlussprüfung läuft gerade“. Erst wenn die Sperre frei ist (Prozess beendet), gilt ein verbrauchter Versuch
+  ohne Ergebnis als verloren.

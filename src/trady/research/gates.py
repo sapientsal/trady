@@ -33,7 +33,7 @@ from trady.core.strategies.base import Strategy, get_strategy
 from trady.core.strategies.vol_filter import VolatilityFilter
 from trady.intelligence.agents.llm import LLM, NoKeyLLM
 from trady.intelligence.dataset import Dataset
-from trady.intelligence.holdout import HoldoutError, HoldoutGuard
+from trady.intelligence.holdout import HoldoutError, HoldoutGuard, exam_lock, exam_running_elsewhere
 from trady.intelligence.store import CandleStore
 from trady.research import critic as critic_mod
 from trady.research import registry, stats
@@ -529,7 +529,23 @@ def run_exam(
 
     ``exchange`` und ``markets``: der Handelsmarkt, wenn die Version auf anderen Daten entwickelt wurde
     (gleiche Coins, z. B. USDC statt Euro).
+
+    Laeuft unter der Sperre des Pruefungsschluessels (``exam_lock``): kein zweiter Prozess startet dieselbe Pruefung
+    oder traegt waehrenddessen einen verlorenen Versuch nach. Eine offene Freigabe aus einem abgebrochenen Lauf
+    (Abbruch zwischen Freigabe und Verbrauch) wird unter der Sperre mit Grund zurueckgegeben.
     """
+    key = exam_name(version)
+    with exam_lock(conn, key):
+        guard.release_orphans(key, "Abbruch zwischen Freigabe und Verbrauch (offen gebliebene Freigabe, "
+                                   "beim naechsten Start unter der Sperre zurueckgegeben)")
+        return _run_exam_locked(conn, store, guard, version, costs, exchange=exchange, markets=markets,
+                                fx_market=fx_market, fx_fee=fx_fee, max_gap_bars=max_gap_bars, ctx=ctx, cfg=cfg,
+                                initial_capital=initial_capital)
+
+
+def _run_exam_locked(conn: Connection, store: CandleStore, guard: HoldoutGuard, version: registry.Version,
+                     costs: CostModel, *, exchange, markets, fx_market, fx_fee, max_gap_bars, ctx, cfg,
+                     initial_capital) -> tuple[Evaluation, dict[str, Any]]:
     if settle_lost_exam(conn, version, guard):
         raise registry.RegistryError(f"Der Versuch von {version.label} ist verbraucht, ein frueherer Lauf brach nach dem "
                                      "Verbrauch ab. Das zaehlt als nicht bestanden: Retired.")
@@ -620,6 +636,8 @@ def settle_lost_exam(conn: Connection, version: registry.Version, guard: Holdout
     koennen gesehen worden sein, also Retired. Gibt True zurueck, wenn nachgetragen wurde."""
     if registry.exam_of(conn, version.exam_key) is not None or not guard.used_by(exam_name(version)):
         return False
+    if exam_running_elsewhere(conn, exam_name(version)):    # Pruefung laeuft gerade: ihr Ergebnis kommt noch
+        return False
     registry.record_exam(conn, version, run_id=None, set_id=guard.used_set(exam_name(version)), divisor=1, alpha=0.0, lower_bound=None,
                          net_return=None, passed=False,
                          detail={"fehler": "Versuch verbraucht, aber kein Ergebnis gespeichert (Abbruch nach dem Verbrauch)"})
@@ -633,6 +651,9 @@ def _exam_criterion(conn: Connection, version: registry.Version, guard: HoldoutG
     if exam is not None:
         return Criterion(9, exam["passed"], f"abgelegt als {exam['divisor']}. Pruefung des Datensatzes: "
                                             f"{'bestanden' if exam['passed'] else 'NICHT bestanden'}", exam)
+    if guard.used_by(exam_name(version)) and exam_running_elsewhere(conn, exam_name(version)):
+        return Criterion(9, False, "Abschlusspruefung laeuft gerade in einem anderen Prozess, Ergebnis folgt",
+                         {"running": True})
     if holdout is None or holdout.consumed:
         return Criterion(9, True, "kein unberuehrter Datensatz verfuegbar", {"holdout": None},
                          f"Statt der Abschlusspruefung mindestens {cfg.paper_weeks_without_exam} Wochen Paper Trading")

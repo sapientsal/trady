@@ -15,6 +15,8 @@ from __future__ import annotations
 
 import calendar
 import json
+from contextlib import contextmanager
+from typing import Iterator
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -23,6 +25,36 @@ from trady.core.db import Connection, audit, now_ms
 from trady.core.models import from_ms, iso, to_ms
 
 MAX_EXAMS = 5
+EXAM_LOCK_NAMESPACE = 724_000_901       # Postgres-Sperre je Pruefungsschluessel (offene Punkte 43 und 44)
+
+
+@contextmanager
+def exam_lock(conn: Connection, key: str) -> Iterator[None]:
+    """Sperre je Pruefungsschluessel ueber Prozesse hinweg (Postgres-Sitzungssperre).
+
+    Waehrend sie gehalten wird, darf kein anderer Prozess die Pruefung starten, einen verbrauchten Versuch als
+    "nicht bestanden" nachtragen oder eine offene Freigabe zurueckgeben. Im selben Prozess laesst sie sich
+    verschachteln. Endet der Prozess, gibt Postgres sie frei. Belegt: ``HoldoutError``.
+    """
+    got = conn.execute("SELECT pg_try_advisory_lock(?, hashtext(?))", (EXAM_LOCK_NAMESPACE, key)).fetchone()[0]
+    if not got:
+        raise HoldoutError(f"Fuer {key} laeuft bereits eine Abschlusspruefung in einem anderen Prozess.")
+    try:
+        yield
+    finally:
+        # Ist die Verbindung weg, hat Postgres die Sperre mit der Sitzung schon freigegeben.
+        if not conn.lost and not conn.execute("SELECT pg_advisory_unlock(?, hashtext(?))",
+                                              (EXAM_LOCK_NAMESPACE, key)).fetchone()[0]:
+            raise RuntimeError(f"Sperre der Abschlusspruefung {key} war nicht gehalten. Unerwarteter Zustand.")
+
+
+def exam_running_elsewhere(conn: Connection, key: str) -> bool:
+    """Haelt ein anderer Prozess gerade die Sperre fuer diesen Pruefungsschluessel?"""
+    try:
+        with exam_lock(conn, key):
+            return False
+    except HoldoutError:
+        return True
 
 
 class HoldoutError(RuntimeError):
@@ -75,9 +107,13 @@ class HoldoutGrant:
 
 
 def _released(conn: Connection, grant: HoldoutGrant) -> bool:
-    prefix = f"[{grant.strategy}] Freigabe {grant.access_id}:"
+    return _is_released(conn, grant.set_id, grant.strategy, grant.access_id)
+
+
+def _is_released(conn: Connection, set_id: int, strategy: str, access_id: int) -> bool:
+    prefix = f"[{strategy}] Freigabe {access_id}:"
     return conn.execute("SELECT 1 FROM holdout_access_log WHERE set_id = ? AND purpose = 'exam_released'"
-                        " AND left(detail, length(?)) = ?", (grant.set_id, prefix, prefix)).fetchone() is not None
+                        " AND left(detail, length(?)) = ?", (set_id, prefix, prefix)).fetchone() is not None
 
 
 def _used(conn: Connection, strategy: str, set_id: int) -> bool:
@@ -265,6 +301,25 @@ class HoldoutGuard:
         access_id = log_access(self.conn, purpose, True, detail, current.id)
         return HoldoutGrant(current.id, purpose, access_id, exchange or "", scope,
                             self.base_name(strategy) if purpose == "exam" else "", ids)
+
+    def release_orphans(self, strategy: str, reason: str) -> list[int]:
+        """Gibt Pruefungs-Freigaben dieser Strategie zurueck, die weder verbraucht noch zurueckgegeben sind
+        (Abbruch zwischen Freigabe und Verbrauch). Nur unter ``exam_lock``: dann laeuft sicher keine andere Pruefung.
+        Gibt die Nummern der zurueckgegebenen Freigaben zurueck."""
+        current = self.current()
+        name = self.base_name(strategy)
+        if current is None or _used(self.conn, name, current.id):
+            return []
+        prefix = f"[{name}] "
+        rows = self.conn.execute("SELECT id FROM holdout_access_log WHERE set_id = ? AND purpose = 'exam' AND allowed"
+                                 " AND left(detail, length(?)) = ? ORDER BY id", (current.id, prefix, prefix)).fetchall()
+        done = []
+        for row in rows:
+            access_id = int(row[0])
+            if not _is_released(self.conn, current.id, name, access_id):
+                log_access(self.conn, "exam_released", True, f"[{name}] Freigabe {access_id}: {reason}", current.id)
+                done.append(access_id)
+        return done
 
     def release(self, grant: HoldoutGrant, reason: str) -> None:
         """Gibt eine Pruefungs-Freigabe zurueck, weil die Auswertung nicht stattfinden konnte. Steht im Protokoll.
