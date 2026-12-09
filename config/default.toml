@@ -39,3 +39,24 @@ min_trades_daytrading = 100
 max_annual_return = 0.30
 max_sharpe = 2.0
 min_curve_r2 = 0.97      # auffaellig glatte Gewinnkurve
+
+# Risikogrenzen. Diese Werte sind nur die STARTWERTE beim ersten Anlegen der
+# Datenbank. Danach gelten die Werte in der Datenbank. Aendern darf sie nur ein
+# Mensch (trady risk set ...), der Bot fasst sie nie an (Bauplan 8b, Stufe 3).
+[risk]
+total_loss_pct = 0.30            # Gesamtverlust: stoppt das ganze System, ohne Ausnahme
+max_orders_per_minute = 10       # Bremse gegen Order-Stuerme
+max_price_jump = 0.15            # groesserer Sprung je Kerze: keine neuen Kaeufe in dem Markt
+max_data_age_candles = 2.0       # Daten aelter als so viele Kerzenlaengen gelten als veraltet
+vol_target_atr = 0.05            # ab dieser Schwankung (ATR/Kurs) werden Positionen kleiner
+
+[risk.swing]
+capital_share = 0.70
+max_position_pct = 0.20          # je Trade, Anteil am Topf (Bauplan: 20-25 %)
+daily_loss_pct = 0.05
+
+[risk.daytrading]
+capital_share = 0.30             # Bauplan: max. 30-40 %
+max_position_pct = 0.20
+daily_loss_pct = 0.03
+max_trades_per_day = 10

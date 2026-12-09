@@ -98,6 +98,15 @@ CREATE TABLE IF NOT EXISTS risk_limits (
     UNIQUE (account_id, pot, name)
 );
 
+-- Zustand des Risk Managers (Notabschaltung, Tages-Stopps). Ueberlebt Neustarts.
+CREATE TABLE IF NOT EXISTS risk_state (
+    account_id INTEGER NOT NULL REFERENCES accounts(id),
+    key TEXT NOT NULL,
+    value TEXT NOT NULL,
+    updated_ts INTEGER NOT NULL,
+    PRIMARY KEY (account_id, key)
+);
+
 CREATE TABLE IF NOT EXISTS orders (
     id INTEGER PRIMARY KEY,
     account_id INTEGER NOT NULL REFERENCES accounts(id),

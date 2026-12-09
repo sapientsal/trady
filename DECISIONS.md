@@ -83,3 +83,20 @@ Entscheidungen über echtes Geld oder Risikogrenzen stehen hier **nicht**; die t
 | 49 | Die ungesehenen Abschnitte werden verkettet (Kapital läuft weiter). An jeder Abschnittsgrenze startet die Strategie frisch und kauft offene Positionen neu | Einfach und eher zu streng: Die Strategie zahlt an der Grenze einmal zusätzlich Kaufkosten |
 | 50 | Die Messlatte läuft über genau denselben ungesehenen Zeitraum | Fairer Vergleich |
 | 51 | Abschlussprüfung nur mit ausdrücklicher Bestätigung (`--confirm-once`). Der Zugriff wird protokolliert, bevor gerechnet wird | Auch ein abgebrochener Lauf hat die Daten gesehen. Der Vorlauf für Indikatoren kommt aus den Daten vor der Grenze, gemessen wird erst ab der Grenze |
+
+## Modul 7: Risk Manager
+
+Die **Werte** der Risikogrenzen sind deine Entscheidung. Ich habe als Startwerte die Zahlen aus dem
+Bauplan eingetragen, bei Spannen jeweils das vorsichtigere Ende. Sie stehen in `config/default.toml`
+unter `[risk]` und sind unten im Etappenbericht als offene Frage an dich aufgeführt.
+
+| # | Entscheidung | Warum |
+|---|---|---|
+| 52 | Grenzen liegen in der Datenbank je Konto und Topf. Die Konfiguration liefert nur die Startwerte beim ersten Anlegen | Je Konto eigene Grenzen (Bauplan 2). Änderungen sind nachvollziehbar |
+| 53 | `set_limit` lehnt Bot, System, Agenten, Strategien und Lernkreislauf als Absender ab | Bauplan 8b Stufe 3: Der Bot fasst Risikogrenzen nie selbst an. Vom Code erzwungen |
+| 54 | Verkäufe werden nie durch Verlustgrenzen blockiert | Raus muss man immer können |
+| 55 | Gesamtverlust-Stopp und Order-Sturm lösen die Notabschaltung aus. Sie rastet ein, überlebt Neustarts und lässt sich nur von einem Menschen aufheben | „Ohne Ausnahme“ laut Bauplan |
+| 56 | Tagesverlust-Stopp gilt je Topf bis zum nächsten UTC-Tag, auch wenn sich der Topf am selben Tag erholt | Kein Weiterhandeln nach einem schlechten Tag |
+| 57 | Zu große Orders werden auf die Obergrenze gekürzt statt abgelehnt; jede Kürzung und jede Ablehnung wird protokolliert | Die Strategie bleibt handlungsfähig, das Risiko bleibt begrenzt |
+| 58 | Die Obergrenze je Position bezieht sich auf den Topf. Bei hoher Schwankung (ATR über 5 % vom Kurs) sinkt sie im selben Verhältnis | Betriebssicherung 5: bei hoher Volatilität kleinere Positionen |
+| 59 | Bei Verbindungsfehlern geht gar keine Order raus, auch kein Verkauf | Eine Order ohne sichere Verbindung kann doppelt oder gar nicht ankommen. Dafür liegt der Stop an der Börse |
