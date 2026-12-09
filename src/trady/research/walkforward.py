@@ -118,6 +118,9 @@ def _chain(parts: list[BacktestResult], template: BacktestResult, capital: float
         out.fees += part.fees
         out.missed_limits += part.missed_limits
         out.limit_fallbacks += part.limit_fallbacks
+        out.cancelled += part.cancelled
+        out.stops += part.stops
+        out.rejected += part.rejected
     out.open_positions = parts[-1].open_positions
     return out
 
@@ -190,14 +193,15 @@ def walk_forward(
                 best_params, best_sharpe = params, sharpe
 
         # 2) Testen auf dem ungesehenen Abschnitt. Vorlauf fuer Indikatoren kommt aus den Daten davor.
+        #    Jeder Abschnitt beginnt in bar und endet in bar: der Ausstieg am Ende kostet Gebuehr und Spread.
         test_set = dataset.slice(test_start - warmup * step, test_end)
         runs = {
             "main": run_backtest(make(best_params), test_set, costs, initial_capital=capital["main"], fx=fx,
-                                 eval_start=test_start),
+                                 eval_start=test_start, liquidate_at_end=True),
             "worst": run_backtest(make(best_params), test_set, costs, initial_capital=capital["worst"], fx=fx,
-                                  eval_start=test_start, order_mode="market_only"),
+                                  eval_start=test_start, order_mode="market_only", liquidate_at_end=True),
             "stress": run_backtest(make(best_params), test_set, costs.stressed(2.0), initial_capital=capital["stress"],
-                                   fx=fx, eval_start=test_start),
+                                   fx=fx, eval_start=test_start, liquidate_at_end=True),
         }
         for key, run in runs.items():
             parts[key].append(run)

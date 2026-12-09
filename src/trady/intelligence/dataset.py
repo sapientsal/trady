@@ -60,19 +60,30 @@ class HoldoutGuard:
         audit(self.conn, "holdout_pinned", {"from": iso(start), "to": iso(data_end), "months": self.months})
         return start, data_end
 
+    @staticmethod
+    def base_name(strategy: str) -> str:
+        """Eine Strategie mit Filter (``name+filter``) ist dieselbe Strategie: sie bekommt keinen zweiten Versuch."""
+        return strategy.split("+")[0]
+
     def used_by(self, strategy: str) -> bool:
-        return self.conn.execute("SELECT 1 FROM holdout_usage WHERE strategy = ?", (strategy,)).fetchone() is not None
+        return self.conn.execute("SELECT 1 FROM holdout_usage WHERE strategy = ?",
+                                 (self.base_name(strategy),)).fetchone() is not None
+
+    def check_unused(self, strategy: str) -> None:
+        if self.used_by(strategy):
+            raise HoldoutError(
+                f"Strategie {self.base_name(strategy)!r} hat den unberuehrten Datensatz bereits verbraucht. "
+                "Wer danach die Strategie aendert, hat keinen ungesehenen Datensatz mehr."
+            )
 
     def claim(self, strategy: str, variant_key: str, note: str = "") -> tuple[int, int]:
         """Verbraucht den unberuehrten Datensatz fuer diese Strategie. Geht nur einmal."""
         bounds = self.boundary()
         if bounds is None:
             raise HoldoutError("Grenze des unberuehrten Datensatzes ist noch nicht festgeschrieben")
-        if self.used_by(strategy):
-            raise HoldoutError(
-                f"Strategie {strategy!r} hat den unberuehrten Datensatz bereits verbraucht. "
-                "Wer danach die Strategie aendert, hat keinen ungesehenen Datensatz mehr."
-            )
+        self.check_unused(strategy)
+        note = note or (f"Variante {strategy}" if strategy != self.base_name(strategy) else "")
+        strategy = self.base_name(strategy)
         self.conn.execute(
             "INSERT INTO holdout_usage (ts, strategy, variant_key, holdout_from, holdout_to, note) VALUES (?, ?, ?, ?, ?, ?)",
             (now_ms(), strategy, variant_key, bounds[0], bounds[1], note),
@@ -146,7 +157,7 @@ def load_dataset(
     if segment == "holdout":
         if not strategy or not variant_key:
             raise HoldoutError("Der unberuehrte Datensatz braucht Strategie und Variante (wird protokolliert)")
-        guard.claim(strategy, variant_key)
+        guard.check_unused(strategy)        # schon verbraucht: gar nicht erst laden
         lo, hi = h_start - warmup_bars * step, h_end
     else:
         lo, hi = start, h_start
@@ -165,4 +176,8 @@ def load_dataset(
         if not rep.ok:
             raise DataQualityError(f"Datenpruefung fehlgeschlagen, kein Backtest:\n{rep.summary()}")
         data[market], reports[market], filled[market] = candles, rep, n_filled
+    if segment == "holdout":
+        # Verbraucht wird erst jetzt: die Daten sind geladen und geprueft, die Auswertung findet wirklich statt.
+        # Scheitert vorher die Datenpruefung, bleibt der einmalige Versuch erhalten.
+        guard.claim(strategy, variant_key)
     return Dataset(exchange, timeframe, data, segment, reports, filled)

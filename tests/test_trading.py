@@ -54,12 +54,12 @@ def setup(costs=COSTS, capital=1000.0, loose=True, stop_pct=None, **engine_kw):
     seed_limits(conn, load_config())
     if loose:   # Grenzen so weit, dass sie den Vergleich mit dem Backtest nicht stoeren
         for pot in ("swing", "daytrading"):
-            set_limit(conn, pot, "max_position_pct", 1.0, actor="test")
-            set_limit(conn, pot, "daily_loss_pct", 1.0, actor="test")
-        set_limit(conn, "daytrading", "max_trades_per_day", 10_000, actor="test")
-        set_limit(conn, "global", "total_loss_pct", 1.0, actor="test")
-        set_limit(conn, "global", "max_price_jump", 10.0, actor="test")
-        set_limit(conn, "global", "vol_target_atr", 10.0, actor="test")
+            set_limit(conn, pot, "max_position_pct", 1.0, actor="admin")
+            set_limit(conn, pot, "daily_loss_pct", 1.0, actor="admin")
+        set_limit(conn, "daytrading", "max_trades_per_day", 10_000, actor="admin")
+        set_limit(conn, "global", "total_loss_pct", 1.0, actor="admin")
+        set_limit(conn, "global", "max_price_jump", 10.0, actor="admin")
+        set_limit(conn, "global", "vol_target_atr", 10.0, actor="admin")
     clock = SimClock()
     alerts = []
     risk = RiskManager(conn, clock=clock, on_alert=lambda m: alerts.append(("risk", m)))
@@ -310,7 +310,7 @@ def test_kill_switch_closes_everything_and_stops_trading():
 
 def test_total_loss_limit_flattens_automatically():
     conn, engine = setup()
-    set_limit(conn, "global", "total_loss_pct", 0.30, actor="test")
+    set_limit(conn, "global", "total_loss_pct", 0.30, actor="admin")
     script = {0: [Signal(M, 1.0)], 3: [Signal(M, 0.5)]}
     engine.add_strategy(Scripted([M], script), timeframe="1d", capital=1000.0)
     replay(engine, "1d", {M: make_candles([100, 100, 90, 60, 60, 60])}, clock=engine.clock)
@@ -321,7 +321,7 @@ def test_total_loss_limit_flattens_automatically():
 
 def test_daily_loss_limit_blocks_new_buys_in_that_pot_only():
     conn, engine = setup()
-    set_limit(conn, "daytrading", "daily_loss_pct", 0.03, actor="test")
+    set_limit(conn, "daytrading", "daily_loss_pct", 0.03, actor="admin")
     a, b = "BTC/EUR", "ETH/EUR"
     loser = Scripted([a], {0: [Signal(a, 1.0)], 2: [Signal(a, 0.0)], 3: [Signal(a, 1.0)]}, name="loser", area="daytrading")
     swing = Scripted([b], {3: [Signal(b, 1.0)]}, name="swing")

@@ -27,6 +27,7 @@ class Session:
     username: str
     role: str
     csrf: str
+    account_id: int
 
 
 def _hash(password: str, salt: bytes) -> str:
@@ -95,9 +96,9 @@ def login(conn: Connection, username: str, password: str, now: int) -> str:
 def session(conn: Connection, token: str | None, now: int) -> Session | None:
     if not token:
         return None
-    row = conn.execute("SELECT s.csrf, u.id, u.username, u.role FROM sessions s JOIN users u ON u.id = s.user_id"
+    row = conn.execute("SELECT s.csrf, u.id, u.username, u.role, u.account_id FROM sessions s JOIN users u ON u.id = s.user_id"
                        " WHERE s.token_hash = ? AND s.expires_ts > ?", (_digest(token), now)).fetchone()
-    return Session(row["id"], row["username"], row["role"], row["csrf"]) if row else None
+    return Session(row["id"], row["username"], row["role"], row["csrf"], row["account_id"]) if row else None
 
 
 def logout(conn: Connection, token: str | None) -> None:

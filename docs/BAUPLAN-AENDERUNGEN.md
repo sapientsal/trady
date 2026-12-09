@@ -11,4 +11,5 @@ Abweichungen werden vorgeschlagen und erst nach Zustimmung umgesetzt.
 
 ## Offene Vorschläge
 
-Noch keine.
+Noch keine. Die Prüfung von Phase 0 (REVIEW.md) hat keine Änderung am Bauplan nötig gemacht: alle 20 Funde
+wurden im Code behoben, die Regel „Anmeldung auf jedem Endpunkt“ gilt jetzt ohne Ausnahme.

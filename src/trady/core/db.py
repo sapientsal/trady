@@ -22,7 +22,7 @@ import psycopg
 
 from trady.core.money import jsonable
 
-SCHEMA_HEAD = "0002"            # muss der neuesten Migration entsprechen (Test prueft das)
+SCHEMA_HEAD = "0003"            # muss der neuesten Migration entsprechen (Test prueft das)
 SYSTEM_ACCOUNT_ID = 0
 DEFAULT_ACCOUNT_ID = 1
 ENVIRONMENTS = ("dev", "paper", "live")
@@ -30,6 +30,7 @@ MIGRATIONS = Path(__file__).resolve().parent / "migrations"
 
 IntegrityError = psycopg.errors.IntegrityError
 Error = psycopg.Error
+ConnectionLost = (psycopg.OperationalError, psycopg.InterfaceError)     # Verbindung zur Datenbank weg
 
 
 class DatabaseError(RuntimeError):
@@ -134,20 +135,26 @@ def _open(url: str) -> psycopg.Connection:
     return raw
 
 
-def upgrade(url: str | None = None, env: str | None = None) -> None:
+def upgrade(url: str | None = None, env: str | None = None, revision: str = "head") -> None:
     """Bringt das Schema auf den neuesten Stand und bindet die Datenbank an die Umgebung."""
     from alembic import command
     from alembic.config import Config as AlembicConfig
     from sqlalchemy import create_engine
 
     url, env = database_url(url), env or environment()
+    # Erst pruefen, wem die Datenbank gehoert. Eine fremde Umgebung wird nicht angefasst, auch nicht migriert.
+    with _open(url) as raw:
+        if raw.execute("SELECT to_regclass('meta')").fetchone()[0] is not None:
+            row = raw.execute("SELECT value FROM meta WHERE key = 'environment'").fetchone()
+            if row is not None and row[0] != env:
+                raise DatabaseError(f"Diese Datenbank gehoert zur Umgebung '{row[0]}', nicht zu '{env}'. Nichts wurde geaendert.")
     engine = create_engine(url.replace("postgres://", "postgresql://", 1).replace("postgresql://", "postgresql+psycopg://", 1))
     try:
         with engine.connect() as connection:
             cfg = AlembicConfig()
             cfg.set_main_option("script_location", str(MIGRATIONS))
             cfg.attributes["connection"] = connection
-            command.upgrade(cfg, "head")
+            command.upgrade(cfg, revision)
             connection.commit()
     finally:
         engine.dispose()
@@ -180,16 +187,17 @@ def connect(url: str | None = None, env: str | None = None) -> Connection:
     return Connection(raw, env)
 
 
-def kv_get(conn: Connection, key: str, default: str | None = None) -> str | None:
-    row = conn.execute("SELECT value FROM kv WHERE key = ?", (key,)).fetchone()
+def kv_get(conn: Connection, key: str, default: str | None = None, *, account_id: int = SYSTEM_ACCOUNT_ID) -> str | None:
+    """Kleiner Zwischenspeicher je Konto. Ohne Konto: Systemkonto 0 (z. B. Lebenszeichen, Telegram-Zaehler)."""
+    row = conn.execute("SELECT value FROM kv WHERE account_id = ? AND key = ?", (account_id, key)).fetchone()
     return row[0] if row else default
 
 
-def kv_set(conn: Connection, key: str, value: str) -> None:
+def kv_set(conn: Connection, key: str, value: str, *, account_id: int = SYSTEM_ACCOUNT_ID) -> None:
     conn.execute(
-        "INSERT INTO kv (key, value, updated_ts) VALUES (?, ?, ?)"
-        " ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_ts = excluded.updated_ts",
-        (key, value, now_ms()),
+        "INSERT INTO kv (account_id, key, value, updated_ts) VALUES (?, ?, ?, ?)"
+        " ON CONFLICT (account_id, key) DO UPDATE SET value = excluded.value, updated_ts = excluded.updated_ts",
+        (account_id, key, value, now_ms()),
     )
     conn.commit()
 

@@ -83,7 +83,11 @@ der anderen, `intelligence` weder `trading` noch `research`, und `trading` kennt
 - Zeiten sind UTC. Der Handelstag ist der UTC-Tag.
 - Abhängigkeiten sind fest gepinnt (`uv.lock`, `requirements.lock`). Der Test prüft sie auf bekannte Schwachstellen.
 - Kein stiller Ersatzwert bei Fehlern: fehlende Konfiguration, falsche Umgebung oder ein veraltetes Schema stoppen den Start.
-- Risikogrenzen ändert nur ein Mensch (Rolle admin), mit Grund. Jede Änderung ist eine neue, unveränderliche Zeile.
+- Risikogrenzen ändert nur ein Mensch (Rolle admin). Jeder andere Name wird abgelehnt.
+- Stand der Risikogrenzen: Im Paper-Betrieb gelten die bisherigen Grenzen (`trady risk show`). Die neue
+  Risikokonfiguration nach Bauplan V1.1 B (`trady risk-config show`) wird beim Start angelegt und geprüft, jede
+  Änderung ist eine neue, unveränderliche Zeile mit Grund. Im Order-Weg ist sie noch nicht durchgesetzt; das kommt
+  ab Phase 3 mit Portfolio Manager und neuem Risk Manager.
 - Protokoll, Trades, Tagebuch und Transaktionen lassen sich nicht ändern oder löschen (Trigger in der Datenbank).
 - Die letzten 6 Monate der Historie sind gesperrt. Jeder Prüflauf zählt als Versuch.
 - Echte Orders sind mehrfach gesperrt: Umgebung `live`, Konfiguration und Umgebungsvariable. Auszahlungen kennt der Code nicht.

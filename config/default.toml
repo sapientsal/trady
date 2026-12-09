@@ -1,4 +1,5 @@
-# Standard-Konfiguration. Ueberschreiben in config/local.toml (nicht im Repo).
+# Standard-Konfiguration fuer alle Umgebungen. Abweichungen je Umgebung stehen in
+# config/dev.toml, config/paper.toml und config/live.toml.
 # Geheimnisse stehen nie hier, nur in Umgebungsvariablen.
 
 [general]
@@ -39,9 +40,6 @@ max_annual_return = 0.30
 max_sharpe = 2.0
 min_curve_r2 = 0.97      # auffaellig glatte Gewinnkurve
 
-# Risikogrenzen. Diese Werte sind nur die STARTWERTE beim ersten Anlegen der
-# Datenbank. Danach gelten die Werte in der Datenbank. Aendern darf sie nur ein
-# Mensch (trady risk set ...), der Bot fasst sie nie an (Bauplan 8b, Stufe 3).
 # Risikogrenzen nach Bauplan V1.1 final, Abschnitt B. Das sind nur die Startwerte fuer ein
 # neues Konto. Danach gilt der Stand in der Datenbank. Aendern kann ihn nur ein Mensch
 # (Rolle admin), jede Aenderung wird protokolliert.
@@ -83,8 +81,8 @@ daily_loss_pct = 0.03
 max_trades_per_day = 10
 exchange_stop_pct = 0.05
 
-# Echtes Geld. Bleibt aus, bis du es ausdruecklich einschaltest (config/local.toml
-# UND Umgebungsvariable TRADY_LIVE, siehe docs/DEPLOY.md).
+# Echtes Geld. Bleibt aus. Eingeschaltet wird es nur in config/live.toml, zusammen mit
+# TRADY_ENV=live UND der Umgebungsvariable TRADY_LIVE (siehe docs/DEPLOY.md).
 [live]
 enabled = false
 operator_id = 1

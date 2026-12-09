@@ -20,6 +20,7 @@ from trady.intelligence.dataset import DataQualityError, HoldoutError, HoldoutGu
 from trady.intelligence.store import CandleStore
 from trady.research.compare import compare_paper_to_backtest
 from trady.research.proposals import Stage2Jobs
+from trady.trading.risk.limits import RiskLimitError
 from trady.trading.setup import build_paper, strategy_factories
 
 DAY_MS = 86_400_000
@@ -31,10 +32,10 @@ class ResearchJobs:
         self.conn, self.cfg, self.exchange, self._clock = conn, cfg, exchange, clock
         self.notifier = notifier or Notifier.from_env(conn)
         self.store = CandleStore(conn)
-        quote = cfg.get("paper.quote", "EUR")
+        quote = cfg.require("paper.quote")
         self.costs = CostModel.from_config(cfg, quote)
-        markets = [f"{coin}/{quote}" for coin in cfg.get("general.coins")]
-        guard = HoldoutGuard(conn, cfg.get("data.holdout_months", 6))
+        markets = [f"{coin}/{quote}" for coin in cfg.require("general.coins")]
+        guard = HoldoutGuard(conn, cfg.require("data.holdout_months"))
 
         def dataset_for(timeframe: str):
             try:
@@ -43,19 +44,22 @@ class ResearchJobs:
                 audit(conn, "research_no_dataset", {"timeframe": timeframe, "error": str(exc)}, actor="research")
                 return None
 
-        grids = {name: [dict(zip(g, combo)) for combo in product(*g.values())] for name, g in (cfg.get("learning.grids") or {}).items()}
+        grids = {name: [dict(zip(g, combo)) for combo in product(*g.values())] for name, g in cfg.require("learning.grids").items()}
         self.stage2 = Stage2Jobs(conn, self.store, exchange, markets, self.costs, dataset_for=dataset_for,
-                                 timeframes=dict(cfg.get("paper.strategies") or {}), grids=grids, clock=clock,
-                                 every_days=int(cfg.get("learning.reoptimize_days", 30)),
-                                 min_trades={a: cfg.get(f"backtest.min_trades_{a}", 30) for a in ("swing", "daytrading")},
-                                 suspicion=cfg.get("suspicion"))
+                                 timeframes=dict(cfg.require("paper.strategies")), grids=grids, clock=clock,
+                                 every_days=int(cfg.require("learning.reoptimize_days")),
+                                 min_trades={a: cfg.require(f"backtest.min_trades_{a}") for a in ("swing", "daytrading")},
+                                 suspicion=cfg.require("suspicion"))
 
     def compare(self) -> list:
         """Abgleich Paper gegen Backtest (Bauplan 6). Liest den Stand des Handelsprozesses, veraendert ihn nicht."""
-        engine, _ = build_paper(self.conn, self.cfg, notifier=self.notifier, agents=False)
+        try:
+            engine, _ = build_paper(self.conn, self.cfg, notifier=self.notifier, agents=False, read_only=True)
+        except RiskLimitError:      # der Handelsprozess lief noch nie: es gibt nichts zu vergleichen
+            return []
         factories = {name: factory for name, (_, factory) in strategy_factories(self.cfg, self.conn).items()}
         return compare_paper_to_backtest(engine, self.store, self.exchange, factories, self.costs,
-                                         tolerance=self.cfg.get("paper.deviation_tolerance", 0.02), notify=self.notifier.send)
+                                         tolerance=self.cfg.require("paper.deviation_tolerance"), notify=self.notifier.send)
 
     def tick(self) -> None:
         now = int(self._clock() * 1000)

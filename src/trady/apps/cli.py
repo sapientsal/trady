@@ -43,6 +43,7 @@ from trady.core.strategies.vol_filter import VolatilityFilter
 from trady.intelligence.agents.llm import daily_costs
 from trady.core import heartbeat
 from trady.core.notify import Notifier
+from trady.trading.risk import config as risk_config
 from trady.trading.risk.limits import GLOBAL, RiskLimitError, load_limits, seed_limits, set_limit
 from trady.trading.risk.manager import RiskManager
 from trady.trading.journal import journal_entries, journal_stats
@@ -56,7 +57,7 @@ def _now_ms() -> int:
 
 def _connect(args, cfg: Config):
     """Datenbank der Umgebung. Testdaten (--synthetic) sind nur in der Umgebung dev erlaubt."""
-    if getattr(args, "synthetic", False) and cfg.get("general.environment") != "dev":
+    if getattr(args, "synthetic", False) and cfg.require("general.environment") != "dev":
         raise SystemExit("--synthetic gibt es nur in der Umgebung dev (TRADY_ENV=dev).")
     return db.connect()
 
@@ -64,11 +65,11 @@ def _connect(args, cfg: Config):
 def _source(cfg: Config, synthetic: bool, start: int, end: int):
     if synthetic:
         return SyntheticSource(start=start, end=end)
-    return CcxtSource(cfg.get("general.exchange", "bitvavo"))
+    return CcxtSource(cfg.require("general.exchange"))
 
 
 def _markets(cfg: Config, quote: str) -> list[str]:
-    return [f"{coin}/{quote}" for coin in cfg.get("general.coins")]
+    return [f"{coin}/{quote}" for coin in cfg.require("general.coins")]
 
 
 def _cast(raw: str) -> Any:
@@ -101,9 +102,9 @@ def cmd_strategies(args, cfg: Config) -> int:
 def cmd_download(args, cfg: Config) -> int:
     conn = _connect(args, cfg)
     store = CandleStore(conn)
-    timeframes = args.timeframes or cfg.get("data.timeframes")
-    quotes = args.quotes or cfg.get("general.quote_candidates")
-    years = args.years or cfg.get("data.history_years")
+    timeframes = args.timeframes or cfg.require("data.timeframes")
+    quotes = args.quotes or cfg.require("general.quote_candidates")
+    years = args.years or cfg.require("data.history_years")
     ok = True
     for timeframe in timeframes:
         step = timeframe_ms(timeframe)
@@ -116,7 +117,7 @@ def cmd_download(args, cfg: Config) -> int:
         for market in markets:
             try:
                 res = download_history(source, store, market, timeframe, start, end,
-                                       quality_kwargs={"outlier_return": cfg.get("data.outlier_return_threshold", 0.35)})
+                                       quality_kwargs={"outlier_return": cfg.require("data.outlier_return_threshold")})
             except Exception as exc:               # Fehler sichtbar machen, nicht verschlucken
                 print(f"{market} {timeframe}: FEHLER beim Laden: {exc}")
                 ok = False
@@ -128,7 +129,7 @@ def cmd_download(args, cfg: Config) -> int:
 
 
 def _fx(cfg: Config, store: CandleStore, exchange: str, quote: str, timeframe: str, end: int):
-    if quote == cfg.get("general.base_currency", "EUR"):
+    if quote == cfg.require("general.base_currency"):
         return ConstantFx(1.0)
     candles = store.load(exchange, f"{quote}/EUR", timeframe, None, end)
     if not candles:
@@ -139,14 +140,14 @@ def _fx(cfg: Config, store: CandleStore, exchange: str, quote: str, timeframe: s
 def _setup(args, cfg: Config):
     conn = _connect(args, cfg)
     store = CandleStore(conn)
-    exchange = "synthetic" if args.synthetic else cfg.get("general.exchange", "bitvavo")
+    exchange = "synthetic" if args.synthetic else cfg.require("general.exchange")
     markets = [f"{c}/{args.quote}" for c in args.coins] if args.coins else _markets(cfg, args.quote)
     cls = get_strategy(args.strategy)
-    guard = HoldoutGuard(conn, cfg.get("data.holdout_months", 6))
+    guard = HoldoutGuard(conn, cfg.require("data.holdout_months"))
     common = dict(
-        initial_capital=cfg.get("backtest.initial_capital_eur", 1000.0),
-        min_trades=cfg.get(f"backtest.min_trades_{cls.area}", 30),
-        suspicion=cfg.get("suspicion"),
+        initial_capital=cfg.require("backtest.initial_capital_eur"),
+        min_trades=cfg.require(f"backtest.min_trades_{cls.area}"),
+        suspicion=cfg.require("suspicion"),
     )
     if args.synthetic:
         print("*** TESTDATEN (synthetisch). Das Ergebnis sagt nichts ueber echte Maerkte. ***\n")
@@ -217,8 +218,8 @@ def cmd_final_exam(args, cfg: Config) -> int:
 
 def cmd_record_spread(args, cfg: Config) -> int:
     conn = _connect(args, cfg)
-    source = CcxtOrderBook(cfg.get("general.exchange", "bitvavo"))
-    markets = [m for q in cfg.get("general.quote_candidates") for m in _markets(cfg, q)]
+    source = CcxtOrderBook(cfg.require("general.exchange"))
+    markets = [m for q in cfg.require("general.quote_candidates") for m in _markets(cfg, q)]
     deadline = time.time() + args.minutes * 60
     while True:
         for market in markets:
@@ -236,19 +237,19 @@ def cmd_record_spread(args, cfg: Config) -> int:
 
 def cmd_spread_report(args, cfg: Config) -> int:
     conn = _connect(args, cfg)
-    exchange = cfg.get("general.exchange", "bitvavo")
+    exchange = cfg.require("general.exchange")
     stats = {}
-    for quote in cfg.get("general.quote_candidates"):
+    for quote in cfg.require("general.quote_candidates"):
         stats[quote] = []
         for market in _markets(cfg, quote):
-            s = analyze(conn, exchange, market, taker_fee=cfg.get(f"fees.{quote}.taker"), order_notional=args.notional)
+            s = analyze(conn, exchange, market, taker_fee=cfg.require(f"fees.{quote}.taker"), order_notional=args.notional)
             if s is None:
                 print(f"{market}: keine Messwerte")
                 continue
             stats[quote].append(s)
             rt = f"{s.round_trip_cost:.4%}" if s.round_trip_cost is not None else "Buch zu duenn"
             print(f"{market}: {s.samples} Messungen, Spread {s.mean_spread:.4%}, Kauf+Verkauf gesamt {rt}")
-    stats = {q: v for q, v in stats.items() if len(v) == len(cfg.get("general.coins"))}
+    stats = {q: v for q, v in stats.items() if len(v) == len(cfg.require("general.coins"))}
     best, costs = compare_quotes(stats)
     for quote, cost in costs.items():
         print(f"Mittlere Gesamtkosten {quote}: {cost:.4%}")
@@ -269,12 +270,12 @@ def cmd_paper(args, cfg: Config) -> int:
         prices = LastClosePrices(CandleStore(conn), source.name)
         print("TESTDATEN: Zufallskurse, keine echten Maerkte.")
     else:
-        source = CcxtSource(cfg.get("general.exchange", "bitvavo"))
+        source = CcxtSource(cfg.require("general.exchange"))
         prices = CcxtPrices(source._client)
     url = os.environ.get("HEALTHCHECK_URL")
     engine, runner = build_paper(conn, cfg, source=source, prices=prices, ping=heartbeat.url_ping(url) if url else None,
                                  agents=False if args.synthetic else None)   # Testdaten: keine Abrufe im Netz
-    interval = float(cfg.get("paper.interval_seconds", 15))
+    interval = float(cfg.require("paper.interval_seconds"))
     if args.ticks is None:
         runner.run_forever(interval)
         return 0
@@ -286,7 +287,11 @@ def cmd_paper(args, cfg: Config) -> int:
 
 
 def cmd_status(args, cfg: Config) -> int:
-    engine, _ = build_paper(_conn(args, cfg), cfg)
+    try:
+        engine, _ = build_paper(_conn(args, cfg), cfg, read_only=True)     # Status veraendert nichts
+    except RiskLimitError:
+        print("Der Bot wurde in dieser Umgebung noch nie gestartet: keine Grenzen, keine Positionen.")
+        return 0
     print(status_text(engine))
     for row in engine._positions():
         print(f"  {row['strategy']:<24} {row['market']:<10} Menge {row['qty']:.8f} Einstand {row['avg_price']:.4f}")
@@ -313,6 +318,26 @@ def cmd_resume(args, cfg: Config) -> int:
         print(f"Abgelehnt: {exc}")
         return 2
     print("Freigegeben. Der Bot handelt ab der naechsten Kerze wieder.")
+    return 0
+
+
+def cmd_risk_config(args, cfg: Config) -> int:
+    """Risikokonfiguration nach V1.1 final B. Jede Aenderung ist eine neue, unveraenderliche Zeile."""
+    conn = _conn(args, cfg)
+    risk_config.seed(conn, cfg)
+    if args.action == "set":
+        if not (args.name and args.value is not None and args.actor):
+            raise SystemExit("Aufruf: trady risk-config set <grenze> <wert> --actor admin --reason <grund>")
+        value = args.value.split(",") if args.name == "risk_block" else args.value
+        try:
+            risk_config.change(conn, args.name, value, actor=args.actor, reason=args.reason)
+        except risk_config.RiskConfigError as exc:
+            print(f"Abgelehnt: {exc}")
+            return 2
+        print(f"Geaendert: {args.name} = {args.value} (durch {args.actor}, im Protokoll vermerkt)")
+    for name, value in risk_config.current(conn).to_dict().items():
+        print(f"{name:<26} {value}")
+    print("Hinweis: Diese Grenzen werden ab Phase 3 im Order-Weg durchgesetzt. Bis dahin gelten im Paper-Betrieb 'trady risk show'.")
     return 0
 
 
@@ -354,7 +379,7 @@ def cmd_watchdog(args, cfg: Config) -> int:
     """Waechter: schlaegt per Telegram Alarm, wenn das Lebenszeichen des Bots ausbleibt."""
     conn = _conn(args, cfg)
     notifier = Notifier.from_env(conn)
-    read = heartbeat.http_age_reader(args.url) if args.url else (lambda: heartbeat.age_seconds(conn))
+    read = heartbeat.http_age_reader(args.url, os.environ.get("TRADY_HEALTH_TOKEN", "")) if args.url else (lambda: heartbeat.age_seconds(conn))
     dog = heartbeat.Watchdog(read, notifier.send)
     while True:
         alive = dog.check()
@@ -379,7 +404,8 @@ def cmd_dashboard(args, cfg: Config) -> int:
 
     _connect(args, cfg).close()
     print(f"Dashboard auf http://{args.host}:{args.port} (Anmeldung noetig)")
-    serve(Dashboard(db.connect, cfg, secure_cookie=not args.insecure_cookie, synthetic=args.synthetic), args.host, args.port)
+    serve(Dashboard(db.connect, cfg, secure_cookie=not args.insecure_cookie, synthetic=args.synthetic,
+                    health_token=os.environ.get("TRADY_HEALTH_TOKEN") or None), args.host, args.port)
     return 0
 
 
@@ -452,7 +478,7 @@ def cmd_research_jobs(args, cfg: Config) -> int:
     """Research-Prozess: Abgleich Paper gegen Backtest, Vorwaertstests, Neu-Optimierung. Sendet nie eine Order."""
     from trady.research.jobs import ResearchJobs
 
-    exchange = "synthetic" if args.synthetic else cfg.get("general.exchange", "bitvavo")
+    exchange = "synthetic" if args.synthetic else cfg.require("general.exchange")
     jobs = ResearchJobs(_conn(args, cfg), cfg, exchange)
     if args.once:
         jobs.tick()
@@ -546,9 +572,17 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("action", choices=["show", "set"])
     p.add_argument("pot", nargs="?")
     p.add_argument("name", nargs="?")
-    p.add_argument("value", nargs="?", type=float)
+    p.add_argument("value", nargs="?")
     p.add_argument("--actor")
     p.set_defaults(func=cmd_risk)
+
+    p = sub.add_parser("risk-config", help="Risikokonfiguration V1.1 (Abschnitt B) anzeigen oder aendern (nur --actor admin, mit Grund)")
+    p.add_argument("action", choices=["show", "set"])
+    p.add_argument("name", nargs="?")
+    p.add_argument("value", nargs="?")
+    p.add_argument("--actor")
+    p.add_argument("--reason", default="")
+    p.set_defaults(func=cmd_risk_config)
 
     p = sub.add_parser("journal", help="Trade-Tagebuch und Auswertung")
     p.add_argument("--mode", default="paper")

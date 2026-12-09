@@ -11,6 +11,7 @@ Notabschaltung aus, ``/status`` zeigt den Zustand.
 from __future__ import annotations
 
 import json
+import logging
 import os
 from trady.core.db import Connection
 import urllib.parse
@@ -69,6 +70,20 @@ class Notifier:
                           (now_ms(), kind, text, int(delivered), error))
         self.conn.commit()
         return delivered
+
+    def send_direct(self, kind: str, text: str) -> bool:
+        """Alarm ohne Datenbank: fuer den Fall, dass genau die Datenbank ausgefallen ist.
+
+        Geht an Telegram (falls eingerichtet) und immer ins Prozess-Log.
+        """
+        logging.getLogger("trady").critical("[%s] %s", kind, text)
+        if not self.enabled:
+            return False
+        try:
+            return bool(self.transport("sendMessage", {"chat_id": self.chat_id, "text": f"[{kind}] {text}"[:4000]}).get("ok"))
+        except Exception as exc:        # mehr als das Log bleibt dann nicht
+            logging.getLogger("trady").critical("Alarm nicht zustellbar: %r", exc)
+            return False
 
     def poll_commands(self) -> list[str]:
         """Holt neue Befehle. Nachrichten aus fremden Chats werden verworfen und protokolliert."""

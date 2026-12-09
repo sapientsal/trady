@@ -36,13 +36,13 @@ class AgentService:
     # -- Haken fuer die Engine ----------------------------------------------
 
     def attach(self, engine) -> None:
-        self._engine = engine
+        """Haengt sich als Zuhoerer an die Signale. Die Agenten behalten keinen Zugriff auf die Engine:
+        sie bekommen je Signal nur eine Kopie der noetigen Angaben."""
         engine.signal_hooks.append(self.hook)
 
     def hook(self, signal_id: int, slot, sig, context: dict[str, Any]) -> None:
         """Merkt ein Kaufsignal zur Bewertung vor. Tut sonst nichts."""
-        engine = getattr(self, "_engine", None)
-        held = engine is not None and engine._position(slot.strategy.name, sig.market) is not None
+        held = bool(context.get("held"))
         if sig.target_weight <= 0 or held:
             return      # bewertet werden nur Einstiege: nur dort koennte ein Filter spaeter etwas blockieren
         self._queue.append((signal_id, {
@@ -121,23 +121,22 @@ def build_agents(conn: Connection, cfg: Config, *, llm: LLM | None = None, env: 
                  clock: Callable[[], float] = time.time, notify: Callable[[str, str], object] | None = None) -> AgentService:
     """Baut die Agenten aus der Konfiguration. Ohne Schluessel gibt es von den Modell-Agenten ``kein_urteil``."""
     env = os.environ if env is None else env
-    a = cfg.get("agents") or {}
     if llm is None:
         if env.get("ANTHROPIC_API_KEY"):
-            prices = a.get("prices", {})
-            llm = AnthropicLLM(a.get("model", "claude-opus-5-5"), effort=a.get("effort", "low"),
-                               input_price=prices.get("input_per_mtok", 4.0), output_price=prices.get("output_per_mtok", 20.0))
+            llm = AnthropicLLM(cfg.require("agents.model"), effort=cfg.require("agents.effort"),
+                               input_price=cfg.require("agents.prices.input_per_mtok"),
+                               output_price=cfg.require("agents.prices.output_per_mtok"))
         else:
             llm = NoKeyLLM()
-    budget = a.get("max_cost_usd_per_day")
+    budget = cfg.require("agents.max_cost_usd_per_day")
 
     def metered(name: str) -> MeteredLLM:
         return MeteredLLM(conn, llm, name, max_cost_per_day=budget, clock=clock)
 
     def feeds(key: str) -> list[RssSource]:
-        return [RssSource(name, url, clock=clock) for name, url in (a.get(key) or {}).items()]
+        return [RssSource(name, url, clock=clock) for name, url in cfg.require(f"agents.{key}").items()]
 
     return AgentService(
         conn, news=NewsAgent(conn, metered("news"), feeds("news_feeds")), sentiment=SentimentAgent(FearGreedSource()),
         macro=MacroAgent(conn, metered("makro"), feeds("macro_feeds")), analyse=AnalyseAgent(metered("analyse")),
-        refresh_every=float(a.get("refresh_minutes", 30)) * 60, clock=clock, notify=notify)
+        refresh_every=float(cfg.require("agents.refresh_minutes")) * 60, clock=clock, notify=notify)

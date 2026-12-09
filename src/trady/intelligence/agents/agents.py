@@ -8,7 +8,9 @@ feste Werte geprueft, bevor sie gespeichert wird.
 
 from __future__ import annotations
 
-from trady.core.money import jsonable
+from decimal import Decimal
+
+from trady.core.money import ZERO, dec, jsonable
 
 import json
 from trady.core.db import Connection, Row
@@ -35,7 +37,10 @@ class Opinion:
     importance: float = 0.0
     reasoning: str = ""
     payload: dict[str, Any] = field(default_factory=dict)
-    cost_usd: float = 0.0
+    cost_usd: Decimal = ZERO
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "cost_usd", dec(self.cost_usd))
 
 
 def _clamp(value: Any) -> float:

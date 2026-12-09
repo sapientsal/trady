@@ -47,7 +47,7 @@ class LiveTradingDisabled(RuntimeError):
 def live_allowed(cfg: Config, env: dict[str, str] | None = None) -> bool:
     env = os.environ if env is None else env
     return (cfg.get("general.environment") == "live" and env.get("TRADY_ENV") == "live"
-            and cfg.get("live.enabled", False) is True and env.get(LIVE_ENV) == LIVE_PHRASE)
+            and cfg.get("live.enabled") is True and env.get(LIVE_ENV) == LIVE_PHRASE)
 
 
 def exchange_uuid(client_order_id: str) -> str:

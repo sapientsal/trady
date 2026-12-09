@@ -15,7 +15,7 @@ from typing import Callable, Protocol
 
 from trady.intelligence.sources import CandleSource
 from trady.intelligence.store import CandleStore
-from trady.core.db import audit
+from trady.core.db import ConnectionLost, audit
 from trady.core.models import Candle, iso, timeframe_ms
 from trady.core import heartbeat
 from trady.core.notify import Notifier
@@ -64,7 +64,7 @@ def status_text(engine: TradingEngine, clock: Callable[[], float] = time.time) -
     if risk["day_stops"]:
         lines.append(f"Tages-Stopp in: {', '.join(risk['day_stops'])}")
     if e.halted:
-        lines.append("ANGEHALTEN: Abgleich mit dem Boersenkonto weicht ab")
+        lines.append(f"ANGEHALTEN: {e._get(e._key('halted'))}")
     age = heartbeat.age_seconds(e.conn, clock=clock)
     lines.append(f"Letztes Lebenszeichen: {'nie' if age is None else f'vor {age:.0f} s'} ({iso(now)} UTC)")
     return "\n".join(lines)
@@ -83,6 +83,7 @@ class LiveRunner:
         self._last_reconcile = 0.0
         self.background = background or []     # Nebenaufgaben (Agenten, Lernkreislauf): duerfen den Handel nie stoeren
         self._source_down = False
+        self._gaps: set[tuple[str, str]] = set()      # (Zeitrahmen, Markt) mit gemeldeter Datenluecke
         self.started = False
 
     def _timeframes(self) -> dict[str, list[str]]:
@@ -98,6 +99,7 @@ class LiveRunner:
 
     def start(self) -> None:
         """Aufwaermen, abgleichen, dann erst handeln."""
+        self._lock()
         for timeframe, markets in self._timeframes().items():
             step = timeframe_ms(timeframe)
             need = max(s.strategy.warmup for s in self.engine._slots(timeframe)) + self.warmup_extra
@@ -124,6 +126,15 @@ class LiveRunner:
         state = "ANGEHALTEN wegen Abweichung im Abgleich" if diffs else "bereit"
         self.notifier.send("info", f"Bot gestartet ({self.engine.mode}), {len(self.engine.slots)} Strategien, {state}.")
 
+    def _lock(self) -> None:
+        """Je Konto und Modus darf nur ein Handelsprozess laufen. Die Sperre haengt an der Datenbankverbindung
+        und loest sich von selbst, wenn der Prozess endet."""
+        e = self.engine
+        key = 724_000_000 + e.account_id * 2 + (1 if e.mode == "live" else 0)
+        if not e.conn.execute("SELECT pg_try_advisory_lock(?)", (key,)).fetchone()[0]:
+            raise RuntimeError(f"Fuer Konto {e.account_id} ({e.mode}) laeuft bereits ein Handelsprozess. Zweiter Start abgelehnt.")
+        e.conn.commit()
+
     # -- ein Durchlauf ------------------------------------------------------
 
     def tick(self) -> int:
@@ -141,6 +152,8 @@ class LiveRunner:
         for job in self.background:
             try:
                 job()
+            except ConnectionLost:
+                raise
             except Exception as exc:
                 audit(self.engine.conn, "background_error", {"error": repr(exc)})
         heartbeat.beat(self.engine.conn, clock=self._clock, ping=self._ping)
@@ -171,6 +184,8 @@ class LiveRunner:
                         by_ts.setdefault(c.ts, {})[market] = c
                         self.store.upsert(self.source.name, market, timeframe, [c])
             fresh = self.prices.fetch_prices(markets) if by_ts else {}
+        except ConnectionLost:          # das ist die Datenbank, nicht die Datenquelle: nach oben, mit Alarm
+            raise
         except Exception as exc:        # Datenquelle weg: nicht handeln, einmal melden, weiter versuchen
             self.engine.data_ok = False
             audit(self.engine.conn, "source_error", {"timeframe": timeframe, "error": str(exc)})
@@ -183,6 +198,8 @@ class LiveRunner:
             self._source_down = False
             self.notifier.send("info", "Datenquelle wieder erreichbar.")
         timeline = sorted(by_ts)
+        for ts in timeline:
+            self._report_gaps(timeframe, ts, set(markets) - set(by_ts[ts]), set(by_ts[ts]))
         for i, ts in enumerate(timeline):
             self.engine.on_close(timeframe, ts, by_ts[ts], now=now if i == len(timeline) - 1 else max(now, ts + step))
             # Naechster Kurs: beim Nachholen die Eroeffnung der Folgekerze, sonst der aktuelle Kurs der Boerse
@@ -192,6 +209,22 @@ class LiveRunner:
             else:
                 self.engine.on_open(timeframe, ts + step, fresh)
         return len(timeline)
+
+    def _report_gaps(self, timeframe: str, ts: int, missing: set[str], present: set[str]) -> None:
+        """Fehlt die Kerze eines Marktes, wird das protokolliert und einmal gemeldet, nie still uebergangen.
+
+        Fuer diesen Markt gibt es in der Kerze kein Signal und keine Ausfuehrung; sein Stop an der Boerse bleibt.
+        """
+        for market in sorted(missing):
+            audit(self.engine.conn, "data_gap", {"timeframe": timeframe, "market": market, "candle": iso(ts)},
+                  account_id=self.engine.account_id, ts=ts)
+            if (timeframe, market) not in self._gaps:
+                self._gaps.add((timeframe, market))
+                self.notifier.send("fehler", f"Datenluecke: keine Kerze fuer {market} ({timeframe}, {iso(ts)} UTC).")
+        for market in sorted(present):
+            if (timeframe, market) in self._gaps:
+                self._gaps.discard((timeframe, market))
+                self.notifier.send("info", f"Datenluecke beendet: {market} ({timeframe}) liefert wieder Kerzen.")
 
     def _commands(self) -> None:
         for command in self.notifier.poll_commands():
@@ -211,6 +244,11 @@ class LiveRunner:
         while True:
             try:
                 self.tick()
+            except ConnectionLost as exc:
+                # Ohne Datenbank gibt es keinen sicheren Zustand: melden (ohne Datenbank) und beenden.
+                # Die Stops liegen an der Boerse, der Dienst wird vom Betriebssystem neu gestartet.
+                self.notifier.send_direct("fehler", f"Datenbank nicht erreichbar, Bot beendet sich: {exc!r}")
+                raise
             except Exception as exc:    # nichts wird still verschluckt, aber die Schleife laeuft weiter
                 audit(self.engine.conn, "runner_error", {"error": repr(exc)})
                 self.notifier.send("fehler", f"Fehler im Durchlauf: {exc!r}")

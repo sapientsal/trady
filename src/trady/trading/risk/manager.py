@@ -24,7 +24,7 @@ from typing import Callable
 
 from trady.core.db import DEFAULT_ACCOUNT_ID, audit, now_ms
 from trady.core.models import Side
-from trady.trading.risk.limits import FORBIDDEN_ACTORS, RiskLimitError, RiskLimits, load_limits
+from trady.trading.risk.limits import require_human, RiskLimitError, RiskLimits, load_limits
 
 DAY_MS = 86_400_000
 KILL = "kill_switch"
@@ -134,8 +134,7 @@ class RiskManager:
 
     def reset_kill_switch(self, actor: str) -> None:
         """Nur ein Mensch darf die Notabschaltung aufheben."""
-        if actor.lower() in FORBIDDEN_ACTORS:
-            raise RiskLimitError(f"{actor!r} darf die Notabschaltung nicht aufheben")
+        require_human(actor, "die Notabschaltung aufheben")
         if self.killed:
             self._clear(KILL)
             audit(self.conn, "kill_switch_reset", {}, actor=actor, account_id=self.account_id)
@@ -182,9 +181,6 @@ class RiskManager:
             self.activate_kill_switch(f"Order-Sturm: mehr als {limits.max_orders_per_minute} Orders pro Minute")
             return RiskDecision(False, ZERO, ("Order-Sturm: alles gestoppt",))
 
-        if not ctx.connection_ok:
-            return RiskDecision(False, ZERO, ("Verbindungsfehler: keine Orders",))
-
         # Verlustgrenzen pruefen und einrasten lassen, auch wenn gerade nur verkauft wird
         if ctx.initial_capital > 0 and ctx.total_equity <= ctx.initial_capital * (1 - limits.total_loss_pct):
             self.activate_kill_switch(
@@ -203,6 +199,9 @@ class RiskManager:
             self._orders.append(now)
             return RiskDecision(True, intent.qty)
 
+        # Ab hier nur noch Kaeufe. Verkaeufe (weniger Risiko) werden auch bei gestoerter Verbindung versucht.
+        if not ctx.connection_ok:
+            return RiskDecision(False, ZERO, ("Verbindungsfehler: kein Kauf",))
         if self.killed:
             return RiskDecision(False, ZERO, (f"Notabschaltung aktiv: {self.kill_reason}",))
         if self._get(day_key) is not None:

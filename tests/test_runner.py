@@ -1,3 +1,4 @@
+from decimal import Decimal as D
 import pytest
 
 from tests.conftest import T0
@@ -62,10 +63,10 @@ def build(now=T0 + 300 * HOUR, loose=True):
     seed_limits(conn, load_config())
     if loose:
         for pot in ("swing", "daytrading"):
-            set_limit(conn, pot, "max_position_pct", 1.0, actor="test")
-            set_limit(conn, pot, "daily_loss_pct", 1.0, actor="test")
+            set_limit(conn, pot, "max_position_pct", 1.0, actor="admin")
+            set_limit(conn, pot, "daily_loss_pct", 1.0, actor="admin")
         for name, value in (("total_loss_pct", 1.0), ("max_price_jump", 10.0), ("vol_target_atr", 10.0)):
-            set_limit(conn, "global", name, value, actor="test")
+            set_limit(conn, "global", name, value, actor="admin")
     world = World(now)
     executor = PaperExecutor(conn, COSTS)
     executor.deposit("EUR", 1000.0)
@@ -101,7 +102,7 @@ def test_live_loop_matches_backtest_over_the_same_period():
     backtest = run_backtest(SmaTrend(MARKETS, fast=5, slow=20), Dataset("s", "1h", cut, "dev"), COSTS, eval_start=start)
     # letzte Kerze im Backtest ist die gerade offene: sie zaehlt im Paper-Betrieb noch nicht
     paper = conn.execute("SELECT equity FROM equity_snapshots ORDER BY ts DESC LIMIT 1").fetchone()[0]
-    assert paper == pytest.approx(backtest.equity[-2][1], rel=1e-5)
+    assert paper == pytest.approx(backtest.equity[-2][1], rel=D("1e-5"))
     assert conn.execute("SELECT COUNT(*) FROM trades").fetchone()[0] > 5
     assert engine.reconcile() == []
 

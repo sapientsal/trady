@@ -1,3 +1,4 @@
+from decimal import Decimal as D
 import json
 from types import SimpleNamespace
 
@@ -148,7 +149,7 @@ def test_metered_llm_logs_costs_and_enforces_daily_budget(conn):
     clock["t"] += 86_400                                               # neuer Tag, neues Budget
     agent.opinion({"markt": "BTC/EUR"})
     costs = daily_costs(conn)
-    assert [(round(c, 2), n) for _, c, n in costs] == [(0.6, 1), (1.2, 2)]
+    assert [(c, n) for _, c, n in costs] == [(D("0.6"), 1), (D("1.2"), 2)] and all(isinstance(c, D) for _, c, _ in costs)
 
 
 def test_anthropic_adapter_builds_the_request_and_computes_cost():
@@ -161,10 +162,11 @@ def test_anthropic_adapter_builds_the_request_and_computes_cost():
                                         SimpleNamespace(type="text", text='{"verdict": "ablehnen"}')],
                                usage=SimpleNamespace(input_tokens=1000, output_tokens=500))
     client = SimpleNamespace(beta=SimpleNamespace(messages=SimpleNamespace(create=create)))
-    llm = AnthropicLLM(client=client)
+    llm = AnthropicLLM("claude-opus-5-5", effort="low", input_price=4, output_price=20, client=client)
     result = llm.ask("sys", "frage", {"type": "object"})
     assert result.data == {"verdict": "ablehnen"}
-    assert result.cost_usd == pytest.approx(1000 * 4 / 1e6 + 500 * 20 / 1e6)
+    assert result.cost_usd == D("0.014")           # 1000 * 4 / 1e6 + 500 * 20 / 1e6, exakt in Decimal
+    assert "fallbacks" not in seen and "betas" not in seen      # kein Ersatzmodell: feste Modellversion
     assert seen["model"] == "claude-opus-5-5" and seen["output_config"]["format"]["type"] == "json_schema"
     assert "temperature" not in seen and "thinking" not in seen
 
@@ -221,10 +223,12 @@ def test_without_api_key_model_agents_give_no_verdict(conn):
     assert conn.execute("SELECT COUNT(*) FROM agent_costs").fetchone()[0] == 0
 
 
-def test_shadow_mode_agents_never_change_trading():
+def test_shadow_mode_agents_never_change_trading(new_database):
     from tests.test_runner import build
 
     def run(with_agents):
+        if not with_agents:
+            new_database()          # zweiter Lauf auf einer eigenen, leeren Datenbank: echter Vergleich
         conn, world, engine, runner = build()
         if with_agents:
             fg = FearGreedSource(fetch=lambda url: b'{"data": [{"value": "95"}]}')

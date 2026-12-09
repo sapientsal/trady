@@ -49,14 +49,53 @@ def test_passwords_are_hashed_and_rules_enforced(app):
         auth.create_user(app.conn, "y", PASSWORD, role="kunde", now=NOW)
 
 
-def test_everything_except_health_needs_a_login(app):
+HEALTH_TOKEN = "h" * 40
+
+
+def test_every_endpoint_needs_authentication(app):
     assert app.handle("GET", "/", {})[0] == 303 and app.handle("GET", "/", {})[1]["Location"] == "/login"
     assert app.handle("POST", "/kill", {}, b"confirm=ja")[0] == 303
     assert not RiskManager(app.conn).killed
-    status, headers, body = app.handle("GET", "/health", {})
+    # /health gibt es ohne eingerichtetes Token gar nicht, und mit Token nur fuer den, der es kennt
+    assert app.handle("GET", "/health", {})[0] == 401
+    assert app.handle("GET", "/health", {"Authorization": f"Bearer {HEALTH_TOKEN}"})[0] == 401
+    guarded = Dashboard(db.connect, load_config(), clock=lambda: app.clock["t"], health_token=HEALTH_TOKEN)
+    for headers in ({}, {"Authorization": "Bearer falsch"}, {"Authorization": HEALTH_TOKEN}, {"Authorization": "Bearer "}):
+        status, _, body = guarded.handle("GET", "/health", headers)
+        assert status == 401 and b"heartbeat" not in body
+    ok = {"authorization": f"Bearer {HEALTH_TOKEN}"}
+    status, _, body = guarded.handle("GET", "/health", ok)
     assert status == 200 and json.loads(body) == {"alive": False, "heartbeat_age_seconds": None}
     heartbeat.beat(app.conn, clock=lambda: app.clock["t"] - 30)
-    assert json.loads(app.handle("GET", "/health", {})[2])["alive"] is True
+    assert json.loads(guarded.handle("GET", "/health", ok)[2])["alive"] is True
+    with pytest.raises(ValueError):
+        Dashboard(db.connect, load_config(), health_token="kurz")
+
+
+def test_post_without_valid_csrf_token_is_refused(app):
+    _, headers, _ = login(app)
+    for body in (b"", b"csrf=", b"csrf=falsch"):
+        status, _, text = app.handle("POST", "/logout", headers, body)
+        assert status == 403 and "CSRF" in text.decode()
+    assert app.handle("GET", "/", headers)[0] == 200                # die Sitzung lebt noch: niemand wurde abgemeldet
+
+
+def test_rendering_the_dashboard_writes_nothing(app):
+    """Nur lesend, auch technisch: nach dem Anzeigen steht in keiner Tabelle eine Zeile mehr (ausser der Sitzung vom Login)."""
+    app.conn.execute("DELETE FROM risk_limits")                    # Bot noch nie gestartet: keine Grenzen
+    app.conn.commit()
+    _, headers, _ = login(app)
+    tables = [r[0] for r in app.conn.execute(
+        "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' ORDER BY 1").fetchall()]
+
+    def counts():
+        app.conn.commit()
+        return {t: app.conn.execute(f'SELECT COUNT(*) FROM "{t}"').fetchone()[0] for t in tables}
+
+    before = counts()
+    status, _, body = app.handle("GET", "/", headers)
+    assert status == 200 and "Noch keine Risikogrenzen gesetzt" in body.decode()
+    assert counts() == before
 
 
 def test_login_sets_a_hardened_cookie_and_shows_the_dashboard(app):

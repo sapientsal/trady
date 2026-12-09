@@ -225,9 +225,14 @@ def test_every_registered_strategy_passes_the_lookahead_check_and_stays_long_onl
     markets = ["BTC/EUR", "ETH/EUR", "XRP/EUR"]
     data = Dataset("synthetic", "15m", {m: src.fetch_candles(m, "15m", start, 10_000) for m in markets}, "dev")
     seen = set()
+    # Auf den Testdaten gibt es keine Volumenspitzen. Damit die Pruefung nicht leer laeuft, bekommt diese
+    # Strategie hier eine niedrige Schwelle: jede Strategie muss in diesem Test wirklich Signale liefern.
+    easier = {"intraday_momentum": {"vol_mult": 1.05}}
     for name, cls in all_strategies().items():
-        assert check_no_lookahead(lambda: cls(markets), data, cuts=2) == 2, name
-        res = run_backtest(cls(markets), data, CostModel(0.0015, 0.0025, 0.0005, 0.0003))
+        make = lambda: cls(markets, **easier.get(name, {}))
+        assert check_no_lookahead(make, data, cuts=2) == 2, name
+        res = run_backtest(make(), data, CostModel(0.0015, 0.0025, 0.0005, 0.0003))
+        assert res.signals, f"{name}: keine Signale, die Zukunftspruefung waere leer"
         assert all(0 <= s.target_weight <= 1 for _, s in res.signals), name
         assert min(v for _, v in res.equity) > 0, name
         if cls.area == "daytrading":

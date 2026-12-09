@@ -67,7 +67,8 @@ def test_no_trading_without_limits():
         RiskManager(empty)
 
 
-@pytest.mark.parametrize("actor", ["bot", "system", "agent", "strategy", "learning", "BOT", ""])
+@pytest.mark.parametrize("actor", ["bot", "system", "agent", "strategy", "learning", "BOT", "", "research-agent", "test", "pruefer",
+                                   "Admin", "admin ", "admin (agent)"])
 def test_bot_can_never_change_limits(conn, actor):
     with pytest.raises(RiskLimitError):
         set_limit(conn, "swing", "max_position_pct", 0.9, actor=actor)
@@ -159,7 +160,7 @@ def test_no_buy_on_stale_data_connection_error_or_price_jump(rm):
     assert not stale.approved and "veraltet" in stale.reasons[0]
     off = rm.check(buy(), ctx(connection_ok=False))
     assert not off.approved and "Verbindungsfehler" in off.reasons[0]
-    assert not rm.check(sell(), ctx(connection_ok=False)).approved      # ohne Verbindung geht gar nichts
+    assert rm.check(sell(), ctx(connection_ok=False)).approved          # Verkaeufe bauen Risiko ab: nie blockiert
     for jump in (0.2, -0.2):
         d = rm.check(buy(), ctx(last_return=jump))
         assert not d.approved and "Kurssprung" in d.reasons[0]

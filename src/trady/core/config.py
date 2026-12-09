@@ -48,13 +48,24 @@ def _merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
 class Config:
     raw: dict[str, Any] = field(default_factory=dict)
 
-    def get(self, dotted: str, default: Any = None) -> Any:
+    def get(self, dotted: str) -> Any:
+        """Wert oder ``None``, wenn er fehlt. Nur fuer Stellen, die das Fehlen selbst behandeln.
+
+        Einen Ersatzwert gibt es bewusst nicht: was der Bot braucht, holt er mit ``require``.
+        """
         node: Any = self.raw
         for part in dotted.split("."):
             if not isinstance(node, dict) or part not in node:
-                return default
+                return None
             node = node[part]
         return node
+
+    def require(self, dotted: str) -> Any:
+        """Pflichtwert. Fehlt er, startet der Bot nicht: keine stillen Standardwerte."""
+        value = self.get(dotted)
+        if value is None:
+            raise ConfigError(f"Konfiguration unvollstaendig: '{dotted}' fehlt.")
+        return value
 
     def market(self, coin: str, quote: str) -> str:
         return f"{coin}/{quote}"

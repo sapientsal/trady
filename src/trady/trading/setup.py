@@ -16,6 +16,7 @@ from trady.trading.report import LearningLoop
 from trady.core import heartbeat
 from trady.core.money import dec
 from trady.core.notify import Notifier
+from trady.trading.risk import config as risk_config
 from trady.trading.risk.limits import load_limits, seed_limits
 from trady.trading.risk.manager import RiskManager
 from trady.core.strategies.base import Strategy, get_strategy
@@ -37,10 +38,10 @@ def strategy_factories(cfg: Config, conn: Connection | None = None) -> dict[str,
 
     Mit ``conn`` gelten die Parameter aus uebernommenen Vorschlaegen des Lernkreislaufs.
     """
-    quote = cfg.get("paper.quote", "EUR")
-    markets = [f"{coin}/{quote}" for coin in cfg.get("general.coins")]
+    quote = cfg.require("paper.quote")
+    markets = [f"{coin}/{quote}" for coin in cfg.require("general.coins")]
     out = {}
-    for name, timeframe in (cfg.get("paper.strategies") or {}).items():
+    for name, timeframe in cfg.require("paper.strategies").items():
         cls = get_strategy(name)
         params = active_params(conn, name) if conn is not None else {}
         out[name] = (timeframe, (lambda c=cls, p=params: c(markets, **p)))
@@ -50,24 +51,33 @@ def strategy_factories(cfg: Config, conn: Connection | None = None) -> dict[str,
 def build_paper(conn: Connection, cfg: Config, *, source: Any = None, prices: Any = None,
                 notifier: Notifier | None = None, clock: Callable[[], float] = time.time,
                 sleep: Callable[[float], None] = time.sleep, ping: Callable[[], None] | None = None,
-                account_id: int = DEFAULT_ACCOUNT_ID, agents: Any = None) -> tuple[TradingEngine, LiveRunner | None]:
-    """Baut Engine und (falls eine Datenquelle uebergeben wird) die Dauerschleife."""
-    seed_limits(conn, cfg, account_id)
+                account_id: int = DEFAULT_ACCOUNT_ID, agents: Any = None,
+                read_only: bool = False) -> tuple[TradingEngine, LiveRunner | None]:
+    """Baut Engine und (falls eine Datenquelle uebergeben wird) die Dauerschleife.
+
+    ``read_only=True`` (Status, Research): nichts wird angelegt oder veraendert, weder Grenzen noch
+    Guthaben noch Strategien. Gibt es noch keine Grenzen, wirft ``load_limits`` einen ``RiskLimitError``.
+    """
+    if read_only and source is not None:
+        raise ValueError("read_only und Dauerschleife schliessen sich aus")
+    if not read_only:
+        seed_limits(conn, cfg, account_id)
+        risk_config.seed(conn, cfg, account_id)
+        # Ohne gueltige Risikokonfiguration (V1.1 B) startet der Handel nicht. Durchgesetzt wird sie ab Phase 3.
+        risk_config.current(conn, account_id)
     limits = load_limits(conn, account_id)
     notifier = notifier or Notifier.from_env(conn)
-    quote = cfg.get("paper.quote", "EUR")
+    quote = cfg.require("paper.quote")
     costs = CostModel.from_config(cfg, quote)
-    if cfg.get("paper.capital_eur") is None:
-        raise KeyError("paper.capital_eur fehlt in der Konfiguration")
-    capital = dec(cfg.get("paper.capital_eur"))
+    capital = dec(cfg.require("paper.capital_eur"))
     executor = PaperExecutor(conn, costs, account_id=account_id)
-    funded = f"paper_funded:{account_id}"
-    if kv_get(conn, funded) is None:        # virtuelles Startkapital genau einmal einbuchen
+    if not read_only and kv_get(conn, "paper_funded", account_id=account_id) is None:     # virtuelles Startkapital genau einmal einbuchen
         executor.deposit(quote, capital)
-        kv_set(conn, funded, str(capital))
+        kv_set(conn, "paper_funded", str(capital), account_id=account_id)
     risk = RiskManager(conn, account_id, clock=clock, on_alert=lambda text: notifier.send("stopp", text))
     stop_pct = {pot: p.exchange_stop_pct for pot, p in limits.pots.items() if p.exchange_stop_pct}
-    engine = TradingEngine(conn, executor, risk, account_id=account_id, notify=notifier, stop_pct=stop_pct, clock=clock)
+    engine = TradingEngine(conn, executor, risk, account_id=account_id, notify=notifier, stop_pct=stop_pct, clock=clock,
+                           read_only=read_only)
 
     factories = strategy_factories(cfg, conn)
     by_pot: dict[str, list[str]] = {}
@@ -84,7 +94,7 @@ def build_paper(conn: Connection, cfg: Config, *, source: Any = None, prices: An
     store = CandleStore(conn)
 
     background = []
-    if agents is not False and cfg.get("agents.enabled", False):
+    if agents is not False and cfg.require("agents.enabled"):
         agents = agents or build_agents(conn, cfg, clock=clock, notify=notifier.send)
         agents.attach(engine)
         background.append(agents.process)

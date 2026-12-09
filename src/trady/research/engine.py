@@ -116,6 +116,7 @@ def run_backtest(
     limit_exit_fallback: bool = True,
     min_rebalance: Decimal | str = "0.02",
     protective_stop: Decimal | str | None = None,
+    liquidate_at_end: bool = False,
 ) -> BacktestResult:
     """Spielt eine Strategie auf dem Datensatz durch.
 
@@ -125,6 +126,9 @@ def run_backtest(
     (Taker-Gebuehr plus Spread).
     ``protective_stop``: Stop-Loss an der Boerse, als Anteil unter dem
     Einstiegspreis (z. B. 0.15). Entspricht Betriebssicherung 1 im Live-Betrieb.
+    ``liquidate_at_end``: offene Positionen werden am Ende zum letzten Schlusskurs als Market-Order
+    verkauft (Taker-Gebuehr, Spread, Slippage). Noetig, wenn mehrere Abschnitte aneinandergehaengt
+    werden: sonst waere der Ausstieg am Abschnittsende kostenlos und der Trade fehlte in der Statistik.
     """
     if order_mode not in ("as_signaled", "market_only"):
         raise ValueError("order_mode muss 'as_signaled' oder 'market_only' sein")
@@ -161,7 +165,10 @@ def run_backtest(
     def execute(order: _Order, bar: Candle, ts: int) -> bool:
         """Versucht, die Order auf dieser Kerze auszufuehren. True, wenn erledigt (gefuellt oder abgelehnt)."""
         nonlocal cash
-        if ts <= order.signal_ts:
+        # Ein Stop liegt seit dem Einstieg an der Boerse und kann schon auf der Einstiegskerze ausloesen.
+        # Jede andere Order darf erst nach der Kerze ausgefuehrt werden, aus der ihr Signal stammt.
+        standing = order.order_type is OrderType.STOP
+        if ts < order.signal_ts or (ts == order.signal_ts and not standing):
             raise LookaheadError(f"Ausfuehrung {ts} nicht nach Signal {order.signal_ts}")
         buy = order.side is Side.BUY
         if order.order_type is OrderType.MARKET:
@@ -303,5 +310,29 @@ def run_backtest(
 
     if not res.equity:
         raise ValueError("Kein Balken im Messzeitraum (eval_start liegt hinter den Daten)")
+    if liquidate_at_end:
+        assert cash is not None
+        last_ts = timeline[-1]
+        for market in strategy.markets:
+            amount = qty[market]
+            if amount <= 0:
+                continue
+            price = market_fill_price(last_close[market], False, costs)
+            fee = amount * price * costs.taker_fee
+            cash += amount * price - fee
+            qty[market] = ZERO
+            lot = lots.pop(market)
+            lot.qty_sold += amount
+            lot.proceeds += amount * price - fee
+            pnl = lot.proceeds - lot.cost
+            res.trades.append(RoundTrip(
+                market=market, entry_ts=lot.entry_ts, exit_ts=res.end, qty=lot.qty_bought,
+                entry_price=lot.cost / lot.qty_bought, exit_price=lot.proceeds / lot.qty_sold,
+                pnl=pnl, pnl_pct=pnl / lot.cost, entry_reason=lot.reason, exit_reason="Abschnittsende",
+            ))
+            res.fees += fee
+            res.fills.append(Fill(res.end, market, Side.SELL, amount, price, last_close[market], fee,
+                                  OrderType.MARKET, last_ts, "Abschnittsende"))
+        res.equity[-1] = (res.end, cash * fx.rate_at(res.end))
     res.open_positions = {m: q for m, q in qty.items() if q > 0}
     return res

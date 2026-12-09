@@ -167,7 +167,11 @@ def test_default_config_values():
     assert cfg.get("fees.USDC.taker") == 0.0005
     assert cfg.get("fees.EUR.taker") == 0.0025
     assert cfg.get("data.holdout_months") == 6
-    assert cfg.get("gibt.es.nicht", "x") == "x"
+    assert cfg.get("gibt.es.nicht") is None
+    with pytest.raises(ConfigError, match="gibt.es.nicht"):      # kein stiller Standardwert
+        cfg.require("gibt.es.nicht")
+    with pytest.raises(TypeError):
+        cfg.get("gibt.es.nicht", "x")                             # einen Ersatzwert kann man gar nicht mehr angeben
 
 
 def test_local_config_overrides(tmp_path):

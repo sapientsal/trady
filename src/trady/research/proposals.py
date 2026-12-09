@@ -29,7 +29,7 @@ from trady.intelligence.dataset import Dataset
 from trady.intelligence.store import CandleStore
 from trady.core.db import DEFAULT_ACCOUNT_ID, audit
 from trady.core.models import timeframe_ms
-from trady.trading.risk.limits import FORBIDDEN_ACTORS, RiskLimitError
+from trady.trading.risk.limits import RiskLimitError, require_human
 from trady.core.strategies.base import Strategy, all_strategies, get_strategy
 from trady.core.strategies.buy_and_hold import BuyAndHold
 from trady.core.strategies.regime_gate import RegimeGate
@@ -112,8 +112,7 @@ def _update(conn: Connection, proposal_id: int, status: str, result: dict[str, A
 
 def decide(conn: Connection, proposal_id: int, *, accept: bool, actor: str, now: int) -> str:
     """Uebernehmen oder verwerfen. Nur Menschen, und uebernommen wird nur, was den Test bestanden hat."""
-    if actor.lower() in FORBIDDEN_ACTORS:
-        raise RiskLimitError(f"{actor!r} darf Vorschlaege nicht freigeben. Das braucht einen Menschen.")
+    require_human(actor, "Vorschlaege freigeben")
     row = conn.execute("SELECT * FROM proposals WHERE id = ?", (proposal_id,)).fetchone()
     if row is None:
         raise ValueError(f"Vorschlag {proposal_id} gibt es nicht")

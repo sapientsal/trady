@@ -1,11 +1,18 @@
 """Risikokonfiguration nach Bauplan V1.1 final, Abschnitt B.
 
 Eine zentrale Konfiguration. Jede Aenderung wird als neue, unveraenderliche Zeile
-gespeichert und protokolliert. Aendern darf nur ein Mensch (Rolle admin): Bot,
-Strategien, Agenten und Research koennen es technisch nicht.
+gespeichert und protokolliert. Aendern darf nur ein Mensch (Rolle admin).
 
-Dieses Modul haelt nur die Werte und ihre Pruefung. Durchgesetzt werden sie im
-Order-Weg (Portfolio Manager, Risk Manager), der in Phase 3 entsteht.
+Was dieses Modul leistet und was nicht:
+
+* ``change`` nimmt nur die Rolle admin an und verlangt einen Grund. ``current`` verwirft jede Zeile,
+  deren Pruefsumme nicht stimmt oder die nicht von ``setup`` oder einem Menschen stammt.
+* Das schuetzt vor Fehlern und vor Code, der ueber dieses Modul geht. Wer direkt in die Datenbank
+  schreiben kann, kann auch eine gueltige Zeile faelschen. Dagegen hilft nur eine eigene
+  Datenbank-Rolle ohne Schreibrecht fuer Agenten und Research; die kommt mit dem Deployment (Phase 4).
+* STAND: Die Werte werden beim Start angelegt und geprueft, aber noch NICHT im Order-Weg
+  durchgesetzt. Das tun Portfolio Manager und Risk Manager, die in Phase 3 entstehen. Bis dahin
+  gelten im Paper-Betrieb die alten Grenzen aus ``risk/limits.py``.
 """
 
 from __future__ import annotations
@@ -22,6 +29,7 @@ from trady.core.money import ONE, ZERO, dec
 
 #: Nur diese Rollen duerfen die Risikokonfiguration aendern. Alles andere wird abgelehnt.
 HUMAN_ACTORS = frozenset({"admin"})
+SETUP_ACTOR = "setup"       # legt genau einmal die Startwerte aus der Konfigurationsdatei an
 
 
 class RiskConfigError(RuntimeError):
@@ -111,20 +119,22 @@ def seed(conn: Connection, cfg: Config, account_id: int = DEFAULT_ACCOUNT_ID) ->
     if conn.execute("SELECT 1 FROM risk_config_versions WHERE account_id = ?", (account_id,)).fetchone():
         return False
     config = RiskConfig.from_config(cfg)
-    _store(conn, config, actor="setup", reason="Startwerte aus der Konfigurationsdatei", account_id=account_id)
-    audit(conn, "risk_config_seeded", config.to_dict(), actor="setup", account_id=account_id)
+    _store(conn, config, actor=SETUP_ACTOR, reason="Startwerte aus der Konfigurationsdatei", account_id=account_id)
+    audit(conn, "risk_config_seeded", config.to_dict(), actor=SETUP_ACTOR, account_id=account_id)
     return True
 
 
 def current(conn: Connection, account_id: int = DEFAULT_ACCOUNT_ID) -> RiskConfig:
     """Die gueltige Risikokonfiguration. Fehlt sie oder stimmt die Pruefsumme nicht, wird nicht gehandelt."""
-    row = conn.execute("SELECT config_json, checksum FROM risk_config_versions WHERE account_id = ? ORDER BY id DESC LIMIT 1",
+    row = conn.execute("SELECT config_json, checksum, actor FROM risk_config_versions WHERE account_id = ? ORDER BY id DESC LIMIT 1",
                        (account_id,)).fetchone()
     if row is None:
         raise RiskConfigError("Keine Risikokonfiguration gesetzt. Ohne Grenzen wird nicht gehandelt.")
     data = json.loads(row["config_json"])
     if checksum(data) != row["checksum"]:
         raise RiskConfigError("Risikokonfiguration beschaedigt: Pruefsumme stimmt nicht. Es wird nicht gehandelt.")
+    if row["actor"] not in HUMAN_ACTORS | {SETUP_ACTOR}:
+        raise RiskConfigError(f"Risikokonfiguration stammt von {row['actor']!r}, nicht von einem Menschen. Es wird nicht gehandelt.")
     return RiskConfig.from_dict(data)
 
 

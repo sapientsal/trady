@@ -22,7 +22,7 @@ SRC = Path(__file__).resolve().parents[1] / "src" / "trady"
 # In diesen Modulen wird Geld bewegt oder berechnet. Dort ist Gleitkomma ganz verboten.
 MONEY_MODULES = ["core/money.py", "core/costs.py", "trading/engine.py", "trading/exchange/paper.py", "trading/exchange/base.py",
                  "trading/exchange/bitvavo.py", "trading/risk/manager.py", "trading/risk/limits.py", "trading/setup.py",
-                 "research/engine.py"]
+                 "research/engine.py", "intelligence/agents/llm.py"]
 ALLOWED_FLOATS = {("core/money.py", "isinstance")}      # nur die Typpruefung in dec()
 
 
@@ -35,6 +35,8 @@ def test_money_modules_contain_no_float_arithmetic(module):
             bad.append((node.lineno, "Gleitkomma-Konstante", node.value))
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "float":
             bad.append((node.lineno, "float()", ""))
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Pow):
+            bad.append((node.lineno, "Potenz (ergibt bei negativem Exponenten Gleitkomma)", ""))
     if module == "trading/exchange/bitvavo.py":
         bad = [b for b in bad if b[2] != 0.5]           # Wartezeit in Sekunden zwischen zwei Abfragen, kein Geld
     assert bad == []

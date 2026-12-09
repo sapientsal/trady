@@ -12,7 +12,9 @@ from decimal import Decimal
 
 from trady.core.money import ZERO, jsonable
 
+import hmac
 import json
+import logging
 from trady.core.db import Connection
 import time
 from html import escape
@@ -29,7 +31,7 @@ from trady.trading.performance import twr
 from trady.trading.evaluation import agent_scores
 from trady.core.models import iso
 from trady.core import heartbeat
-from trady.trading.risk.limits import load_limits, seed_limits
+from trady.trading.risk.limits import RiskLimitError, load_limits
 from trady.trading.risk.manager import RiskManager
 
 COOKIE = "trady_session"
@@ -73,38 +75,43 @@ def _table(head: list[str], rows: list[str], empty: str) -> str:
 
 # -- Daten ---------------------------------------------------------------------
 
-def _mark_price(conn: Connection, market: str, fallback: Decimal) -> Decimal:
-    row = conn.execute("SELECT close FROM candles WHERE market = ? ORDER BY ts DESC LIMIT 1", (market,)).fetchone()
+def _mark_price(conn: Connection, exchange: str, market: str, fallback: Decimal) -> Decimal:
+    """Juengster Schlusskurs dieses Marktes an der eingestellten Boerse (ueber alle Zeitrahmen die neueste Kerze)."""
+    row = conn.execute("SELECT close FROM candles WHERE exchange = ? AND market = ? ORDER BY ts DESC, timeframe LIMIT 1",
+                       (exchange, market)).fetchone()
     return row[0] if row else fallback
 
 
-def buy_and_hold_return(conn: Connection, markets: list[str], since: int) -> float | None:
+def buy_and_hold_return(conn: Connection, exchange: str, markets: list[str], since: int) -> float | None:
     """Kaufen und Halten, gleich gewichtet, seit ``since`` (aus den gespeicherten Kerzen)."""
     returns = []
     for market in markets:
-        first = conn.execute("SELECT close FROM candles WHERE market = ? AND ts >= ? ORDER BY ts LIMIT 1", (market, since)).fetchone()
-        last = conn.execute("SELECT close FROM candles WHERE market = ? ORDER BY ts DESC LIMIT 1", (market,)).fetchone()
+        first = conn.execute("SELECT close FROM candles WHERE exchange = ? AND market = ? AND ts >= ? ORDER BY ts, timeframe LIMIT 1",
+                             (exchange, market, since)).fetchone()
+        last = conn.execute("SELECT close FROM candles WHERE exchange = ? AND market = ? ORDER BY ts DESC, timeframe LIMIT 1",
+                            (exchange, market)).fetchone()
         if first and last and first[0] > 0:
             returns.append(float(last[0] / first[0]) - 1)
     return sum(returns) / len(returns) if returns else None
 
 
 def overview(conn: Connection, cfg: Config, mode: str, now: int, account_id: int = DEFAULT_ACCOUNT_ID) -> dict[str, Any]:
+    exchange = cfg.require("general.exchange")
     sleeves = conn.execute("SELECT * FROM sleeves WHERE account_id = ? AND mode = ? ORDER BY pot, strategy", (account_id, mode)).fetchall()
     positions = conn.execute("SELECT * FROM positions WHERE account_id = ? AND mode = ? AND qty > 0 ORDER BY strategy, market",
                              (account_id, mode)).fetchall()
     value: dict[str, Decimal] = {}
     for p in positions:
-        value[p["strategy"]] = value.get(p["strategy"], ZERO) + p["qty"] * _mark_price(conn, p["market"], p["avg_price"])
+        value[p["strategy"]] = value.get(p["strategy"], ZERO) + p["qty"] * _mark_price(conn, exchange, p["market"], p["avg_price"])
     equity = {s["strategy"]: s["cash"] + value.get(s["strategy"], ZERO) for s in sleeves}
     start = sum((s["allocated"] for s in sleeves), ZERO)
     total = sum(equity.values(), ZERO)
     first = conn.execute("SELECT MIN(ts) FROM equity_snapshots WHERE account_id = ? AND mode = ?", (account_id, mode)).fetchone()[0]
-    quote = cfg.get("paper.quote", "EUR")
-    markets = [f"{c}/{quote}" for c in cfg.get("general.coins")]
-    return {"mode": mode, "sleeves": sleeves, "positions": positions, "equity": equity, "start": start, "total": total,
+    quote = cfg.require("paper.quote")
+    markets = [f"{c}/{quote}" for c in cfg.require("general.coins")]
+    return {"mode": mode, "exchange": exchange, "sleeves": sleeves, "positions": positions, "equity": equity, "start": start, "total": total,
             "return": total / start - 1 if start else None,
-            "buy_hold": buy_and_hold_return(conn, markets, first) if first else None, "since": first}
+            "buy_hold": buy_and_hold_return(conn, exchange, markets, first) if first else None, "since": first}
 
 
 def latest_experiments(conn: Connection) -> dict[str, dict[str, dict[str, Any]]]:
@@ -128,10 +135,17 @@ def render_login(error: str = "") -> str:
 
 
 def render_dashboard(conn: Connection, cfg: Config, sess: auth.Session, now: int, *, synthetic: bool = False) -> str:
-    seed_limits(conn, cfg)
-    risk = RiskManager(conn, clock=lambda: now / 1000)
-    status = risk.status(now)
-    limits = load_limits(conn)
+    """Nur lesend: diese Funktion schreibt nichts in die Datenbank."""
+    account_id = sess.account_id
+    try:
+        limits = load_limits(conn, account_id)
+    except RiskLimitError:          # Bot noch nie gestartet: es gibt noch keine Grenzen, also auch keinen Handel
+        limits = None
+    status = {"killed": False, "kill_reason": None, "day_stops": []}
+    if limits is not None:
+        risk = RiskManager(conn, account_id, clock=lambda: now / 1000)
+        status = {"killed": risk.killed, "kill_reason": risk.kill_reason,
+                  "day_stops": [pot for pot in limits.pots if risk.day_stopped(pot, now)]}
     age = heartbeat.age_seconds(conn, clock=lambda: now / 1000)
     alive = age is not None and age <= heartbeat.MAX_AGE_S
     parts = [f"<!doctype html><html lang=de><meta charset=utf-8><meta http-equiv=refresh content=60><title>trady</title><style>{STYLE}</style>",
@@ -147,12 +161,12 @@ def render_dashboard(conn: Connection, cfg: Config, sess: auth.Session, now: int
     if not alive:
         detail = "noch nie" if age is None else f"vor {age / 60:.0f} Minuten"
         parts.append(f'<div class="warn"><b>Kein Lebenszeichen vom Bot</b> (zuletzt {detail}).</div>')
-    halted = conn.execute("SELECT value FROM kv WHERE key LIKE '%halted%'").fetchone()
-    if halted:
-        parts.append(f'<div class="warn"><b>Bot hält an:</b> Abgleich mit dem Börsenkonto weicht ab ({escape(halted[0])}).</div>')
+    for halted in conn.execute("SELECT value FROM kv WHERE account_id = ? AND key LIKE '%:halted' ORDER BY key", (account_id,)).fetchall():
+        parts.append(f'<div class="warn"><b>Bot hält an:</b> {escape(halted[0])}. '
+                     "Freigabe nur durch einen Menschen.</div>")
 
     # Übersicht
-    views = [overview(conn, cfg, mode, now) for mode in ("paper", "live")]
+    views = [overview(conn, cfg, mode, now, account_id) for mode in ("paper", "live")]
     tiles = []
     for v in views:
         label = "Paper (virtuell)" if v["mode"] == "paper" else "Live (echtes Geld)"
@@ -181,7 +195,7 @@ def render_dashboard(conn: Connection, cfg: Config, sess: auth.Session, now: int
             return _pct(m.get("annual_return")).replace("</td>", f" p.a.{flag}</td>")
         share = paper["equity"][name] / paper["total"] if paper["total"] else 0.0
         rows.append(f"<tr><td>{escape(name)}</td><td>{escape(s['pot'])}</td><td>{escape(s['timeframe'])}</td>{cell('backtest')}"
-                    f"{cell('walkforward')}{cell('holdout')}{_pct(twr(conn, DEFAULT_ACCOUNT_ID, 'paper', name))}"
+                    f"{cell('walkforward')}{cell('holdout')}{_pct(twr(conn, account_id, 'paper', name))}"
                     f"{_money(paper['equity'][name])}<td class=\"num\">{share:.0%}</td><td>{escape(s['status'])}</td></tr>")
     parts.append("<section><h2>Strategien</h2>" + _table(
         ["Strategie", "Bereich", "Zeitrahmen", "Backtest", "Walk-Forward", "Abschlussprüfung", "Paper", "Kapital", "Anteil", "Status"],
@@ -190,19 +204,19 @@ def render_dashboard(conn: Connection, cfg: Config, sess: auth.Session, now: int
     # Positionen und Trades
     rows = []
     for p in paper["positions"]:
-        price = _mark_price(conn, p["market"], p["avg_price"])
+        price = _mark_price(conn, paper["exchange"], p["market"], p["avg_price"])
         rows.append(f"<tr><td>{escape(p['strategy'])}</td><td>{escape(p['market'])}</td><td class=\"num\">{p['qty']:.6f}</td>"
                     f"{_money(p['avg_price'])}{_money(price)}{_money(p['qty'] * (price - p['avg_price']), True)}</tr>")
     parts.append("<section><h2>Offene Positionen</h2>" + _table(["Strategie", "Markt", "Menge", "Einstand", "Kurs", "Ergebnis"], rows,
                                                                    "Keine offenen Positionen.") + "</section>")
     rows = [f"<tr><td>{iso(t['ts'])}</td><td>{escape(t['mode'])}</td><td>{escape(t['strategy'])}</td><td>{escape(t['market'])}</td>"
             f"<td>{'Kauf' if t['side'] == 'buy' else 'Verkauf'}</td><td class=\"num\">{t['qty']:.6f}</td>{_money(t['price'])}{_money(t['fee'])}</tr>"
-            for t in conn.execute("SELECT * FROM trades WHERE account_id = ? ORDER BY ts DESC, id DESC LIMIT 20", (DEFAULT_ACCOUNT_ID,))]
+            for t in conn.execute("SELECT * FROM trades WHERE account_id = ? ORDER BY ts DESC, id DESC LIMIT 20", (account_id,))]
     parts.append("<section><h2>Letzte Trades</h2>" + _table(["Zeit (UTC)", "Modus", "Strategie", "Markt", "Seite", "Menge", "Preis", "Gebühr"],
                                                              rows, "Noch keine Trades.") + "</section>")
     rows = [f"<tr><td>{iso(j['exit_ts'] or j['ts'])}</td><td>{escape(j['strategy'])}</td><td>{escape(j['market'])}</td>{_money(j['pnl'], True)}"
             f"{_pct(j['pnl_pct'])}<td>{escape(j['market_phase'] or '–')}</td><td>{escape(j['signal_reason'])}</td><td>{escape(j['exit_reason'])}</td></tr>"
-            for j in conn.execute("SELECT * FROM journal WHERE account_id = ? ORDER BY ts DESC, id DESC LIMIT 15", (DEFAULT_ACCOUNT_ID,))]
+            for j in conn.execute("SELECT * FROM journal WHERE account_id = ? ORDER BY ts DESC, id DESC LIMIT 15", (account_id,))]
     parts.append("<section><h2>Trade-Tagebuch</h2>" + _table(["Zeit (UTC)", "Strategie", "Markt", "Ergebnis", "%", "Marktphase", "Einstieg", "Ausstieg"],
                                                               rows, "Noch keine abgeschlossenen Trades.") + "</section>")
 
@@ -222,16 +236,18 @@ def render_dashboard(conn: Connection, cfg: Config, sess: auth.Session, now: int
                  + _table(["Zeit (UTC)", "Thema", "Empfehlung", "Meldung"], warnings, "Keine.") + "</section>")
 
     # Risiko
-    rows = [f"<tr><td>Gesamt</td><td colspan=4>Stopp bei {limits.total_loss_pct:.0%} Gesamtverlust · höchstens {limits.max_orders_per_minute} Orders je Minute</td>"
-            f"<td>{'NOTABSCHALTUNG' if status['killed'] else 'aktiv'}</td></tr>"]
-    for pot, p in limits.pots.items():
+    rows = []
+    if limits is not None:
+        rows.append(f"<tr><td>Gesamt</td><td colspan=4>Stopp bei {limits.total_loss_pct:.0%} Gesamtverlust · höchstens {limits.max_orders_per_minute} Orders je Minute</td>"
+                    f"<td>{'NOTABSCHALTUNG' if status['killed'] else 'aktiv'}</td></tr>")
+    for pot, p in (limits.pots if limits else {}).items():
         stopped = pot in status["day_stops"]
         trades = "–" if p.max_trades_per_day is None else str(p.max_trades_per_day)
         stop = "–" if not p.exchange_stop_pct else f"{p.exchange_stop_pct:.0%}"
         rows.append(f"<tr><td>{escape(pot)}</td><td>Kapitalanteil {p.capital_share:.0%}</td><td>je Trade {p.max_position_pct:.0%}</td>"
                     f"<td>Tagesverlust {p.daily_loss_pct:.0%} · Trades/Tag {trades}</td><td>Stop an der Börse {stop}</td>"
                     f"<td>{'Tages-Stopp' if stopped else 'aktiv'}</td></tr>")
-    parts.append("<section><h2>Risiko</h2>" + _table(["Bereich", "", "", "", "", "Status"], rows, "")
+    parts.append("<section><h2>Risiko</h2>" + _table(["Bereich", "", "", "", "", "Status"], rows, "Noch keine Risikogrenzen gesetzt: der Bot wurde noch nicht gestartet und handelt nicht.")
                  + '<p class="muted">Das Dashboard ist nur lesend. Stoppen: <code>trady kill</code>. Grenzen ändert nur ein Mensch: <code>trady risk set … --actor admin</code>. Jede Änderung steht im Protokoll.</p></section>')
 
     # Vorschläge und Meldungen
@@ -251,9 +267,17 @@ def render_dashboard(conn: Connection, cfg: Config, sess: auth.Session, now: int
 
 class Dashboard:
     def __init__(self, connect: Callable[[], Connection], cfg: Config, *, clock: Callable[[], float] = time.time,
-                 secure_cookie: bool = True, synthetic: bool = False) -> None:
+                 secure_cookie: bool = True, synthetic: bool = False, health_token: str | None = None) -> None:
         self._connect, self.cfg, self._clock = connect, cfg, clock
         self.secure_cookie, self.synthetic = secure_cookie, synthetic
+        if health_token is not None and len(health_token) < 32:
+            raise ValueError("TRADY_HEALTH_TOKEN muss mindestens 32 Zeichen haben")
+        self._health_token = health_token       # ohne Token gibt es /health nicht
+
+    def _health_allowed(self, headers: dict[str, str]) -> bool:
+        given = {k.lower(): v for k, v in headers.items()}.get("authorization", "")
+        expected = f"Bearer {self._health_token}"
+        return self._health_token is not None and hmac.compare_digest(given.encode(), expected.encode())
 
     def _headers(self, extra: dict[str, str] | None = None, content: str = "text/html; charset=utf-8") -> dict[str, str]:
         base = {"Content-Type": content, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY",
@@ -276,7 +300,9 @@ class Dashboard:
         now = int(self._clock() * 1000)
         conn = self._connect()
         try:
-            if path == "/health" and method == "GET":       # ohne Anmeldung: nur das Alter des Lebenszeichens
+            if path == "/health" and method == "GET":       # fuer den Waechter: nur mit Token, nur das Alter des Lebenszeichens
+                if not self._health_allowed(headers):
+                    return 401, self._headers(content="text/plain; charset=utf-8"), b"Nicht angemeldet."
                 age = heartbeat.age_seconds(conn, clock=self._clock)
                 data = {"alive": age is not None and age <= heartbeat.MAX_AGE_S, "heartbeat_age_seconds": age}
                 return 200, self._headers(content="application/json"), json.dumps(data, default=jsonable).encode()
@@ -316,7 +342,8 @@ def serve(app: Dashboard, host: str = "127.0.0.1", port: int = 8080) -> None:
             body = self.rfile.read(length) if length else b""
             try:
                 status, headers, payload = app.handle(method, self.path, dict(self.headers.items()), body)
-            except Exception:           # keine Interna nach aussen
+            except Exception:           # keine Interna nach aussen, aber vollstaendig ins Log
+                logging.getLogger("trady.dashboard").exception("Fehler bei %s %s", method, self.path.split("?", 1)[0])
                 status, headers, payload = 500, {"Content-Type": "text/plain; charset=utf-8"}, b"Interner Fehler."
             self.send_response(status)
             for key, value in headers.items():

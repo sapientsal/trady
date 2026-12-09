@@ -51,6 +51,26 @@ def database(pg_admin_url, monkeypatch):
 
 
 @pytest.fixture
+def new_database(pg_admin_url, monkeypatch):
+    """Liefert eine Funktion, die mitten im Test auf eine weitere frische Datenbank umschaltet."""
+    made = []
+
+    def switch() -> str:
+        name = f"t_{uuid.uuid4().hex}"
+        with psycopg.connect(pg_admin_url, autocommit=True) as admin:
+            admin.execute(f'CREATE DATABASE "{name}" TEMPLATE trady_template')
+        made.append(name)
+        url = pg_admin_url.rsplit("/", 1)[0] + "/" + name
+        monkeypatch.setenv("TRADY_DATABASE_URL", url)
+        return url
+
+    yield switch
+    with psycopg.connect(pg_admin_url, autocommit=True) as admin:
+        for name in made:
+            admin.execute(f'DROP DATABASE "{name}" WITH (FORCE)')
+
+
+@pytest.fixture
 def conn():
     connection = db.connect()
     yield connection

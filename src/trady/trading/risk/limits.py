@@ -1,8 +1,10 @@
 """Risikogrenzen in der Datenbank, je Konto und Kapitaltopf.
 
-Aendern darf sie nur ein Mensch. Jede Aenderung wird unveraenderbar
-protokolliert. Der Bot, Strategien und Agenten haben keinen Schreibzugriff:
-``set_limit`` lehnt sie ab.
+Das sind die Grenzen des bisherigen Risk Managers (V1). Sie gelten im Paper-Betrieb, bis der
+neue Order-Weg (Phase 3) die Risikokonfiguration nach V1.1 final B durchsetzt (``risk/config.py``).
+
+Aendern darf sie nur ein Mensch (Rolle admin). Jede Aenderung wird unveraenderbar protokolliert.
+``set_limit`` nimmt nur diese Rolle an; alle anderen Namen werden abgelehnt.
 """
 
 from __future__ import annotations
@@ -19,8 +21,9 @@ from trady.core.db import DEFAULT_ACCOUNT_ID, audit, now_ms
 
 GLOBAL = "global"
 POTS = ("swing", "daytrading")
-#: Wer Grenzen nie aendern darf
-FORBIDDEN_ACTORS = {"bot", "system", "agent", "strategy", "learning", ""}
+#: Nur diese Rollen duerfen Grenzen aendern, Stopps aufheben und Vorschlaege freigeben.
+#: Eine Positivliste: jeder andere Name (Bot, Agent, Research, Tippfehler) wird abgelehnt.
+HUMAN_ACTORS = frozenset({"admin"})
 
 GLOBAL_KEYS = ("total_loss_pct", "max_orders_per_minute", "max_price_jump", "max_data_age_candles", "vol_target_atr")
 POT_KEYS = ("capital_share", "max_position_pct", "daily_loss_pct", "max_trades_per_day", "exchange_stop_pct")
@@ -28,6 +31,12 @@ POT_KEYS = ("capital_share", "max_position_pct", "daily_loss_pct", "max_trades_p
 
 class RiskLimitError(PermissionError):
     pass
+
+
+def require_human(actor: str, what: str) -> None:
+    """Wirft ``RiskLimitError``, wenn ``actor`` kein Mensch mit Rolle admin ist."""
+    if actor not in HUMAN_ACTORS:
+        raise RiskLimitError(f"{actor!r} darf {what} nicht. Das entscheidet nur ein Mensch (Rolle admin).")
 
 
 @dataclass(frozen=True)
@@ -110,8 +119,7 @@ def load_limits(conn: Connection, account_id: int = DEFAULT_ACCOUNT_ID) -> RiskL
 def set_limit(conn: Connection, pot: str, name: str, value: Decimal, *, actor: str,
               account_id: int = DEFAULT_ACCOUNT_ID) -> None:
     """Aendert eine Grenze. Nur fuer Menschen (z. B. actor='admin')."""
-    if actor.lower() in FORBIDDEN_ACTORS:
-        raise RiskLimitError(f"{actor!r} darf Risikogrenzen nicht aendern. Das braucht immer eine Freigabe durch einen Menschen.")
+    require_human(actor, "Risikogrenzen aendern")
     value = dec(value)
     _validate(pot, name, value)
     row = conn.execute("SELECT value FROM risk_limits WHERE account_id = ? AND pot = ? AND name = ?",

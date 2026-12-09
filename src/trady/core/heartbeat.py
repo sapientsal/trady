@@ -83,10 +83,17 @@ class Watchdog:
         return alive
 
 
-def http_age_reader(url: str) -> Callable[[], float | None]:
-    """Liest das Alter des Lebenszeichens vom Dashboard (``/health``), fuer einen Waechter auf einem anderen Rechner."""
+def http_age_reader(url: str, token: str) -> Callable[[], float | None]:
+    """Liest das Alter des Lebenszeichens vom Dashboard (``/health``), fuer einen Waechter auf einem anderen Rechner.
+
+    ``/health`` verlangt das Token aus ``TRADY_HEALTH_TOKEN``; es wird als Bearer-Token mitgeschickt.
+    """
+    if not token:
+        raise ValueError("TRADY_HEALTH_TOKEN fehlt: /health ist nur mit Token erreichbar")
+
     def read() -> float | None:
-        with urllib.request.urlopen(url, timeout=10) as resp:
+        req = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"})
+        with urllib.request.urlopen(req, timeout=10) as resp:
             return json.loads(resp.read().decode()).get("heartbeat_age_seconds")
 
     return read

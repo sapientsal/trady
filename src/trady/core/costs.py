@@ -52,9 +52,9 @@ class CostModel:
         return cls(
             maker_fee=fees["maker"],
             taker_fee=fees["taker"],
-            slippage=cfg.get("costs.slippage"),
-            half_spread=cfg.get("costs.half_spread"),
-            limit_through=cfg.get("costs.limit_through"),
+            slippage=cfg.require("costs.slippage"),
+            half_spread=cfg.require("costs.half_spread"),
+            limit_through=cfg.require("costs.limit_through"),
         )
 
 

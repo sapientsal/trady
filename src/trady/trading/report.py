@@ -5,7 +5,6 @@ from __future__ import annotations
 import time
 from typing import Callable
 
-from trady.core.db import kv_get, kv_set
 from trady.trading.performance import twr
 from trady.trading.evaluation import DAY, agent_scores, phase_stats
 
@@ -63,13 +62,13 @@ class LearningLoop:
 
     def tick(self) -> bool:
         now = int(self._clock() * 1000)
-        last = kv_get(self.engine.conn, self._key)
+        last = self.engine._get(self._key)
         if last is None:                    # erster Start: die Woche beginnt jetzt
-            kv_set(self.engine.conn, self._key, str(now))
+            self.engine._put(self._key, str(now))
             return False
         if now - int(last) < self.every:
             return False
-        kv_set(self.engine.conn, self._key, str(now))
+        self.engine._put(self._key, str(now))
         self.run(now)
         return True
 
