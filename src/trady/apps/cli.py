@@ -278,6 +278,42 @@ def cmd_runs(args, cfg: Config) -> int:
     return 0
 
 
+def cmd_kraken_import(args, cfg: Config) -> int:
+    """Krakens Kerzen-Archiv (Forschungsdaten) unveraendert ablegen, pruefen und uebernehmen."""
+    from pathlib import Path
+
+    from trady.intelligence import kraken_archive as ka
+
+    conn = _connect(args, cfg)
+    path = Path(args.zip)
+    digest = ka.sha256_file(path)
+    if digest != args.sha256.lower():
+        print(f"ABGELEHNT: Pruefsumme des Archivs ist {digest}, erwartet {args.sha256}. Nichts uebernommen.")
+        return 4
+    print(f"Archiv {path.name}: Pruefsumme stimmt mit der veroeffentlichten ueberein.")
+    results = ka.import_archive(conn, CandleStore(conn, full_access="ingest"), path, Path(args.dest), archive_sha256=digest)
+    bad = [r for r in results if not r.usable]
+    print(f"\n{len(results) - len(bad)} von {len(results)} Dateien uebernommen." if not bad else
+          f"\nACHTUNG: {len(bad)} von {len(results)} Dateien haben die Pruefung nicht bestanden: {', '.join(r.name for r in bad)}")
+    return 0 if not bad else 1
+
+
+def cmd_kraken_sample(args, cfg: Config) -> int:
+    """Stichprobe: Archivkerzen gegen Kerzen aus Krakens oeffentlicher Handelshistorie."""
+    from trady.intelligence import kraken_archive as ka
+
+    conn = _connect(args, cfg)
+    checks = ka.spot_check(conn, CandleStore(conn, full_access="ingest"), ka.KrakenTrades(), days_per_market=args.days,
+                           seed=args.seed)
+    bad = [c for c in checks if not c.ok]
+    for c in bad:
+        print(f"\n{c.market} {iso(c.day)[:10]} {c.timeframe}: {len(c.differences)} Abweichungen")
+        for line in c.differences[:10]:
+            print("   ", line)
+    print(f"\nStichprobe: {len(checks) - len(bad)} von {len(checks)} Vergleichen ohne Abweichung.")
+    return 0 if not bad else 1
+
+
 def cmd_record_spread(args, cfg: Config) -> int:
     """Spread und Tiefe aufzeichnen. Mit --forever als Dauerdienst (Bauplan J: dauerhaft aufzeichnen)."""
     conn = _connect(args, cfg)
@@ -630,6 +666,17 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("runs", help="Gespeicherte Backtest-Laeufe auflisten")
     p.add_argument("--limit", type=int, default=20)
     p.set_defaults(func=cmd_runs)
+
+    p = sub.add_parser("kraken-import", help="Krakens Kerzen-Archiv als Forschungsdaten uebernehmen")
+    p.add_argument("--zip", required=True, help="zusammengesetztes Archiv (Kraken_OHLCVT_Full.zip)")
+    p.add_argument("--sha256", required=True, help="von Kraken veroeffentlichte Pruefsumme des Archivs")
+    p.add_argument("--dest", required=True, help="Ordner fuer die unveraenderten Dateien")
+    p.set_defaults(func=cmd_kraken_import)
+
+    p = sub.add_parser("kraken-sample", help="Stichprobe: Archiv gegen Krakens Handelshistorie")
+    p.add_argument("--days", type=int, default=3)
+    p.add_argument("--seed", type=int, default=1)
+    p.set_defaults(func=cmd_kraken_sample)
 
     p = sub.add_parser("record-spread", help="Spread und Orderbuchtiefe aufzeichnen")
     p.add_argument("--minutes", type=float, default=0, help="Dauer (0 = eine Messung)")

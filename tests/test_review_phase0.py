@@ -519,7 +519,7 @@ def test_chained_sections_keep_stops_rejections_and_cancellations():
 # --- F19: unveraenderliche Tabellen -----------------------------------------
 
 IMMUTABLE = ["audit_log", "trades", "journal", "holdout_usage", "transactions", "transaction_lots", "risk_config_versions",
-             "guard_events", "datasets", "backtest_runs", "holdout_sets", "holdout_access_log", "news_source_changes"]
+             "guard_events", "datasets", "backtest_runs", "holdout_sets", "holdout_access_log", "news_source_changes", "source_files"]
 
 
 def test_exactly_the_expected_tables_are_immutable(conn):
@@ -563,6 +563,9 @@ def test_immutable_tables_reject_update_delete_and_truncate_with_real_rows(conn,
     guard = HoldoutGuard(conn)
     guard.pin(10 * 365 * 86_400_000)
     guard.grant("exam", "x", strategy="noch_nie_geprueft")
+    conn.execute("INSERT INTO source_files (source, archive, archive_sha256, name, sha256, bytes, market, timeframe, n_rows,"
+                 " usable, stored_path, imported_ts) VALUES ('kraken', 'a.zip', 'x', 'XBTEUR_60.csv', 'y', 1, 'BTC/EUR', '1h', 1,"
+                 " TRUE, '/tmp/x', 1)")
     sid = conn.execute("INSERT INTO news_sources (kind, identifier, name, added_by, added_ts) VALUES ('feed', 'f', 'F', 'admin', 1)"
                        " RETURNING id").fetchone()[0]
     conn.execute("INSERT INTO news_source_changes (ts, source_id, actor, action) VALUES (1, ?, 'admin', 'hinzugefuegt')", (sid,))
