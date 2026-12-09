@@ -351,3 +351,18 @@ Abschlussprüfung ausgeführt; `holdout_usage` und `exam_results` sind leer wie 
 einmal Kerzen ohne Endzeit angefragt; der Kerzenspeicher hat das abgelehnt und als verweigerten Zugriff
 protokolliert (`holdout_access_log`, Eintrag 1, Zweck `research`, nicht erlaubt). Es wurden keine gesperrten
 Daten gelesen.
+
+## Korrekturen (nach der Prüfung, vom Erbauer)
+
+| Fund | Stand | Korrektur |
+|---|---|---|
+| P2-F01 hoch | behoben | Die Engine hält je Kerze den investierten Anteil fest (`invested_share`); Punkt 6 vergleicht mit dessen Mittel. „Im Markt“ (Zeitanteil) bleibt als eigene Angabe. Prüfprogramme der Versionen 1 bis 4 und 9 bis 12 neu gerechnet: Version 10 hat 33 % Exposition, Messlatte +193,6 % bei 34,1 %, Punkt 6 nicht erfüllt (wie vom Prüfer nachgerechnet). `docs/PHASE2-ERGEBNISSE.md` berichtigt |
+| P2-F02 mittel | behoben | `set_status(approved)` aus Challenger verlangt ein bestandenes Prüfprogramm, `approved_level` in Punkt 4 und die ausdrückliche Bestätigung offener Auflagen (`--confirm-conditions`); die Auflagen stehen dann im Grund des Statuswechsels |
+| P2-F03 mittel | behoben | `verdict` wertet zusätzlich alle früheren Berichte des Sprachmodells zur Version, in denen ein Einwand offen ist |
+| P2-F04 mittel | behoben | Verbrauchter Versuch ohne Ergebnis wird als nicht bestanden nachgetragen (Retired), in Punkt 9 und beim nächsten `run_exam`; `run_exam` hält auch bei Strg+C und Prozessende das Ergebnis fest |
+| P2-F05 mittel | behoben | Das Prüfprogramm misst nur den Parametersatz der Version; ein anderes Raster wird abgelehnt, `trady validate -g` gibt es nicht mehr |
+| P2-F06 mittel | behoben | `run_gates` und `run_exam` vergleichen die Code-Prüfsumme mit der der Version und lehnen bei Abweichung ab |
+| P2-N05 niedrig | behoben | `trady critic --close` ohne Grund: `ABGELEHNT` |
+| P2-N01 bis N04, N06 bis N09 | Liste | `docs/OFFENE-PUNKTE.md`, Punkte 33 bis 41 |
+
+Alle sechs Belegtests bestehen, die ganze Testreihe ist grün.

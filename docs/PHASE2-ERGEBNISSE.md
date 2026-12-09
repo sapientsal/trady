@@ -10,10 +10,15 @@ vorsichtig angenommen; jedes Ergebnis steht zusätzlich mit doppeltem Spread da.
 ## Kurzfassung
 
 - **Keine der acht Start-Strategien besteht das Freigabe-Prüfprogramm.** Alle bleiben im Status Validation.
-- Am weitesten kommt **Breakout** auf den langen Kraken-Daten (ab 2018): 5 von 10 Punkten.
+- Am weitesten kommt **Breakout** auf den langen Kraken-Daten (ab 2018): 4 von 10 Punkten.
 - **Alle vier Day-Trading-Strategien verlieren nach Kosten deutlich**, auch auf den günstigen USDC-Paaren.
 - Die USDC-Historie reicht für die Mindestzahl an Trade-Gruppen (100): 215 bis 301 Gruppen je Strategie.
 - Day Trading auf Euro-Paaren erfüllt die Kostenregel (höchstens 15 % des Trade-Risikos) praktisch nicht.
+
+**Berichtigung nach der Prüfung (Fund P2-F01):** Punkt 6 hat zunächst mit dem Anteil der Zeit im Markt gerechnet
+statt mit dem durchschnittlich investierten Anteil. Dadurch galt Punkt 6 bei den Versionen 2 und 10 fälschlich als
+erfüllt. Die Tabellen unten zeigen den berichtigten Stand (Version 10: 4 statt 5 Punkte, Version 2: 1 statt 2).
+Die Day-Trading-Versionen sind nicht betroffen (Punkt 6 war dort ohnehin nicht erfüllt).
 
 ## Swing-Strategien (Tageskerzen, BTC, ETH, XRP gegen Euro)
 
@@ -40,17 +45,20 @@ Die zehn Punkte: 1 Kontrolltests, 2 Trade-Gruppen, 3 Bootstrap, 4 Deflated Sharp
 | Version | Strategie | Daten | erfüllt | Trade-Gruppen (nötig 30) | Nettorendite, 90-%-Bereich | DSR (nötig 0,90) | besser als … % der Zufallsstrategien (nötig 95) |
 |---|---|---|---|---|---|---|---|
 | 1 | sma_trend | Bitvavo | 1 von 10 (Punkt 1) | 2 | −6,0 % (−22,1 bis +13,9) | 0,04 | 54,1 |
-| 2 | breakout | Bitvavo | 2 von 10 (1, 6) | 14 | +60,0 % (−44,7 bis +527,7) | 0,34 | 85,1 |
+| 2 | breakout | Bitvavo | 1 von 10 (1) | 14 | +60,0 % (−44,7 bis +527,7) | 0,34 | 85,1 |
 | 3 | rsi_reversion | Bitvavo | 1 von 10 (1) | 15 | −10,6 % (−25,2 bis +4,7) | 0,01 | 15,1 |
 | 4 | momentum_rotation | Bitvavo | 1 von 10 (1) | 24 | +67,6 % (−72,5 bis +1211,5) | 0,29 | 75,0 |
 | 9 | sma_trend | Kraken | 1 von 10 (1) | 7 | +46,6 % (−55,6 bis +476,6) | 0,24 | 69,8 |
-| 10 | breakout | Kraken | **5 von 10** (1, 2, 3, 5, 6) | 39 | +480,8 % (+21,4 bis +3050,5) | 0,84 | 96,0 |
+| 10 | breakout | Kraken | **4 von 10** (1, 2, 3, 5) | 39 | +480,8 % (+21,4 bis +3050,5) | 0,84 | 96,0 |
 | 11 | rsi_reversion | Kraken | 2 von 10 (1, 2) | 39 | −10,0 % (−40,3 bis +32,8) | 0,04 | 29,9 |
 | 12 | momentum_rotation | Kraken | 2 von 10 (1, 2) | 71 | +802,5 % (−30,1 bis +13404,3) | 0,74 | 83,3 |
 
 Was Breakout (Version 10) noch fehlt:
 
 - Punkt 4: Deflated Sharpe Ratio 0,84 statt 0,90.
+- Punkt 6: Die Strategie macht +480,8 % bei 53,7 % maximalem Rückgang. Kaufen und Halten mit derselben
+  durchschnittlichen Exposition (33 %) macht +193,6 % bei 34,1 %. Die Strategie hat also mehr Rendite, aber deutlich
+  mehr Risiko, als ihr bei dieser Exposition zusteht (Grenze: das 1,2-Fache).
 - Punkt 7: Ohne die besten 5 % der Trades (5 Stück) ist das Ergebnis negativ. Der Gewinn hängt an wenigen großen Trades.
 - Punkt 8: Auf Bitvavo selbst +32,9 % mit 31 Trade-Gruppen, aber Spread und Tiefe sind nicht gemessen.
 - Punkt 9: Abschlussprüfung geht erst, wenn 1 bis 8 erfüllt sind.
