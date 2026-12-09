@@ -223,6 +223,7 @@ class TradingEngine:
                  notional, limit_price, expected, status, self.mode, slot.pot, slot.timeframe, ttl, reason, error),
             )
         except sqlite3.IntegrityError:
+            self.conn.rollback()
             audit(self.conn, "duplicate_order_blocked", {"client_order_id": cid}, account_id=self.account_id)
             return None
         self.conn.commit()

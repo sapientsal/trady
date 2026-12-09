@@ -7,6 +7,7 @@ Stand: Paper Trading. Es wird kein echtes Geld bewegt, es braucht keinen Börsen
 | Dienst | Befehl | Zweck |
 |---|---|---|
 | Bot | `trady paper` | Dauerschleife: Kerzen holen, Strategien rechnen, virtuell handeln, Lebenszeichen schreiben |
+| Dashboard | `trady dashboard --host 0.0.0.0 --port 8080` | Übersicht, Not-Aus-Knopf, `/health` für den Wächter |
 | Wächter | `trady watchdog` | Alarm per Telegram, wenn das Lebenszeichen ausbleibt |
 | Spread-Messung | `trady record-spread --minutes 10080` | Einmalig eine Woche: USDC gegen Euro |
 
@@ -18,12 +19,14 @@ Alle Dienste teilen sich das Volume `/data` (SQLite-Datenbank).
 2. Persistentes Volume auf `/data` legen.
 3. Umgebungsvariablen als Secrets in Coolify eintragen, nie ins Repository:
    - `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`: Meldungen und die Befehle `/stop`, `/status`
+   - `ANTHROPIC_API_KEY`: Sprachmodell für die Agenten. Ohne Schlüssel geben sie kein Urteil ab, alles andere läuft
    - `HEALTHCHECK_URL` (optional): Adresse eines externen Dienstes, der Alarm schlägt, wenn der ganze Server ausfällt
 4. Bot-Dienst starten (Standardbefehl `trady paper`).
 5. Zweiten Dienst aus demselben Image mit dem Befehl `trady watchdog` und demselben Volume anlegen.
-6. Für die Spread-Messung einen dritten Dienst mit `trady record-spread --minutes 10080` eine Woche laufen lassen, danach `trady spread-report`.
+6. Dashboard: dritter Dienst mit `trady dashboard --host 0.0.0.0 --port 8080`, in Coolify eine Domain mit HTTPS davorlegen. Einmalig im Terminal des Containers den Admin anlegen: `trady dashboard-user <name>` (fragt das Passwort ab, mindestens 12 Zeichen). Ohne HTTPS funktioniert die Anmeldung absichtlich nicht.
+7. Für die Spread-Messung einen dritten Dienst mit `trady record-spread --minutes 10080` eine Woche laufen lassen, danach `trady spread-report`.
 
-Der Server braucht ausgehenden Zugriff auf `api.bitvavo.com` und `api.telegram.org`.
+Der Server braucht ausgehenden Zugriff auf `api.bitvavo.com`, `api.telegram.org`, `api.anthropic.com`, `api.alternative.me` und die Nachrichten-Feeds aus `config/default.toml`.
 
 ## Bedienung
 

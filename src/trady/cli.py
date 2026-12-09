@@ -369,6 +369,36 @@ def cmd_agents(args, cfg: Config) -> int:
     return 0
 
 
+def cmd_dashboard(args, cfg: Config) -> int:
+    from trady.dashboard.app import Dashboard, serve
+
+    path = _db_path(cfg, args.synthetic)
+    db.connect(path).close()
+    print(f"Dashboard auf http://{args.host}:{args.port} (Anmeldung noetig)")
+    serve(Dashboard(lambda: db.connect(path), cfg, secure_cookie=not args.insecure_cookie, synthetic=args.synthetic), args.host, args.port)
+    return 0
+
+
+def cmd_dashboard_user(args, cfg: Config) -> int:
+    """Legt einen Admin an oder setzt sein Passwort neu. Das Passwort kommt aus der Umgebung oder wird abgefragt, nie aus dem Befehl."""
+    import getpass
+
+    from trady.dashboard import auth
+
+    password = os.environ.get("TRADY_DASHBOARD_PASSWORD") or getpass.getpass("Passwort (mindestens 12 Zeichen): ")
+    conn = _conn(args, cfg)
+    try:
+        if args.reset:
+            auth.set_password(conn, args.username, password)
+        else:
+            auth.create_user(conn, args.username, password, now=_now_ms())
+    except auth.AuthError as exc:
+        print(f"Abgelehnt: {exc}")
+        return 2
+    print(f"Benutzer {args.username} (Rolle admin) {'aktualisiert' if args.reset else 'angelegt'}.")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="trady", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--synthetic", action="store_true", help="Testdaten statt Boerse, eigene Datenbank")
@@ -455,6 +485,17 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("agents", help="Agenten im Schattenmodus: Urteile und API-Kosten")
     p.add_argument("--days", type=int, default=14)
     p.set_defaults(func=cmd_agents)
+
+    p = sub.add_parser("dashboard", help="Dashboard starten (Anmeldung noetig)")
+    p.add_argument("--host", default="127.0.0.1")
+    p.add_argument("--port", type=int, default=8080)
+    p.add_argument("--insecure-cookie", action="store_true", help="nur fuer lokale Tests ohne HTTPS")
+    p.set_defaults(func=cmd_dashboard)
+
+    p = sub.add_parser("dashboard-user", help="Admin fuer das Dashboard anlegen")
+    p.add_argument("username")
+    p.add_argument("--reset", action="store_true", help="Passwort eines vorhandenen Benutzers neu setzen")
+    p.set_defaults(func=cmd_dashboard_user)
 
     p = sub.add_parser("watchdog", help="Waechter: Alarm, wenn der Bot sich nicht mehr meldet")
     p.add_argument("--url", help="/health-Adresse des Dashboards (fuer einen Waechter auf einem anderen Rechner)")

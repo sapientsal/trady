@@ -252,6 +252,29 @@ CREATE TABLE IF NOT EXISTS agent_evaluations (
     cost_usd REAL NOT NULL DEFAULT 0
 );
 
+-- Anmeldung am Dashboard. Rollen von Anfang an (in V1 nur admin).
+CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY,
+    account_id INTEGER NOT NULL REFERENCES accounts(id),
+    username TEXT NOT NULL UNIQUE,
+    password_hash TEXT NOT NULL,       -- scrypt, nie das Passwort selbst
+    salt TEXT NOT NULL,
+    role TEXT NOT NULL DEFAULT 'admin',
+    created_ts INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sessions (
+    token_hash TEXT PRIMARY KEY,       -- nur der Hash; der Token selbst liegt allein im Browser
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    csrf TEXT NOT NULL,
+    expires_ts INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS login_attempts (
+    id INTEGER PRIMARY KEY,
+    ts INTEGER NOT NULL,
+    username TEXT NOT NULL,
+    ok INTEGER NOT NULL
+);
+
 -- Kapitalverschiebungen zwischen Strategien (Lernkreislauf Stufe 1). Summe je Vorgang = 0.
 CREATE TABLE IF NOT EXISTS capital_transfers (
     id INTEGER PRIMARY KEY,
@@ -383,7 +406,7 @@ def connect(path: str | Path = ":memory:") -> sqlite3.Connection:
     """Oeffnet die Datenbank und legt Schema und Standardkonto an."""
     if str(path) != ":memory:":
         Path(path).parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(path))
+    conn = sqlite3.connect(str(path), timeout=30)      # Bot und Dashboard teilen sich die Datei
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     if str(path) != ":memory:":

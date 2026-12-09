@@ -175,3 +175,17 @@ unter `[risk]` und sind unten im Etappenbericht als offene Frage an dich aufgef�
 | 107 | Agenten-Auswertung: Trefferquote (zustimmen bei Gewinn, ablehnen bei Verlust) und Filter-Effekt (Ergebnis ohne die Trades, die der Agent blockiert hätte). kein_urteil zählt nicht mit | Genau die Frage aus dem Bauplan: Wären die Ergebnisse mit Filter besser gewesen? |
 | 108 | Bei Notabschaltung oder Halt wird nichts umverteilt | Erst klären, dann weiterarbeiten |
 | 109 | Der Lernbericht geht wöchentlich per Telegram und steht zusätzlich in der Datenbank | Bauplan 8b. Ohne Telegram-Token liegt er im Dashboard |
+
+## Modul 13: Dashboard
+
+| # | Entscheidung | Warum |
+|---|---|---|
+| 110 | Dashboard nur mit der Standardbibliothek, serverseitig gerendert, ohne JavaScript. Die Seite lädt sich alle 60 Sekunden neu | Bauplan 9: einfach und funktional. Keine weiteren Abhängigkeiten, kaum Angriffsfläche |
+| 111 | Anmeldung mit Rollen (in V1 nur admin). Passwörter als scrypt-Hash, Sitzungs-Token nur als Hash in der Datenbank, Sitzung läuft nach 12 Stunden ab | Bauplan 2: Rechte von Anfang an |
+| 112 | Nach 5 Fehlversuchen in 15 Minuten ist die Anmeldung für diesen Benutzer gesperrt | Bremse gegen Durchprobieren |
+| 113 | Cookie mit HttpOnly, SameSite=Strict und Secure. Jede schreibende Anfrage braucht ein CSRF-Token. Strenge Content-Security-Policy | Der Not-Aus-Knopf darf nicht von einer fremden Seite ausgelöst werden können |
+| 114 | Der Admin wird per Kommandozeile angelegt. Es gibt kein Standardpasswort, das Passwort steht nie im Befehl | Kein Zugang, den man vergessen kann zu ändern |
+| 115 | Das Dashboard kann stoppen (Notabschaltung mit Bestätigung), aber nicht wieder starten und keine Risikogrenzen ändern. Beides geht nur über die Kommandozeile auf dem Server | Stoppen muss schnell gehen. Wieder starten und Grenzen ändern soll bewusst geschehen |
+| 116 | Alle Texte aus der Datenbank werden vor der Ausgabe maskiert | Nachrichten und Agenten-Begründungen sind fremde Inhalte |
+| 117 | `/health` ist ohne Anmeldung erreichbar und zeigt nur das Alter des Lebenszeichens | Der Wächter auf einem anderen Rechner braucht es. Es verrät nichts über Geld oder Positionen |
+| 118 | Dashboard läuft als eigener Dienst und teilt sich die Datenbank mit dem Bot | Ein Fehler im Dashboard kann den Handel nicht anhalten |
