@@ -71,3 +71,15 @@ Entscheidungen über echtes Geld oder Risikogrenzen stehen hier **nicht**; die t
 | 42 | Stops der Day-Trading-Strategien werden am Schlusskurs geprüft und zur nächsten Eröffnung ausgeführt | Vorsichtige Annahme im Backtest. Live liegt zusätzlich ein Stop an der Börse (Betriebssicherung 1) |
 | 43 | Nach einem Stop kauft die Strategie denselben Markt an diesem Tag nicht noch einmal | Verhindert Serien von Fehleinstiegen an einem schlechten Tag |
 | 44 | Squeeze heißt: Bandbreite unter der Hälfte ihres Medians der letzten 96 Kerzen. Die Bollinger-Breite 2,0 ist fest, keine Stellschraube | Wenige Parameter. Die erste Fassung („so eng wie nie“) schlug auf gleichmäßigen Daten dauernd an, das hat ein Test gezeigt |
+
+## Modul 6: Walk-Forward und Abschlussprüfung
+
+| # | Entscheidung | Warum |
+|---|---|---|
+| 45 | Rollendes Fenster: Standard 730 Tage einstellen, 180 Tage ungesehen testen, dann 180 Tage weiterschieben | Zwei Jahre enthalten meist mehr als eine Marktphase. Ein halbes Jahr Test ergibt bei 4,5 Jahren Daten etwa 4 bis 5 ungesehene Abschnitte |
+| 46 | Höchstens 12 Parametersätze je Walk-Forward | Bauplan 4: keine massenhaften Parameter-Suchen. Wird vom Code abgelehnt, nicht nur empfohlen |
+| 47 | Ausgewählt wird je Abschnitt der Parametersatz mit der besten Sharpe Ratio auf den Daten davor | Belohnt gleichmäßige Ergebnisse statt einzelner Glückstreffer |
+| 48 | Jeder ausprobierte Parametersatz zählt als Versuch und hebt die Hürde | Bauplan 5 |
+| 49 | Die ungesehenen Abschnitte werden verkettet (Kapital läuft weiter). An jeder Abschnittsgrenze startet die Strategie frisch und kauft offene Positionen neu | Einfach und eher zu streng: Die Strategie zahlt an der Grenze einmal zusätzlich Kaufkosten |
+| 50 | Die Messlatte läuft über genau denselben ungesehenen Zeitraum | Fairer Vergleich |
+| 51 | Abschlussprüfung nur mit ausdrücklicher Bestätigung (`--confirm-once`). Der Zugriff wird protokolliert, bevor gerechnet wird | Auch ein abgebrochener Lauf hat die Daten gesehen. Der Vorlauf für Indikatoren kommt aus den Daten vor der Grenze, gemessen wird erst ab der Grenze |

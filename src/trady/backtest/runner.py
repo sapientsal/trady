@@ -18,7 +18,8 @@ from trady.backtest.lookahead import check_no_lookahead
 from trady.backtest.metrics import Metrics, compute_metrics
 from trady.backtest.regimes import PHASES, label_candles
 from trady.backtest.suspicion import suspicion_flags
-from trady.data.dataset import Dataset
+from trady.data.dataset import Dataset, HoldoutGuard, load_dataset
+from trady.data.store import CandleStore
 from trady.models import iso, timeframe_ms
 from trady.strategies.base import Strategy
 from trady.strategies.buy_and_hold import BuyAndHold
@@ -156,3 +157,26 @@ def evaluate_strategy(
         worst_case=worst, stressed=stressed, benchmarks=benchmarks, flags=flags, n_variants=n_variants,
         sharpe_hurdle=sharpe_hurdle(n_variants, metrics.years), lookahead_cuts=cuts, data_notes=notes,
     )
+
+
+def final_exam(
+    conn: sqlite3.Connection,
+    store: CandleStore,
+    guard: HoldoutGuard,
+    exchange: str,
+    cls: type[Strategy],
+    markets: list[str],
+    params: dict,
+    timeframe: str,
+    costs: CostModel,
+    **kwargs,
+) -> Evaluation:
+    """Abschlusspruefung auf dem unberuehrten Datensatz. Geht je Strategie genau einmal.
+
+    Der Zugriff wird vor dem Rechnen unveraenderbar protokolliert. Ein zweiter
+    Versuch (auch mit anderen Parametern) wird abgelehnt.
+    """
+    probe = cls(markets, **params)
+    dataset = load_dataset(store, exchange, markets, timeframe, guard, segment="holdout",
+                           strategy=probe.name, variant_key=probe.variant_key, warmup_bars=probe.warmup)
+    return evaluate_strategy(conn, lambda: cls(markets, **params), dataset, costs, kind="holdout", **kwargs)

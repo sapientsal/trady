@@ -22,7 +22,8 @@ from typing import Any
 
 from trady import db
 from trady.backtest.costs import ConstantFx, CostModel, FxSeries
-from trady.backtest.runner import evaluate_strategy
+from trady.backtest.runner import evaluate_strategy, final_exam
+from trady.backtest.walkforward import expand_grid, walk_forward
 from trady.config import Config, load_config
 from trady.data.dataset import HoldoutGuard, load_dataset
 from trady.data.download import download_history
@@ -31,6 +32,7 @@ from trady.data.spread import CcxtOrderBook, analyze, compare_quotes, record_sam
 from trady.data.store import CandleStore
 from trady.models import MS_PER_YEAR, iso, timeframe_ms
 from trady.strategies.base import all_strategies, get_strategy
+from trady.strategies.vol_filter import VolatilityFilter
 
 
 def _now_ms() -> int:
@@ -104,36 +106,91 @@ def cmd_download(args, cfg: Config) -> int:
     return 0 if ok else 1
 
 
-def cmd_backtest(args, cfg: Config) -> int:
+def _fx(cfg: Config, store: CandleStore, exchange: str, quote: str, timeframe: str, end: int):
+    if quote == cfg.get("general.base_currency", "EUR"):
+        return ConstantFx(1.0)
+    candles = store.load(exchange, f"{quote}/EUR", timeframe, None, end)
+    if not candles:
+        raise SystemExit(f"Kein Euro-Kurs fuer {quote} gespeichert. Erst 'trady download' ausfuehren.")
+    return FxSeries(candles, timeframe)
+
+
+def _setup(args, cfg: Config):
     conn = db.connect(_db_path(cfg, args.synthetic))
     store = CandleStore(conn)
     exchange = "synthetic" if args.synthetic else cfg.get("general.exchange", "bitvavo")
-    quote = args.quote
-    markets = [f"{c}/{quote}" for c in args.coins] if args.coins else _markets(cfg, quote)
+    markets = [f"{c}/{args.quote}" for c in args.coins] if args.coins else _markets(cfg, args.quote)
     cls = get_strategy(args.strategy)
-    params = _parse_params(args.param)
     guard = HoldoutGuard(conn, cfg.get("data.holdout_months", 6))
-    dataset = load_dataset(store, exchange, markets, args.timeframe, guard)
-
-    fx = ConstantFx(1.0)
-    if quote != cfg.get("general.base_currency", "EUR"):
-        fx_candles = store.load(exchange, f"{quote}/EUR", args.timeframe, None, dataset.end)
-        if not fx_candles:
-            print(f"Kein Euro-Kurs fuer {quote} gespeichert. Erst 'trady download' ausfuehren.")
-            return 1
-        fx = FxSeries(fx_candles, args.timeframe)
-
-    min_trades = cfg.get(f"backtest.min_trades_{cls.area}", 30)
-    ev = evaluate_strategy(
-        conn, lambda: cls(markets, **params), dataset, CostModel.from_config(cfg, quote),
-        initial_capital=cfg.get("backtest.initial_capital_eur", 1000.0), fx=fx, min_trades=min_trades,
+    common = dict(
+        initial_capital=cfg.get("backtest.initial_capital_eur", 1000.0),
+        min_trades=cfg.get(f"backtest.min_trades_{cls.area}", 30),
         suspicion=cfg.get("suspicion"),
     )
     if args.synthetic:
         print("*** TESTDATEN (synthetisch). Das Ergebnis sagt nichts ueber echte Maerkte. ***\n")
-    print(ev.render())
+    return conn, store, exchange, markets, cls, guard, common
+
+
+def _holdout_note(guard: HoldoutGuard, used: bool = False) -> None:
     h_start, h_end = guard.boundary()
-    print(f"\nUnberuehrter Datensatz: {iso(h_start)} bis {iso(h_end)} (nicht benutzt)")
+    print(f"\nUnberuehrter Datensatz: {iso(h_start)} bis {iso(h_end)} ({'JETZT VERBRAUCHT' if used else 'nicht benutzt'})")
+
+
+def cmd_backtest(args, cfg: Config) -> int:
+    conn, store, exchange, markets, cls, guard, common = _setup(args, cfg)
+    params = _parse_params(args.param)
+    dataset = load_dataset(store, exchange, markets, args.timeframe, guard)
+    fx = _fx(cfg, store, exchange, args.quote, args.timeframe, dataset.end)
+
+    def factory():
+        strategy = cls(markets, **params)
+        return VolatilityFilter(strategy) if args.vol_filter else strategy
+
+    ev = evaluate_strategy(conn, factory, dataset, CostModel.from_config(cfg, args.quote), fx=fx, **common)
+    print(ev.render())
+    _holdout_note(guard)
+    return 0
+
+
+def cmd_walkforward(args, cfg: Config) -> int:
+    conn, store, exchange, markets, cls, guard, common = _setup(args, cfg)
+    options: dict[str, list[Any]] = {}
+    for item in args.grid:
+        key, _, raw = item.partition("=")
+        options[key] = [_parse_params([f"{key}={v}"])[key] for v in raw.split(",")]
+    grid = expand_grid(options) if options else None
+    dataset = load_dataset(store, exchange, markets, args.timeframe, guard)
+    fx = _fx(cfg, store, exchange, args.quote, args.timeframe, dataset.end)
+    per_day = 86_400_000 // timeframe_ms(args.timeframe)
+    wf = walk_forward(
+        conn, cls, markets, dataset, CostModel.from_config(cfg, args.quote), grid=grid,
+        train_bars=args.train_days * per_day, test_bars=args.test_days * per_day, fx=fx,
+        wrap=(lambda s: VolatilityFilter(s)) if args.vol_filter else None, **common,
+    )
+    print(wf.render())
+    _holdout_note(guard)
+    return 0
+
+
+def cmd_final_exam(args, cfg: Config) -> int:
+    conn, store, exchange, markets, cls, guard, common = _setup(args, cfg)
+    params = _parse_params(args.param)
+    if not args.confirm_once:
+        print("Die Abschlusspruefung verbraucht den unberuehrten Datensatz fuer diese Strategie. Das geht genau einmal.\n"
+              "Wer danach die Strategie aendert, hat keinen ungesehenen Datensatz mehr.\n"
+              "Zum Ausfuehren --confirm-once angeben.")
+        return 2
+    bounds = guard.boundary()
+    if bounds is None:
+        print("Noch keine Daten geladen. Erst 'trady download' und Walk-Forward ausfuehren.")
+        return 1
+    fx = _fx(cfg, store, exchange, args.quote, args.timeframe, bounds[1])
+    ev = final_exam(conn, store, guard, exchange, cls, markets, params, args.timeframe,
+                    CostModel.from_config(cfg, args.quote), fx=fx, **common)
+    print("ABSCHLUSSPRUEFUNG auf dem unberuehrten Datensatz\n")
+    print(ev.render().replace("BESTANDEN (vorlaeufig, Walk-Forward steht aus)", "BESTANDEN"))
+    _holdout_note(guard, used=True)
     return 0
 
 
@@ -197,7 +254,29 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--timeframe", default="1d")
     p.add_argument("--coins", nargs="*")
     p.add_argument("-p", "--param", action="append", default=[], metavar="name=wert")
+    p.add_argument("--vol-filter", action="store_true", help="Volatilitaetsfilter dazuschalten")
     p.set_defaults(func=cmd_backtest)
+
+    p = sub.add_parser("walkforward", help="Walk-Forward: nur ungesehene Abschnitte zaehlen")
+    p.add_argument("strategy")
+    p.add_argument("--quote", default="EUR")
+    p.add_argument("--timeframe", default="1d")
+    p.add_argument("--coins", nargs="*")
+    p.add_argument("-g", "--grid", action="append", default=[], metavar="name=w1,w2",
+                   help="Werte zur Auswahl je Parameter (insgesamt hoechstens 12 Kombinationen)")
+    p.add_argument("--train-days", type=int, default=730)
+    p.add_argument("--test-days", type=int, default=180)
+    p.add_argument("--vol-filter", action="store_true")
+    p.set_defaults(func=cmd_walkforward)
+
+    p = sub.add_parser("final-exam", help="Abschlusspruefung auf dem unberuehrten Datensatz (einmalig)")
+    p.add_argument("strategy")
+    p.add_argument("--quote", default="EUR")
+    p.add_argument("--timeframe", default="1d")
+    p.add_argument("--coins", nargs="*")
+    p.add_argument("-p", "--param", action="append", default=[], metavar="name=wert")
+    p.add_argument("--confirm-once", action="store_true")
+    p.set_defaults(func=cmd_final_exam)
 
     p = sub.add_parser("record-spread", help="Spread und Orderbuchtiefe aufzeichnen")
     p.add_argument("--minutes", type=float, default=0, help="Dauer (0 = eine Messung)")
