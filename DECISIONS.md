@@ -434,3 +434,22 @@ wo B nichts Genaueres sagt:
   Approved 100 €.
 - Migration 0008: `portfolio_decisions`, `osm_orders`, `osm_events`, `osm_fills`, `stop_flags`, `flatten_runs`,
   `flatten_steps`. Protokolle nur anfügbar.
+
+## 233. Order State Manager (Phase 3, Bauplan H)
+
+`trading/osm.py`, Tests zuerst (`tests/test_osm.py`, Ausfalltests gegen die simulierte Börse).
+
+- Eigene Order-ID: UUID (Bitvavo verlangt UUID), per uuid5 aus Konto, Modus, Strategie, Markt, Seite, Zweck und
+  Anlass. Gespeichert im Zustand `created`, bevor gesendet wird; derselbe Anlass gibt keine zweite Order.
+- Vor der Anfrage wird `sent` gespeichert. Timeout → `unknown`, Markt blockiert. Nachfragen mit der eigenen ID;
+  kennt die Börse die Order nach der Wartezeit (60 s) nicht, gilt sie als nie angekommen (`rejected`). Es wird nie
+  automatisch neu gesendet; ein neuer Anlauf ist eine neue Entscheidung mit neuer ID (offener Punkt 9).
+- Nicht erreichbar oder Anfragesperre: die Anfrage ist sicher nicht angekommen, die Order wartet in `created`.
+- Eine Warteschlange: Senden nur unter einer Postgres-Sitzungssperre je Konto.
+- Stopp-Kennzeichen vor jedem Senden; nicht lesbar → nichts senden, Alarm. In Pause und Glattstellung gehen nur
+  Stops und Orders der Glattstellung raus (Stops schützen die bestehenden Positionen).
+- Gewichtspunkte: normale Orders lassen 200 Punkte Reserve für Stornieren und Stops.
+- Ausführungen zählen erst, wenn die Börse sie abgerechnet hat (Bitvavo `settled`, Gebühr bekannt); jede
+  Ausführungs-ID einmal.
+- Abgleich: Bestand je Coin und offene Orders je Markt gegen die Börse; Abweichung → Stopp-Kennzeichen Pause und
+  Alarm. Die Euro- bzw. USDC-Bestände gleicht der Handelsprozess ab (er kennt Einzahlungen und Reserve).

@@ -114,6 +114,9 @@ class Venue(Protocol):
 
     def market_info(self, market: str) -> MarketInfo: ...
 
+    def weight_remaining(self) -> int:
+        """Verbleibende Gewichtspunkte der laufenden Minute (Bitvavo: Kopfzeile bitvavo-ratelimit-remaining)."""
+
 
 def total_filled(fills: list[VenueFill] | tuple[VenueFill, ...]) -> Decimal:
     """Ausgefuehrte Menge; doppelt gemeldete Ausfuehrungen (gleiche ID) zaehlen einmal."""

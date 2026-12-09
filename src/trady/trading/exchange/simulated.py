@@ -117,6 +117,10 @@ class SimulatedExchange:
 
     # -- Schnittstelle Venue ----------------------------------------------------
 
+    def weight_remaining(self) -> int:
+        now = self._clock()
+        return self.weight_limit - sum(w for t, w in self._weights if t > now - 60_000)
+
     def _enter(self, method: str, market: str = "") -> str | None:
         """Gemeinsamer Eingang jeder Anfrage: Erreichbarkeit, Gewichtspunkte, eingestellter Fehler."""
         self.calls.append((method, market))

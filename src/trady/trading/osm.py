@@ -1,0 +1,338 @@
+"""Order State Manager nach Bauplan V1.1 final, H.
+
+Einziger Weg zur Boerse. Regeln:
+
+* Zustaende je Order: erstellt, gesendet, bestaetigt, teilweise ausgefuehrt, ausgefuehrt, storniert, abgelehnt,
+  unbekannt (``created``, ``sent``, ``acknowledged``, ``partially_filled``, ``filled``, ``cancelled``, ``rejected``,
+  ``unknown``). Jeder Uebergang steht unveraenderlich in ``osm_events``.
+* Eine Warteschlange: gesendet wird nur unter einer Datenbanksperre, also von genau einem Prozess.
+* Die eigene Order-ID (UUID, aus dem Anlass abgeleitet) wird gespeichert, BEVOR gesendet wird. Derselbe Anlass
+  ergibt dieselbe ID und keine zweite Order.
+* Vor dem Senden wird der Zustand ``sent`` gespeichert. Nach einem Timeout oder Absturz heisst die Order
+  ``unknown``; der Bot fragt mit der eigenen ID nach und sendet nie blind neu. Kennt die Boerse die Order auch nach
+  der Wartezeit nicht, ist sie nie angekommen: ``rejected``. Eine neue Entscheidung bekommt eine neue ID.
+* ``unknown`` (und ``sent``) blockiert den Markt bis zur Klaerung.
+* Position = Summe der bestaetigten Ausfuehrungen; jede Ausfuehrungs-ID zaehlt einmal.
+* Vor jedem Senden wird das dauerhafte Stopp-Kennzeichen gelesen; nicht lesbar heisst nicht senden. Waehrend
+  Pause oder Glattstellung gehen nur Stops (Schutz der Positionen) und Orders der Glattstellung raus.
+* Gewichtspunkte: normale Orders lassen eine Reserve fuer Stornieren und Stops.
+* Abgleich nach jedem Neustart und regelmaessig: die Boerse ist die Wahrheit. Bei Abweichung Pause und Alarm.
+"""
+
+from __future__ import annotations
+
+import time
+import uuid
+from contextlib import contextmanager
+from dataclasses import dataclass
+from decimal import Decimal
+from typing import Callable, Iterator
+
+from trady.core import db
+from trady.core.db import DEFAULT_ACCOUNT_ID, Connection, audit
+from trady.core.models import Side
+from trady.core.money import ZERO, dec
+from trady.trading.exchange.venue import (
+    AWAITING_TRIGGER, CANCELED, EXPIRED, FILLED, NEW, PARTIAL, Venue, VenueOrder, VenueRateLimited, VenueRejected,
+    VenueTimeout, VenueUnavailable)
+
+NAMESPACE = uuid.UUID("5d4c8a52-6b0e-4f63-9a2c-7f1e3b9d2a10")      # fest: dieselbe ID fuer denselben Anlass
+QUEUE_LOCK = 724_000_910
+STATES = ("created", "sent", "acknowledged", "partially_filled", "filled", "cancelled", "rejected", "unknown")
+OPEN = ("acknowledged", "partially_filled")
+FINAL = ("filled", "cancelled", "rejected")
+PRIORITY = ("stop", "flatten")                    # duerfen in Pause und Glattstellung raus, nutzen die Reserve
+LEVELS = ("none", "pause", "flatten")
+
+
+class QueueBusy(RuntimeError):
+    """Ein anderer Prozess sendet gerade. Es gibt nur eine Warteschlange."""
+
+
+class OsmError(RuntimeError):
+    """Unerwarteter Zustand im Order State Manager. Wird gemeldet, nie verschluckt."""
+
+
+@dataclass(frozen=True)
+class OrderSpec:
+    """Was gesendet werden soll. ``key`` kennzeichnet den Anlass (z. B. Nummer der Entscheidung)."""
+
+    strategy: str
+    market: str
+    side: Side
+    order_type: str                    # market | limit | stopLoss
+    purpose: str                       # entry | exit | stop | flatten
+    key: str
+    qty: Decimal | None = None
+    amount_quote: Decimal | None = None
+    limit_price: Decimal | None = None
+    trigger_price: Decimal | None = None
+    decision_id: int | None = None
+
+
+class StopFlags:
+    """Dauerhaftes Stopp-Kennzeichen der Notabschaltung. Der letzte Eintrag gilt."""
+
+    def __init__(self, conn: Connection, account_id: int = DEFAULT_ACCOUNT_ID) -> None:
+        self.conn, self.account_id = conn, account_id
+
+    def level(self) -> str:
+        row = self.conn.execute("SELECT level FROM stop_flags WHERE account_id = ? ORDER BY id DESC LIMIT 1",
+                                (self.account_id,)).fetchone()
+        return "none" if row is None else row[0]
+
+    def set(self, level: str, *, actor: str, reason: str) -> None:
+        if level not in LEVELS:
+            raise ValueError(f"Unbekannte Stufe {level!r}")
+        self.conn.execute("INSERT INTO stop_flags (account_id, ts, level, actor, reason) VALUES (?, ?, ?, ?, ?)",
+                          (self.account_id, db.now_ms(), level, actor, reason))
+        self.conn.commit()
+        audit(self.conn, "stop_flag", {"level": level, "reason": reason}, actor=actor, account_id=self.account_id)
+
+
+def client_order_id(account_id: int, mode: str, spec: OrderSpec) -> str:
+    raw = f"{account_id}|{mode}|{spec.strategy}|{spec.market}|{spec.side.value}|{spec.purpose}|{spec.key}"
+    return str(uuid.uuid5(NAMESPACE, raw))
+
+
+class OrderStateManager:
+    def __init__(self, conn: Connection, venue: Venue, *, mode: str, operator_id: int,
+                 account_id: int = DEFAULT_ACCOUNT_ID, clock: Callable[[], int] | None = None,
+                 grace_ms: int = 60_000, weight_reserve: int = 200, alert: Callable[[str], None] | None = None) -> None:
+        if not isinstance(operator_id, int) or operator_id <= 0:
+            raise ValueError("operator_id muss eine positive Zahl sein (Bitvavo: Pflicht bei jeder Handelsanfrage)")
+        self.conn, self.venue, self.mode, self.operator_id = conn, venue, mode, operator_id
+        self.account_id = account_id
+        self.clock = clock or (lambda: int(time.time() * 1000))
+        self.grace_ms, self.weight_reserve = grace_ms, weight_reserve
+        self.alert = alert or (lambda text: None)
+        self.flags = StopFlags(conn, account_id)
+
+    # -- Speicher -----------------------------------------------------------------------
+
+    def _row(self, oid: int):
+        row = self.conn.execute("SELECT * FROM osm_orders WHERE id = ?", (oid,)).fetchone()
+        if row is None:
+            raise OsmError(f"Order {oid} gibt es nicht")
+        return row
+
+    def _orders(self, states: tuple[str, ...]) -> list:
+        return self.conn.execute(
+            "SELECT * FROM osm_orders WHERE account_id = ? AND mode = ? AND state = ANY(?) ORDER BY id",
+            (self.account_id, self.mode, list(states))).fetchall()
+
+    def _move(self, row, to: str, detail: str = "", *, error: str | None = None, filled: Decimal | None = None) -> None:
+        if to not in STATES:
+            raise OsmError(f"Unbekannter Zustand {to!r}")
+        if row["state"] == to and filled is None:
+            return
+        now = self.clock()
+        self.conn.execute("UPDATE osm_orders SET state = ?, updated_ts = ?, error = COALESCE(?, error),"
+                          " filled = COALESCE(?, filled) WHERE id = ?", (to, now, error, filled, row["id"]))
+        if row["state"] != to:
+            self.conn.execute("INSERT INTO osm_events (account_id, order_id, ts, from_state, to_state, detail)"
+                              " VALUES (?, ?, ?, ?, ?, ?)", (self.account_id, row["id"], now, row["state"], to, detail))
+        self.conn.commit()
+
+    def submit(self, spec: OrderSpec) -> int:
+        """Speichert die Order mit eigener ID im Zustand ``created``. Gesendet wird erst in ``process``."""
+        if spec.purpose not in ("entry", "exit", "stop", "flatten"):
+            raise ValueError(f"Unbekannter Zweck {spec.purpose!r}")
+        if (spec.qty is None) == (spec.amount_quote is None) and spec.order_type == "market":
+            raise ValueError("Market-Order braucht genau eines: Menge oder Betrag")
+        cid = client_order_id(self.account_id, self.mode, spec)
+        now = self.clock()
+        row = self.conn.execute(
+            "INSERT INTO osm_orders (account_id, mode, client_order_id, strategy, market, side, order_type, purpose, qty,"
+            " amount_quote, limit_price, trigger_price, state, decision_id, created_ts, updated_ts)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'created', ?, ?, ?) ON CONFLICT (client_order_id) DO NOTHING"
+            " RETURNING id",
+            (self.account_id, self.mode, cid, spec.strategy, spec.market, spec.side.value, spec.order_type, spec.purpose,
+             spec.qty, spec.amount_quote, spec.limit_price, spec.trigger_price, spec.decision_id, now, now)).fetchone()
+        if row is None:                                       # derselbe Anlass: schon gespeichert
+            self.conn.commit()
+            return int(self.conn.execute("SELECT id FROM osm_orders WHERE client_order_id = ?", (cid,)).fetchone()[0])
+        self.conn.execute("INSERT INTO osm_events (account_id, order_id, ts, from_state, to_state, detail)"
+                          " VALUES (?, ?, ?, NULL, 'created', ?)", (self.account_id, row[0], now, spec.purpose))
+        self.conn.commit()
+        return int(row[0])
+
+    # -- Warteschlange ---------------------------------------------------------------------
+
+    @contextmanager
+    def queue(self) -> Iterator[None]:
+        key = self.account_id
+        if not self.conn.execute("SELECT pg_try_advisory_lock(?, ?)", (QUEUE_LOCK, key)).fetchone()[0]:
+            raise QueueBusy("Ein anderer Prozess sendet gerade Orders. Es gibt nur eine Warteschlange.")
+        try:
+            yield
+        finally:
+            if not self.conn.lost:
+                self.conn.execute("SELECT pg_advisory_unlock(?, ?)", (QUEUE_LOCK, key))
+                self.conn.commit()
+
+    def blocked_markets(self) -> set[str]:
+        return {r["market"] for r in self._orders(("unknown", "sent"))}
+
+    def process(self) -> int:
+        """Sendet wartende Orders der Reihe nach. Gibt die Zahl der gesendeten zurueck."""
+        sent = 0
+        with self.queue():
+            for row in self._orders(("created",)):
+                try:
+                    level = self.flags.level()
+                except db.Error as exc:
+                    self.alert(f"Stopp-Kennzeichen nicht lesbar ({exc}). Es wird nichts gesendet.")
+                    return sent
+                if level != "none" and row["purpose"] not in PRIORITY:
+                    continue
+                if row["market"] in self.blocked_markets():
+                    continue
+                if row["purpose"] not in PRIORITY and self.venue.weight_remaining() <= self.weight_reserve:
+                    continue                        # Reserve fuer Stornieren und Stops
+                if self._send(row):
+                    sent += 1
+        return sent
+
+    def _send(self, row) -> bool:
+        self._move(row, "sent")                              # gespeichert, bevor die Anfrage rausgeht
+        row = self._row(row["id"])
+        try:
+            order = self.venue.place(
+                row["market"], Side(row["side"]), row["order_type"], client_order_id=row["client_order_id"],
+                operator_id=self.operator_id, amount=row["qty"] if row["amount_quote"] is None else None,
+                amount_quote=row["amount_quote"], price=row["limit_price"], trigger_price=row["trigger_price"])
+        except VenueTimeout as exc:
+            self._move(row, "unknown", f"Zeitueberschreitung: {exc}")
+            self.alert(f"Order {row['client_order_id']} ({row['market']}): Ergebnis unbekannt, Markt blockiert bis zur Klaerung")
+            return True
+        except (VenueUnavailable, VenueRateLimited) as exc:
+            self._move(row, "created", f"nicht angekommen, wartet: {exc}")
+            return False
+        except VenueRejected as exc:
+            self._move(row, "rejected", "Boerse lehnt ab", error=str(exc))
+            return True
+        self._apply(row, order)
+        return True
+
+    # -- Zustand von der Boerse uebernehmen ----------------------------------------------------
+
+    def _apply(self, row, order: VenueOrder) -> None:
+        for f in order.fills:
+            if f.fee is None:
+                continue                                    # erst abgerechnete Ausfuehrungen zaehlen (Bitvavo: settled)
+            self.conn.execute(
+                "INSERT INTO osm_fills (account_id, order_id, fill_id, ts, qty, price, fee, fee_currency)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (account_id, fill_id) DO NOTHING",
+                (self.account_id, row["id"], f.fill_id, f.ts, f.qty, f.price, f.fee, f.fee_currency))
+        self.conn.commit()
+        filled = dec(self.conn.execute("SELECT COALESCE(SUM(qty), 0) FROM osm_fills WHERE order_id = ?",
+                                       (row["id"],)).fetchone()[0])
+        if order.status in (NEW, AWAITING_TRIGGER):
+            to = "partially_filled" if filled > 0 else "acknowledged"
+        elif order.status == PARTIAL:
+            to = "partially_filled"
+        elif order.status == FILLED:
+            to = "filled"
+        elif order.status in (CANCELED, EXPIRED):
+            to = "cancelled"
+        else:
+            raise OsmError(f"Unbekannter Zustand der Boerse {order.status!r} fuer {row['client_order_id']}")
+        if order.exchange_order_id and not row["exchange_order_id"]:
+            self.conn.execute("UPDATE osm_orders SET exchange_order_id = ? WHERE id = ?", (order.exchange_order_id, row["id"]))
+        self._move(row, to, f"Boerse: {order.status}", filled=filled)
+
+    def refresh(self) -> None:
+        """Offene Orders bei der Boerse nachsehen (je Order, Gewicht 1)."""
+        for row in self._orders(OPEN):
+            order = self.venue.get_order(row["market"], row["client_order_id"])
+            if order is None:
+                self._move(row, "unknown", "Boerse kennt die bestaetigte Order nicht mehr")
+                self.alert(f"Order {row['client_order_id']} ({row['market']}) ist an der Boerse verschwunden")
+                continue
+            self._apply(row, order)
+
+    def resolve_unknown(self) -> None:
+        """Orders mit unbekanntem Ergebnis (Timeout, Absturz nach dem Senden) mit der eigenen ID nachfragen."""
+        now = self.clock()
+        for row in self._orders(("unknown", "sent")):
+            order = self.venue.get_order(row["market"], row["client_order_id"])
+            if order is not None:
+                self._apply(row, order)
+            elif row["state"] == "sent":
+                self._move(row, "unknown", "nach Neustart: Ergebnis des Sendens unbekannt")
+            elif now - row["updated_ts"] >= self.grace_ms:
+                self._move(row, "rejected", "laut Boerse nie angekommen (nach Wartezeit nachgefragt)",
+                           error="nie angekommen")
+
+    def start(self) -> list[str]:
+        """Nach jedem Neustart: Unbekanntes klaeren, offene Orders nachsehen, abgleichen."""
+        self.resolve_unknown()
+        self.refresh()
+        return self.reconcile()
+
+    def cancel(self, oid: int) -> None:
+        """Storniert und liest danach den Zustand (die Antwort der Boerse nennt keinen)."""
+        row = self._row(oid)
+        if row["state"] in FINAL:
+            return
+        try:
+            self.venue.cancel(row["market"], row["client_order_id"], operator_id=self.operator_id)
+        except VenueTimeout as exc:                          # Ergebnis unbekannt: der Zustand wird gleich abgefragt
+            audit(self.conn, "osm_cancel_timeout", {"order": oid, "error": str(exc)}, actor="osm",
+                  account_id=self.account_id)
+        except VenueRejected as exc:
+            audit(self.conn, "osm_cancel_rejected", {"order": oid, "error": str(exc)}, actor="osm",
+                  account_id=self.account_id)
+        order = self.venue.get_order(row["market"], row["client_order_id"])
+        if order is None:
+            raise OsmError(f"Order {row['client_order_id']} nach dem Stornieren an der Boerse nicht auffindbar")
+        self._apply(self._row(oid), order)
+
+    # -- Positionen und Abgleich ------------------------------------------------------------
+
+    def position(self, strategy: str, market: str) -> Decimal:
+        row = self.conn.execute(
+            "SELECT COALESCE(SUM(CASE WHEN o.side = 'buy' THEN f.qty ELSE -f.qty END), 0) FROM osm_fills f"
+            " JOIN osm_orders o ON o.id = f.order_id WHERE o.account_id = ? AND o.mode = ? AND o.strategy = ? AND o.market = ?",
+            (self.account_id, self.mode, strategy, market)).fetchone()
+        return dec(row[0])
+
+    def holdings(self) -> dict[str, Decimal]:
+        """Bestand je Coin laut eigener Buchfuehrung (alle Strategien)."""
+        rows = self.conn.execute(
+            "SELECT o.market, SUM(CASE WHEN o.side = 'buy' THEN f.qty ELSE -f.qty END) FROM osm_fills f"
+            " JOIN osm_orders o ON o.id = f.order_id WHERE o.account_id = ? AND o.mode = ? GROUP BY o.market",
+            (self.account_id, self.mode)).fetchall()
+        out: dict[str, Decimal] = {}
+        for market, qty in rows:
+            base = market.split("/")[0]
+            out[base] = out.get(base, ZERO) + dec(qty)
+        return out
+
+    def markets(self) -> list[str]:
+        return [r[0] for r in self.conn.execute("SELECT DISTINCT market FROM osm_orders WHERE account_id = ? AND mode = ?"
+                                                " ORDER BY market", (self.account_id, self.mode))]
+
+    def reconcile(self, tolerance: Decimal | str = "0.00000001") -> list[str]:
+        """Vergleicht Bestaende und offene Orders mit der Boerse. Abweichung: Pause und Alarm."""
+        tolerance = dec(tolerance)
+        self.refresh()
+        diffs = []
+        mine = self.holdings()
+        actual = self.venue.balances()
+        quotes = {m.split("/")[1] for m in self.markets()}
+        for asset in sorted((set(mine) | set(actual)) - quotes):
+            want, have = mine.get(asset, ZERO), actual.get(asset, ZERO)
+            if abs(want - have) > tolerance:
+                diffs.append(f"{asset}: Bot {want}, Boerse {have}")
+        known = {r["client_order_id"] for r in self._orders(OPEN + ("unknown", "sent"))}
+        for market in self.markets():
+            for order in self.venue.open_orders(market):
+                if order.client_order_id not in known:
+                    diffs.append(f"{market}: offene Order {order.client_order_id} an der Boerse, im Bot unbekannt")
+        if diffs:
+            text = "Abgleich mit der Boerse weicht ab: " + "; ".join(diffs)
+            self.flags.set("pause", actor="osm", reason=text[:500])
+            self.alert(text)
+        return diffs
