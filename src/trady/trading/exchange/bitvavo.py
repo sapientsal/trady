@@ -159,6 +159,10 @@ class BitvavoExecutor:
         self._exchange_ids.pop(order.client_order_id, None)
         return self._fill(order, raw, ts)
 
+    def limit_reached(self, order: ExecOrder, bar: Candle) -> bool:
+        """An der echten Boerse entscheidet die Boerse: eine Order ohne Deckung nimmt sie gar nicht erst an."""
+        return False
+
     def cancel(self, order: ExecOrder) -> None:
         exchange_id = self._exchange_ids.pop(order.client_order_id, None)
         if exchange_id is not None:

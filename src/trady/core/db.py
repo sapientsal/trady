@@ -30,7 +30,6 @@ MIGRATIONS = Path(__file__).resolve().parent / "migrations"
 
 IntegrityError = psycopg.errors.IntegrityError
 Error = psycopg.Error
-ConnectionLost = (psycopg.OperationalError, psycopg.InterfaceError)     # Verbindung zur Datenbank weg
 
 
 class DatabaseError(RuntimeError):
@@ -92,6 +91,11 @@ class Connection:
         except psycopg.Error:
             self._raw.rollback()
             raise
+
+    @property
+    def lost(self) -> bool:
+        """True, wenn die Verbindung zur Datenbank weg ist (nicht bei einem gewoehnlichen Abfragefehler)."""
+        return self._raw.closed or self._raw.broken
 
     def commit(self) -> None:
         self._raw.commit()

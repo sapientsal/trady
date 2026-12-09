@@ -15,7 +15,7 @@ from typing import Callable, Protocol
 
 from trady.intelligence.sources import CandleSource
 from trady.intelligence.store import CandleStore
-from trady.core.db import ConnectionLost, audit
+from trady.core.db import audit
 from trady.core.models import Candle, iso, timeframe_ms
 from trady.core import heartbeat
 from trady.core.notify import Notifier
@@ -152,9 +152,9 @@ class LiveRunner:
         for job in self.background:
             try:
                 job()
-            except ConnectionLost:
-                raise
             except Exception as exc:
+                if self.engine.conn.lost:
+                    raise
                 audit(self.engine.conn, "background_error", {"error": repr(exc)})
         heartbeat.beat(self.engine.conn, clock=self._clock, ping=self._ping)
         return processed
@@ -183,10 +183,11 @@ class LiveRunner:
                     if c.ts >= since and c.ts + step <= now:        # nur abgeschlossene Kerzen
                         by_ts.setdefault(c.ts, {})[market] = c
                         self.store.upsert(self.source.name, market, timeframe, [c])
-            fresh = self.prices.fetch_prices(markets) if by_ts else {}
-        except ConnectionLost:          # das ist die Datenbank, nicht die Datenquelle: nach oben, mit Alarm
-            raise
+            waiting = self.engine.has_pending_market_orders(timeframe)
+            fresh = self.prices.fetch_prices(markets) if by_ts or waiting else {}
         except Exception as exc:        # Datenquelle weg: nicht handeln, einmal melden, weiter versuchen
+            if self.engine.conn.lost:   # das ist die Datenbank, nicht die Datenquelle: nach oben, mit Alarm
+                raise
             self.engine.data_ok = False
             audit(self.engine.conn, "source_error", {"timeframe": timeframe, "error": str(exc)})
             if not self._source_down:
@@ -198,8 +199,23 @@ class LiveRunner:
             self._source_down = False
             self.notifier.send("info", "Datenquelle wieder erreichbar.")
         timeline = sorted(by_ts)
-        for ts in timeline:
-            self._report_gaps(timeframe, ts, set(markets) - set(by_ts[ts]), set(by_ts[ts]))
+        # Jede faellige Kerze wird geprueft, auch eine, die fuer alle Maerkte fehlt
+        last_due = (now // step) * step - step
+        due = range(since, last_due + 1, step) if since >= 0 and last_due - since <= 500 * step else timeline
+        for ts in due:
+            have = set(by_ts.get(ts, {}))
+            # Eine eben erst geschlossene Kerze darf noch unterwegs sein: gemeldet wird sie erst, wenn schon
+            # eine spaetere da ist oder eine ganze Kerzenlaenge vergangen ist.
+            if not have and ts + 2 * step > now and not any(t > ts for t in timeline):
+                continue
+            self._report_gaps(timeframe, ts, set(markets) - have, have)
+        # Wartet noch eine Market-Order (z. B. Absturz zwischen Kerzenschluss und Ausfuehrung), wird sie zuerst
+        # ausgefuehrt: zur Eroeffnung der Folgekerze, falls die schon vorliegt, sonst zum aktuellen Kurs.
+        if waiting:
+            if timeline and timeline[0] == since:
+                self.engine.on_open(timeframe, since, {m: c.open for m, c in by_ts[since].items()})
+            elif not timeline:
+                self.engine.on_open(timeframe, max(since, (now // step) * step), fresh)
         for i, ts in enumerate(timeline):
             self.engine.on_close(timeframe, ts, by_ts[ts], now=now if i == len(timeline) - 1 else max(now, ts + step))
             # Naechster Kurs: beim Nachholen die Eroeffnung der Folgekerze, sonst der aktuelle Kurs der Boerse
@@ -244,12 +260,13 @@ class LiveRunner:
         while True:
             try:
                 self.tick()
-            except ConnectionLost as exc:
-                # Ohne Datenbank gibt es keinen sicheren Zustand: melden (ohne Datenbank) und beenden.
-                # Die Stops liegen an der Boerse, der Dienst wird vom Betriebssystem neu gestartet.
-                self.notifier.send_direct("fehler", f"Datenbank nicht erreichbar, Bot beendet sich: {exc!r}")
-                raise
             except Exception as exc:    # nichts wird still verschluckt, aber die Schleife laeuft weiter
+                if self.engine.conn.lost:
+                    # Ohne Datenbank gibt es keinen sicheren Zustand: melden (ohne Datenbank) und beenden.
+                    # Die Stops liegen an der Boerse. Den Neustart uebernimmt Docker (--restart unless-stopped,
+                    # siehe docs/DEPLOY.md). Ein gewoehnlicher Abfragefehler landet hier nicht.
+                    self.notifier.send_direct("fehler", f"Datenbank nicht erreichbar, Bot beendet sich: {exc!r}")
+                    raise
                 audit(self.engine.conn, "runner_error", {"error": repr(exc)})
                 self.notifier.send("fehler", f"Fehler im Durchlauf: {exc!r}")
             self._sleep(interval)

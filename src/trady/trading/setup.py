@@ -71,9 +71,10 @@ def build_paper(conn: Connection, cfg: Config, *, source: Any = None, prices: An
     costs = CostModel.from_config(cfg, quote)
     capital = dec(cfg.require("paper.capital_eur"))
     executor = PaperExecutor(conn, costs, account_id=account_id)
-    if not read_only and kv_get(conn, "paper_funded", account_id=account_id) is None:     # virtuelles Startkapital genau einmal einbuchen
+    funded = f"paper_funded:{account_id}"       # Schluesseltext wie vor Migration 0003, damit Bestand gilt
+    if not read_only and kv_get(conn, funded, account_id=account_id) is None:     # virtuelles Startkapital genau einmal einbuchen
         executor.deposit(quote, capital)
-        kv_set(conn, "paper_funded", str(capital), account_id=account_id)
+        kv_set(conn, funded, str(capital), account_id=account_id)
     risk = RiskManager(conn, account_id, clock=clock, on_alert=lambda text: notifier.send("stopp", text))
     stop_pct = {pot: p.exchange_stop_pct for pot, p in limits.pots.items() if p.exchange_stop_pct}
     engine = TradingEngine(conn, executor, risk, account_id=account_id, notify=notifier, stop_pct=stop_pct, clock=clock,

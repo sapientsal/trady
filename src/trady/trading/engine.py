@@ -250,13 +250,17 @@ class TradingEngine:
         self._alert("fehler", f"Order abgelehnt ({row['strategy']} {row['market']} {row['side']}): {error}")
 
     def _retry_later(self, row: Row, error: str) -> None:
-        """Ein Verkauf ist an der Boerse gescheitert. Er bleibt offen und wird mit der naechsten Kerze
-        erneut versucht: eine Order, die Risiko abbaut, darf nicht verloren gehen."""
+        """Die Order ist an der Boerse gescheitert oder ihr Zustand ist unklar. Sie bleibt offen und wird
+        mit der naechsten Kerze erneut versucht: eine Order, die Risiko abbaut, darf nicht verloren gehen.
+        Gemeldet wird einmal je Fehlerbild, nicht bei jeder Kerze."""
+        if row["error"] == error:
+            return
         self.conn.execute("UPDATE orders SET error = ? WHERE id = ?", (error, row["id"]))
         self.conn.commit()
         audit(self.conn, "order_retry", {"client_order_id": row["client_order_id"], "error": error},
               account_id=self.account_id)
-        self._alert("fehler", f"Verkauf gescheitert, wird wiederholt ({row['strategy']} {row['market']}): {error}")
+        what = "Verkauf" if row["side"] == Side.SELL.value else "Kauf"
+        self._alert("fehler", f"{what} gescheitert, wird wiederholt ({row['strategy']} {row['market']}): {error}")
 
     def _cancel(self, row: Row, reason: str) -> bool:
         """Storniert eine offene Order, bei Limit-Orders zuerst an der Boerse. Scheitert das, ist der
@@ -373,6 +377,9 @@ class TradingEngine:
 
     # -- Ablauf -------------------------------------------------------------
 
+    def has_pending_market_orders(self, timeframe: str) -> bool:
+        return bool(self._pending("AND timeframe = ? AND order_type = 'market'", (timeframe,)))
+
     def on_open(self, timeframe: str, ts: int, prices: dict[str, Decimal]) -> None:
         """Fuehrt wartende Market-Orders dieses Zeitrahmens zum aktuellen Kurs aus."""
         self._writable()
@@ -398,7 +405,10 @@ class TradingEngine:
                 validate_order(order, self.executor.market_info(order.market), price)
                 fill = self.executor.fill_market(order, price, ts)
             except OrderInvalid as exc:
-                self._reject(row, str(exc))
+                if order.side is Side.SELL:     # z. B. unter Mindestgroesse: bleibt offen, bis der Verkauf moeglich ist
+                    self._retry_later(row, str(exc))
+                else:
+                    self._reject(row, str(exc))
                 continue
             except ExecutionError as exc:
                 self.connection_ok = False
@@ -439,10 +449,12 @@ class TradingEngine:
             self.flatten(self.last_close, close_time)
         for slot in self._slots(timeframe):
             own = {m: c for m, c in bars.items() if m in slot.strategy.markets}
-            signals = slot.tracker.changed(slot.strategy.handle_bar(ts, own))
+            wanted = slot.strategy.handle_bar(ts, own)
             if self.risk.killed:
-                continue        # Strategien laufen weiter mit, handeln aber nicht
-            for sig in signals:
+                # Strategien laufen weiter mit, handeln aber nicht. Das gemerkte Ziel bleibt das zuletzt
+                # gehandelte: aendert es sich waehrend der Notabschaltung, wird es nach der Freigabe umgesetzt.
+                continue
+            for sig in slot.tracker.changed(wanted):
                 self._handle_signal(slot, sig, ts, step, now)
         for pot in {s.pot for s in self.slots.values()}:
             self._put(self._key("pot_equity", pot), str(self.pot_equity(pot)))
@@ -466,8 +478,15 @@ class TradingEngine:
                 maker, _ = self.executor.fees(row["market"])
                 affordable = self._sleeve(row["strategy"])["cash"] / (order.limit_price * (ONE + maker))
                 order.qty = min(order.qty, affordable)
-                if order.qty * order.limit_price <= DUST:       # wie im Backtest: Kleinstbetraege werden nicht gehandelt
-                    self._cancel(row, "kein Guthaben mehr")
+                if order.qty * order.limit_price <= DUST:
+                    # Kasse gerade leer. Wie im Backtest: erst wenn das Limit erreicht wird, verfaellt die Order
+                    # mangels Guthaben. Vorher bleibt sie stehen und laeuft normal ab.
+                    if self.executor.limit_reached(order, bar):
+                        if self._cancel(row, "kein Guthaben mehr"):
+                            self._set_status(row["id"], "rejected", "Limit erreicht, aber kein Guthaben mehr")
+                        continue
+                    if not self._expire(row, order, bar, ts):
+                        return
                     continue
             try:
                 fill = self.executor.check_limit(order, bar, ts)
@@ -480,18 +499,25 @@ class TradingEngine:
                 self.connection_ok = True
                 self._apply_fill(row, fill)
                 continue
-            if row["ttl"] > 1:
-                self.conn.execute("UPDATE orders SET ttl = ttl - 1 WHERE id = ?", (row["id"],))
-                self.conn.commit()
-                continue
-            if not self._cancel(row, "Limit nicht gefuellt"):
+            if not self._expire(row, order, bar, ts):
                 return
-            self._set_status(row["id"], "missed", "Limit nicht gefuellt")       # zaehlt als verpasster Trade
-            if order.side is Side.SELL and self.limit_exit_fallback:
-                slot = self.slots[row["strategy"]]
-                self._insert_order(slot, row["market"], Side.SELL, OrderType.MARKET, ts=ts, qty=order.qty,
-                                   expected=bar.close, reason=row["reason"] + " (Limit nicht gefuellt)",
-                                   signal_id=row["signal_id"], kind="fallback")
+
+    def _expire(self, row: Row, order: ExecOrder, bar: Candle, ts: int) -> bool:
+        """Eine Limit-Order wurde auf dieser Kerze nicht gefuellt: Laufzeit verkuerzen oder verfallen lassen.
+        Liefert False, wenn die Stornierung an der Boerse scheitert (der Handel haelt dann an)."""
+        if row["ttl"] > 1:
+            self.conn.execute("UPDATE orders SET ttl = ttl - 1 WHERE id = ?", (row["id"],))
+            self.conn.commit()
+            return True
+        if not self._cancel(row, "Limit nicht gefuellt"):
+            return False
+        self._set_status(row["id"], "missed", "Limit nicht gefuellt")       # zaehlt als verpasster Trade
+        if order.side is Side.SELL and self.limit_exit_fallback:
+            slot = self.slots[row["strategy"]]
+            self._insert_order(slot, row["market"], Side.SELL, OrderType.MARKET, ts=ts, qty=order.qty,
+                               expected=bar.close, reason=row["reason"] + " (Limit nicht gefuellt)",
+                               signal_id=row["signal_id"], kind="fallback")
+        return True
 
     def _check_stops(self, timeframe: str, ts: int, bars: dict[str, Candle]) -> None:
         for slot in self._slots(timeframe):
@@ -551,10 +577,17 @@ class TradingEngine:
         seen = self.conn.execute(
             "SELECT id FROM signals WHERE account_id = ? AND mode = ? AND strategy = ? AND market = ? AND ts = ?"
             " ORDER BY id LIMIT 1", (self.account_id, self.mode, name, sig.market, ts)).fetchone()
+        if seen is not None and self.conn.execute("SELECT 1 FROM orders WHERE signal_id = ? LIMIT 1", (seen[0],)).fetchone():
+            return
+        # Erst die alte Order an der Boerse stornieren, dann das neue Signal festhalten. Scheitert die
+        # Stornierung, haelt der Handel an und das Ziel gilt als nicht umgesetzt: nach der Freigabe durch
+        # einen Menschen (auch nach einem Neustart) wird es erneut versucht.
+        for row in self._pending("AND strategy = ? AND market = ?", (name, sig.market)):
+            if not self._cancel(row, "neues Signal"):
+                slot.tracker.targets.pop(sig.market, None)
+                return
         if seen is not None:
             signal_id = int(seen[0])
-            if self.conn.execute("SELECT 1 FROM orders WHERE signal_id = ? LIMIT 1", (signal_id,)).fetchone():
-                return
         else:
             cur = self.conn.execute(
                 "INSERT INTO signals (account_id, ts, strategy, market, target_weight, order_type, limit_price, reason,"
@@ -573,9 +606,6 @@ class TradingEngine:
                     audit(self.conn, "signal_hook_error", {"signal_id": signal_id, "error": repr(exc)},
                           account_id=self.account_id)
 
-        for row in self._pending("AND strategy = ? AND market = ?", (name, sig.market)):
-            if not self._cancel(row, "neues Signal"):
-                return
         close = self.last_close.get(sig.market)
         if close is None:
             return

@@ -81,6 +81,9 @@ class Executor(Protocol):
     def check_limit(self, order: ExecOrder, bar: Candle, ts: int) -> ExecFill | None:
         """Prueft, ob eine liegende Limit-Order auf dieser Kerze gefuellt wurde."""
 
+    def limit_reached(self, order: ExecOrder, bar: Candle) -> bool:
+        """True, wenn der Kurs das Limit auf dieser Kerze erreicht hat. Bucht nichts."""
+
     def place_limit(self, order: ExecOrder, ts: int) -> None: ...
 
     def cancel(self, order: ExecOrder) -> None: ...

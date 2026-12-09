@@ -16,12 +16,14 @@ depends_on = None
 
 def upgrade() -> None:
     op.execute("ALTER TABLE kv DROP CONSTRAINT kv_pkey")
-    # Bestehende Eintraege der Handels-Engine tragen das Konto im Schluessel (paper:1:... / paper_funded:1)
-    op.execute("""
-        UPDATE kv SET account_id = split_part(key, ':', 2)::bigint
-        WHERE key ~ '^(paper|live|paper_funded):[0-9]+(:|$)'
-          AND split_part(key, ':', 2)::bigint IN (SELECT id FROM accounts)
-    """)
+    # Bestehende Eintraege tragen das Konto im Schluesseltext. Sie werden dem Konto zugeordnet; der
+    # Schluesseltext bleibt, wie er ist (der Code liest ihn unveraendert weiter).
+    for pattern, part in (("^(paper|live|paper_funded):[0-9]+(:|$)", 2), ("^learning:last:[0-9]+:", 3)):
+        op.execute(f"""
+            UPDATE kv SET account_id = split_part(key, ':', {part})::bigint
+            WHERE key ~ '{pattern}'
+              AND CASE WHEN key ~ '{pattern}' THEN split_part(key, ':', {part})::bigint END IN (SELECT id FROM accounts)
+        """)
     op.execute("ALTER TABLE kv ADD PRIMARY KEY (account_id, key)")
 
 

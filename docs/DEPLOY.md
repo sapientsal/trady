@@ -25,6 +25,9 @@ Notabschaltung als eigenes Programm, tägliche Sicherung außerhalb des Servers 
    - `ANTHROPIC_API_KEY`: Sprachmodell für die Agenten. Ohne Schlüssel geben sie kein Urteil ab, alles andere läuft
    - `HEALTHCHECK_URL` (optional): Adresse eines externen Dienstes, der Alarm schlägt, wenn der ganze Server ausfällt
 4. Bot-Dienst starten. Der Standardbefehl bringt zuerst das Schema auf Stand (`trady db upgrade`) und startet dann `trady paper`.
+   In Coolify für jeden Dienst die Neustart-Regel „unless-stopped“ einstellen (bei reinem Docker: `--restart unless-stopped`).
+   Fällt die Datenbank aus, meldet sich der Bot per Telegram und beendet sich; der Neustart kommt von dieser Regel.
+   Die Stops liegen in der Zwischenzeit an der Börse.
 5. Weitere Dienste aus demselben Image und mit denselben Secrets: `trady watchdog` und `trady research-jobs`.
 6. Dashboard: dritter Dienst mit `trady dashboard --host 0.0.0.0 --port 8080`, in Coolify eine Domain mit HTTPS davorlegen. Einmalig im Terminal des Containers den Admin anlegen: `trady dashboard-user <name>` (fragt das Passwort ab, mindestens 12 Zeichen). Ohne HTTPS funktioniert die Anmeldung absichtlich nicht.
 7. Für die Spread-Messung einen dritten Dienst mit `trady record-spread --minutes 10080` eine Woche laufen lassen, danach `trady spread-report`.

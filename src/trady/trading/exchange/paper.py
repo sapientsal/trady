@@ -88,6 +88,10 @@ class PaperExecutor:
             return None
         return self._settle(order, order.qty, order.limit_price, order.qty * order.limit_price * costs.maker_fee, ts)
 
+    def limit_reached(self, order: ExecOrder, bar: Candle) -> bool:
+        assert order.limit_price is not None
+        return limit_is_filled(order.limit_price, bar, order.side is Side.BUY, self.costs(order.market))
+
     def cancel(self, order: ExecOrder) -> None:
         return None
 
