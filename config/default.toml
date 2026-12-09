@@ -182,3 +182,41 @@ exit = [50, 55]
 
 [learning.grids.momentum_rotation]
 lookback = [20, 30, 60]
+
+# Einfache Research-Funktion (Bauplan K): kombiniert nur vorhandene Bausteine. Kein freier Code.
+[research]
+max_variants_per_month = 20      # im Code fest auf hoechstens 20 begrenzt; hier nur senkbar
+variants_per_day = 1             # so viele neue Varianten rechnet der Research-Prozess je Tag
+area = "swing"                   # Day Trading nur von Hand (trady research --area daytrading), siehe docs/PHASE2-ERGEBNISSE.md
+addons = ["volfilter"]
+train_days = 730
+test_days = 180
+
+# Erlaubte Werte je Parameter. Daraus entstehen die Varianten, reihum ueber die Strategien.
+[research.blocks.sma_trend]
+fast = [20, 30, 50]
+slow = [100, 150, 200]
+
+[research.blocks.breakout]
+entry_lookback = [20, 30, 40, 55]
+exit_lookback = [10, 20]
+
+[research.blocks.rsi_reversion]
+entry = [25, 30]
+exit = [50, 55]
+max_bars = [5, 10]
+
+[research.blocks.momentum_rotation]
+lookback = [20, 30, 60, 90]
+hold_bars = [7, 14]
+
+[research.blocks.vwap_reversion]
+entry_dev = [0.01, 0.015]
+stop = [0.015, 0.02]
+
+[research.blocks.opening_range_breakout]
+range_minutes = [30, 60]
+
+[research.blocks.volatility_squeeze]
+squeeze_ratio = [0.4, 0.5]
+window = [20, 30]

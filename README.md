@@ -46,6 +46,7 @@ trady validate <version>         # Freigabe-Prüfprogramm: zehn Kriterien, Beric
 trady critic <version>           # Einwände des Critic ansehen (schließen nur durch dich)
 trady final-exam <version> --confirm-once   # unberührter Datensatz, je Version genau einmal
 trady cost-check                 # Kostenregel: Kosten höchstens 15 % des Trade-Risikos
+trady research --max 2           # einfache Research-Funktion: neue Varianten aus vorhandenen Bausteinen (höchstens 20 je Monat)
 trady kraken-fetch --dest <Ordner>          # Krakens Kerzen-Archiv laden und prüfen (Forschungsdaten)
 trady paper                      # Paper Trading als Dauerschleife (virtuelles Geld)
 trady status

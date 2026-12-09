@@ -34,6 +34,7 @@ from trady.research.controls import run_engine_controls
 from trady.research import costrule, critic, registry
 from trady.research.gates import GateConfig, refresh_gates, run_exam, run_gates
 from trady.research.runs import RunContext, rerun
+from trady.research.explore import ExploreError
 from trady.research.walkforward import TooLittleData, expand_grid, walk_forward
 from trady.core.config import Config, ConfigError, load_config
 from trady.intelligence.bitvavo_public import BitvavoPublic
@@ -762,6 +763,40 @@ def cmd_reoptimize(args, cfg: Config) -> int:
     return 0
 
 
+def cmd_research(args, cfg: Config) -> int:
+    """Einfache Research-Funktion: neue Varianten aus vorhandenen Bausteinen rechnen und als Version anmelden."""
+    from trady.research import explore
+
+    conn = _connect(args, cfg)
+    store, guard = CandleStore(conn), HoldoutGuard(conn, cfg.require("data.holdout_months"))
+    area = args.area or cfg.require("research.area")
+    limit = min(int(cfg.require("research.max_variants_per_month")), explore.HARD_MAX_PER_MONTH)
+    if args.max == 0:
+        print(f"Diesen Monat gerechnet: {explore.used_this_month(conn)} von {limit} Varianten.")
+        return 0
+    quote = cfg.require("venue.quotes")[area]
+    args.timeframe = args.timeframe or ("1d" if area == "swing" else "15m")
+    exchange = "synthetic" if args.synthetic else (args.exchange or cfg.require("general.exchange"))
+    markets = _markets(cfg, quote)
+    dataset = load_dataset(store, exchange, markets, args.timeframe, guard, **_data_args(args, cfg))
+    fx = _fx(cfg, store, exchange, quote, args.timeframe, dataset.end, dataset.start)
+    per_day = 86_400_000 // timeframe_ms(args.timeframe)
+    out = explore.explore(
+        conn, dataset, CostModel.from_config(cfg, quote), dict(cfg.require("research.blocks")),
+        train_bars=(args.train_days or cfg.require("research.train_days")) * per_day,
+        test_bars=(args.test_days or cfg.require("research.test_days")) * per_day,
+        addons=list(cfg.require("research.addons")), area=area, max_new=args.max, max_per_month=limit, fx=fx,
+        initial_capital=cfg.require("backtest.initial_capital_eur"), min_trades=cfg.require(f"backtest.min_trades_{area}"),
+        ctx=RunContext.from_config(cfg))
+    for o in out:
+        print(o.render())
+    if not out:
+        print("Keine neue Variante: alle Kombinationen aus der Konfiguration sind schon gerechnet.")
+    print(f"\nDiesen Monat gerechnet: {explore.used_this_month(conn)} von {limit} Varianten. Jede zaehlt im Versuchszaehler.")
+    print("Weiter mit einer Version: trady validate <Version>. Statistische Ergebnisse sind Evidenz, kein Beweis.")
+    return 0
+
+
 def cmd_research_jobs(args, cfg: Config) -> int:
     """Research-Prozess: Abgleich Paper gegen Backtest, Vorwaertstests, Neu-Optimierung. Sendet nie eine Order."""
     from trady.research.jobs import ResearchJobs
@@ -891,6 +926,16 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--dest", required=True, help="Ordner fuer die unveraenderten Dateien")
     p.set_defaults(func=cmd_kraken_import)
 
+    p = sub.add_parser("research", help="Einfache Research-Funktion: Varianten aus vorhandenen Bausteinen (hoechstens 20 je Monat)")
+    p.add_argument("--max", type=int, default=1, help="so viele neue Varianten rechnen (0: nur den Monatsstand zeigen)")
+    p.add_argument("--area", choices=["swing", "daytrading"])
+    p.add_argument("--exchange", choices=["bitvavo", "kraken"], help="Datenquelle; kraken = Forschungsdaten (nur Euro-Paare)")
+    p.add_argument("--timeframe")
+    p.add_argument("--start", metavar="JJJJ-MM-TT", help="Daten erst ab diesem Tag verwenden (UTC)")
+    p.add_argument("--train-days", type=int)
+    p.add_argument("--test-days", type=int)
+    p.set_defaults(func=cmd_research)
+
     p = sub.add_parser("kraken-fetch", help="Krakens Kerzen-Archiv herunterladen und die Teile pruefen")
     p.add_argument("--dest", required=True, help="Ordner fuer Teile und zusammengesetztes Archiv (rund 20 GB frei)")
     p.set_defaults(func=cmd_kraken_fetch)
@@ -1001,7 +1046,7 @@ def main(argv: list[str] | None = None) -> int:
     except (ConfigError, db.DatabaseError) as exc:
         print(f"FEHLER: {exc}", file=sys.stderr)
         return 3
-    except (DataQualityError, HoldoutError, registry.RegistryError, RiskLimitError, TooLittleData) as exc:
+    except (DataQualityError, HoldoutError, registry.RegistryError, RiskLimitError, TooLittleData, ExploreError) as exc:
         # kein Backtest auf untauglichen oder gesperrten Daten, kein Statuswechsel gegen die Regeln des Registers
         print(f"ABGELEHNT: {exc}", file=sys.stderr)
         return 4

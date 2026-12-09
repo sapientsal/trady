@@ -15,6 +15,7 @@ from typing import Callable
 from trady.core.config import Config
 from trady.core.costs import CostModel
 from trady.core.db import audit, kv_get, kv_set
+from trady.core.models import timeframe_ms
 from trady.core.notify import Notifier
 from trady.intelligence.dataset import DataQualityError, HoldoutError, HoldoutGuard, allowed_gap_bars, load_dataset
 from trady.intelligence.store import CandleStore
@@ -46,6 +47,7 @@ class ResearchJobs:
                 audit(conn, "research_no_dataset", {"timeframe": timeframe, "error": str(exc)}, actor="research")
                 return None
 
+        self._dataset_for = dataset_for
         grids = {name: [dict(zip(g, combo)) for combo in product(*g.values())] for name, g in cfg.require("learning.grids").items()}
         self.stage2 = Stage2Jobs(conn, self.store, exchange, markets, self.costs, dataset_for=dataset_for,
                                  timeframes=dict(cfg.require("paper.strategies")), grids=grids, clock=clock,
@@ -73,6 +75,38 @@ class ResearchJobs:
             kv_set(self.conn, "research:compare_day", day)
             self.stage2._safe("abgleich paper gegen backtest", self.compare)
         self.stage2.tick()
+        # Nachrang: die Research-Funktion kommt zuletzt und hoechstens einmal am Tag
+        if kv_get(self.conn, "research:explore_day") != day:
+            kv_set(self.conn, "research:explore_day", day)
+            self.stage2._safe("research-funktion", lambda: self.explore(now))
+
+    def explore(self, now: int) -> list:
+        """Einfache Research-Funktion (Bauplan K): wenige neue Varianten aus vorhandenen Bausteinen, nur auf
+        Entwicklungsdaten. Ergebnis sind Versionen im Status Research; freigeben kann nur der Nutzer."""
+        from trady.research import explore as ex
+
+        cfg, area = self.cfg, self.cfg.require("research.area")
+        per_day = int(cfg.require("research.variants_per_day"))
+        timeframe = "1d" if area == "swing" else "15m"
+        if cfg.require("venue.quotes")[area] != cfg.require("paper.quote"):
+            # der Prozess laedt nur die Maerkte des Paper-Betriebs; ein anderer Bereich laeuft von Hand (trady research)
+            audit(self.conn, "research_explore_skipped", {"area": area, "grund": "anderer Markt als der Paper-Betrieb"},
+                  actor="research")
+            return []
+        dataset = self._dataset_for(timeframe)
+        if per_day <= 0 or dataset is None:
+            return []
+        bars = DAY_MS // timeframe_ms(timeframe)
+        out = ex.explore(self.conn, dataset, self.costs, dict(cfg.require("research.blocks")),
+                         train_bars=int(cfg.require("research.train_days")) * bars,
+                         test_bars=int(cfg.require("research.test_days")) * bars, addons=list(cfg.require("research.addons")),
+                         area=area, max_new=per_day, max_per_month=int(cfg.require("research.max_variants_per_month")),
+                         initial_capital=cfg.require("backtest.initial_capital_eur"),
+                         min_trades=cfg.require(f"backtest.min_trades_{area}"), ctx=RunContext.from_config(cfg), now=now)
+        for o in out:
+            if o.promising:
+                self.notifier.send("info", f"Research: {o.render()}. Naechster Schritt: trady validate {o.version_id}")
+        return out
 
     def run_forever(self, interval: float = 600.0, sleep: Callable[[float], None] = time.sleep) -> None:
         while True:

@@ -127,3 +127,38 @@ def test_research_function_has_no_way_to_the_untouched_dataset(conn, data):
     with pytest.raises(ex.ExploreError, match="nur auf den Entwicklungsdaten"):
         run(conn, exam, max_new=1)
     assert ex.used_this_month(conn, NOW) == 0
+
+
+# --- Befehlszeile und Research-Prozess ------------------------------------------------
+
+def test_research_command_and_process(conn, capsys, monkeypatch):
+    """``trady research`` rechnet neue Varianten und zeigt den Monatsstand; der Research-Prozess rechnet hoechstens
+    einmal am Tag, zuletzt, und sendet dabei keine Order."""
+    from trady.apps import cli
+    from trady.core.config import load_config
+    from trady.research.jobs import ResearchJobs
+
+    monkeypatch.setenv("TRADY_ENV", "dev")
+    assert cli.main(["--synthetic", "download", "--timeframes", "1d", "--quotes", "EUR", "--years", "5"]) == 0
+    capsys.readouterr()
+    assert cli.main(["--synthetic", "research", "--max", "2"]) == 0
+    out = capsys.readouterr().out
+    assert out.count("-> Version") == 2 and "2 von 20 Varianten" in out
+    assert cli.main(["--synthetic", "research", "--max", "0"]) == 0
+    assert "2 von 20 Varianten" in capsys.readouterr().out
+    assert cli.main(["versions"]) == 0
+    assert capsys.readouterr().out.count("research") >= 2
+
+    clock = {"t": 1_900_000_000.0}
+    jobs = ResearchJobs(conn, load_config(), "synthetic", clock=lambda: clock["t"])
+    jobs.compare = lambda: []
+    month_before = ex.used_this_month(conn, int(clock["t"] * 1000))
+    jobs.tick()
+    jobs.tick()                                                           # derselbe Tag: nicht noch einmal
+    assert ex.used_this_month(conn, int(clock["t"] * 1000)) == month_before + 1
+    clock["t"] += 86_400
+    jobs.tick()
+    assert conn.execute("SELECT COUNT(*) FROM audit_log WHERE event = ?", (ex.EVENT,)).fetchone()[0] == 4
+    assert conn.execute("SELECT COUNT(*) FROM orders").fetchone()[0] == 0
+    assert conn.execute("SELECT COUNT(*) FROM audit_log WHERE event = 'stage2_error'").fetchone()[0] == 0
+    assert conn.execute("SELECT COUNT(*) FROM holdout_usage").fetchone()[0] == 0     # unberuehrter Datensatz bleibt unberuehrt

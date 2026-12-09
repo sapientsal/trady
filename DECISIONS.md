@@ -331,3 +331,21 @@ Ab hier gilt die V1.1-Ergänzung des Bauplans. Frühere Entscheidungen, die ihr 
 - Day-Trading-Versionen auf USDC wurden mit 180 Tagen Training und 60 Tagen Test geprüft, weil 1,4 Jahre Historie
   für 730 und 180 Tage nicht reichen. Die Fensterlängen stehen in den Bedingungen jedes Prüflaufs.
 - Ergebnisse: `docs/PHASE2-ERGEBNISSE.md`. Keine Start-Strategie besteht das Prüfprogramm.
+
+## 226. Funde der Prüfung Phase 2 und einfache Research-Funktion (09.12.2026)
+
+- **P2-F01:** „Gleiche Exposition“ in Punkt 6 ist der durchschnittlich investierte Anteil des Kapitals
+  (`BacktestResult.invested_share`), nicht der Anteil der Kerzen mit Position. Das neue Feld geht nicht in die
+  Ergebnis-Prüfsumme ein, damit gespeicherte Läufe wiederholbar bleiben (es folgt aus Kapitalkurve und Ausführungen).
+- **P2-F02:** Approved aus Challenger nur mit bestandenem Prüfprogramm, DSR auf der strengeren Schwelle und vom
+  Nutzer bestätigten Auflagen (`trady status-set … --confirm-conditions`).
+- **P2-F03:** Für Punkt 10 zählen auch frühere Berichte des Sprachmodells zur Version mit offenem Einwand.
+- **P2-F04:** Ein verbrauchter Versuch ohne Ergebnis wird als nicht bestanden nachgetragen.
+- **P2-F05:** Das Prüfprogramm misst nur den Parametersatz der Version. Ein Raster gehört in `trady walkforward`.
+- **P2-F06:** Prüfprogramm und Abschlussprüfung lehnen ab, wenn die Code-Prüfsumme nicht mehr zur Version passt.
+- **Einfache Research-Funktion (Bauplan K):** `research/explore.py`, Befehl `trady research`, im Research-Prozess
+  höchstens einmal am Tag und zuletzt. Bausteine: angemeldete Strategien mit Steckbrief, Parameterwerte aus
+  `[research.blocks]`, Zusatz Volatilitätsfilter. Die Monatsgrenze (20) wird vor dem Rechnen im unveränderbaren
+  Protokoll gebucht; ein Abbruch gibt sie nicht zurück. „ANSEHEN“ ist nur ein Hinweis (ungesehen und bei doppelten
+  Kosten positiv, kein Alarm, besser als die Messlatte), keine Freigabe. Im Prozess läuft nur der Bereich Swing;
+  Day Trading von Hand, weil der Prozess nur die Märkte des Paper-Betriebs lädt.
