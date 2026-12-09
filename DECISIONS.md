@@ -471,3 +471,19 @@ wo B nichts Genaueres sagt:
   alarmiert, am Ende Verweis auf `docs/NOTFALL.md`.
 - Das eigene Programm (`trady killswitch`) wird mit der Verdrahtung des Order-Wegs gebaut, weil es dieselbe
   Börsenanbindung wie der Handelsprozess braucht.
+
+## 235. Paper-Börse und Transaktionsbuch (Phase 3, Verdrahtung Teil 1)
+
+- `trading/exchange/paper_venue.py`: Im Paper-Betrieb ist die Börse eine simulierte Börse mit echten Kursen
+  (Bauplan A: „paper = echte Daten, simulierte Ausführung"). Sie hat dieselbe Schnittstelle wie die echte Börse und
+  rechnet mit den Ausführungsregeln aus `core.costs` wie der Backtest (Market zum Kurs plus halber Spread und
+  Slippage, Limit erst durch das Limit, Stop zum Stop-Kurs oder zur schlechteren Eröffnung). Stops und Limits
+  prüft sie je abgeschlossener Kerze, Stops vor Limits. Ihr ganzer Zustand steht nach jeder Änderung in
+  `sim_venue_state` (Migration 0009), damit sie einen Neustart des Handelsprozesses übersteht wie eine echte Börse.
+- `trading/ledger.py`: Transaktionsbuch aus bestätigten Ausführungen, einmal je Ausführungs-ID, Zuordnung nach
+  Anschaffungsreihenfolge mit Haltedauer. Anschaffungskosten eines Teils = Anteil am Kaufwert plus Kaufgebühr,
+  Erlös = Anteil am Verkaufswert minus Verkaufsgebühr, beides in Euro. Ohne Euro-Kurs (USDC) kein Eintrag, sondern
+  Fehler. Ein Verkauf ohne passenden Kauf im Buch wird protokolliert und gemeldet, nicht versteckt. `dev` führt kein
+  Buch. Der CSV-Export folgt vor Phase 5 (Bauplan I).
+- Migration 0009 ergänzt `osm_orders` um erwarteten Kurs und geplanten Stop und `trades` um Verweis auf Order und
+  Ausführungs-ID.

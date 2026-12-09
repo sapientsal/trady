@@ -68,6 +68,8 @@ class OrderSpec:
     limit_price: Decimal | None = None
     trigger_price: Decimal | None = None
     decision_id: int | None = None
+    expected_price: Decimal | None = None      # Kurs bei der Entscheidung (Drift-Ueberwachung)
+    stop_price: Decimal | None = None          # geplanter Stop eines Einstiegs
 
 
 class StopFlags:
@@ -144,11 +146,12 @@ class OrderStateManager:
         now = self.clock()
         row = self.conn.execute(
             "INSERT INTO osm_orders (account_id, mode, client_order_id, strategy, market, side, order_type, purpose, qty,"
-            " amount_quote, limit_price, trigger_price, state, decision_id, created_ts, updated_ts)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'created', ?, ?, ?) ON CONFLICT (client_order_id) DO NOTHING"
+            " amount_quote, limit_price, trigger_price, state, decision_id, created_ts, updated_ts, expected_price, stop_price)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'created', ?, ?, ?, ?, ?) ON CONFLICT (client_order_id) DO NOTHING"
             " RETURNING id",
             (self.account_id, self.mode, cid, spec.strategy, spec.market, spec.side.value, spec.order_type, spec.purpose,
-             spec.qty, spec.amount_quote, spec.limit_price, spec.trigger_price, spec.decision_id, now, now)).fetchone()
+             spec.qty, spec.amount_quote, spec.limit_price, spec.trigger_price, spec.decision_id, now, now,
+             spec.expected_price, spec.stop_price)).fetchone()
         if row is None:                                       # derselbe Anlass: schon gespeichert
             self.conn.commit()
             return int(self.conn.execute("SELECT id FROM osm_orders WHERE client_order_id = ?", (cid,)).fetchone()[0])
