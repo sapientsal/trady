@@ -37,6 +37,7 @@ from trady.intelligence.holdout import HoldoutError, HoldoutGuard
 from trady.intelligence.store import CandleStore
 from trady.research import critic as critic_mod
 from trady.research import registry, stats
+from trady.research import runs as runs_mod
 from trady.research.controls import run_engine_controls
 from trady.research.engine import Fx, run_backtest
 from trady.research.metrics import compute_metrics
@@ -202,7 +203,8 @@ def run_gates(
 
     ``research``: Entwicklungsdaten mit langer Historie. ``venue``: Daten des Handelsmarktes, wenn das ein anderer
     Markt ist als ``research`` (z. B. USDC statt Euro). Ohne Angabe muss ``research`` selbst der Handelsmarkt sein.
-    ``grid``: Parametersaetze fuer den Walk-Forward. Ohne Angabe gilt nur der Parametersatz der Version.
+    ``grid``: nur noch zur Abwehr: gemessen wird immer genau der Parametersatz der Version, ein anderes Raster wird
+    abgelehnt.
     """
     current = registry.status(conn, version.id)
     if current == registry.RETIRED:
@@ -214,7 +216,11 @@ def run_gates(
     cls, params, wrap, order_type = _parts(version)
     if order_type != "market":
         params = {**params, "order_type": order_type}
-    grid = [dict(g) for g in grid] if grid else [dict(params)]
+    if grid and [dict(g) for g in grid] != [dict(params)]:
+        raise registry.RegistryError(
+            "Das Pruefprogramm misst genau den Parametersatz der Version. Ein Raster dient nur dazu, vorher eine Version "
+            "auszuwaehlen (trady walkforward -g ..., dann trady register).")
+    grid = [dict(params)]
 
     def make(p: dict[str, Any] | None = None) -> Strategy:
         strategy = cls(list(version.markets), **(params if p is None else p))
@@ -223,6 +229,7 @@ def run_gates(
     probe = make()
     if probe.variant_key != version.variant_key:
         raise registry.RegistryError("Die Version laesst sich nicht mehr so bauen, wie sie angemeldet wurde")
+    _same_code(probe, version)
     step = timeframe_ms(version.timeframe)
     area = version.area
     criteria: list[Criterion] = []
@@ -301,11 +308,13 @@ def run_gates(
     bench = run_benchmarks(research.slice(None, oos_end), list(version.markets), costs, initial_capital=initial_capital,
                            fx=fx, eval_start=oos_start)[MIX]
     s_days, b_days = _align(days, stats.daily_returns(bench))
-    exp = stats.exposure_benchmark(s_days, b_days, wf.metrics.exposure, similar_risk=cfg.similar_risk,
+    # gleiche DURCHSCHNITTLICHE Exposition: mittlerer investierter Anteil, nicht der Anteil der Zeit im Markt
+    exp = stats.exposure_benchmark(s_days, b_days, wf.metrics.invested_share, similar_risk=cfg.similar_risk,
                                    similar_return=cfg.similar_return, clearly_lower=cfg.clearly_lower_drawdown)
     passed6, detail6, values6 = exp.passed, (
         f"Strategie {exp.strategy_return:.1%} bei max Drawdown {exp.strategy_drawdown:.1%}; Kaufen und Halten mit "
-        f"{exp.exposure:.0%} Exposition {exp.benchmark_return:.1%} bei {exp.benchmark_drawdown:.1%}"), exp.to_dict()
+        f"{exp.exposure:.0%} Exposition {exp.benchmark_return:.1%} bei {exp.benchmark_drawdown:.1%} "
+        f"(im Markt an {wf.metrics.exposure:.0%} der Kerzen)"), {**exp.to_dict(), "time_in_market": wf.metrics.exposure}
     if version.kind == "filter":
         # Ein Filter ist ein eigener Eintrag und muss gegen "Filter aus" bestehen
         off = walk_forward(None, cls, list(version.markets), research, costs, grid=grid, train_bars=train_bars,
@@ -393,7 +402,7 @@ def run_gates(
     # 10) Critic
     summary = _summary(version, wf, full, criteria, groups, costs)
     reports = critic_mod.review(conn, version.id, summary, llm or NoKeyLLM())
-    ok10, why10 = critic_mod.verdict(conn, [r.report_id for r in reports])
+    ok10, why10 = critic_mod.verdict(conn, [r.report_id for r in reports], version_id=version.id)
     criteria.append(Criterion(10, ok10, why10, {"reports": [r.report_id for r in reports]}))
 
     report = GateReport(version, criteria, research_run_id=wf.run_id, venue_run_id=venue_run_id)
@@ -508,10 +517,14 @@ def run_exam(
     ``exchange`` und ``markets``: der Handelsmarkt, wenn die Version auf anderen Daten entwickelt wurde
     (gleiche Coins, z. B. USDC statt Euro).
     """
+    if settle_lost_exam(conn, version, guard):
+        raise registry.RegistryError(f"Der Versuch von {version.label} ist verbraucht, ein frueherer Lauf brach nach dem "
+                                     "Verbrauch ab. Das zaehlt als nicht bestanden: Retired.")
+    if registry.exam_of(conn, version.exam_key) is not None:
+        raise registry.RegistryError(f"{version.label} hat ihre Abschlusspruefung schon abgelegt, der Versuch ist "
+                                     "verbraucht. Das geht je Version genau einmal.")
     if registry.status(conn, version.id) == registry.RETIRED:
         raise registry.RegistryError(f"{version.label} ist Retired")
-    if registry.exam_of(conn, version.exam_key) is not None:
-        raise registry.RegistryError(f"{version.label} hat ihre Abschlusspruefung schon abgelegt. Das geht je Version genau einmal.")
     ok, failed = criteria_passed(conn, version.id, range(1, 9))
     if not ok:
         raise registry.RegistryError("Die Abschlusspruefung gibt es erst, wenn die Punkte 1 bis 8 erfuellt sind. "
@@ -529,13 +542,16 @@ def run_exam(
     alpha = cfg.exam_alpha / divisor
     key = exam_name(version)
     common = dict(set_id=holdout.id, divisor=divisor, alpha=alpha)
+    own = cls(list(version.markets), **params)
+    _same_code(wrap(own) if wrap else own, version)
     try:
         ev = final_exam(conn, store, guard, exchange or version.exchange, cls, markets, params, version.timeframe, costs,
                         fx_market=fx_market, fx_fee=fx_fee, max_gap_bars=max_gap_bars, exam_name=key, wrap=wrap,
                         initial_capital=initial_capital, ctx=ctx)
     except HoldoutError:
         raise                               # abgelehnt: nichts verbraucht, steht im Zugriffsprotokoll
-    except Exception as exc:
+    except BaseException as exc:
+        # auch Strg+C und Prozessende: ist der Versuch verbraucht, wird das Ergebnis "nicht bestanden" festgehalten
         if guard.used_by(key):
             registry.record_exam(conn, version, run_id=None, lower_bound=None, net_return=None, passed=False,
                                  detail={"fehler": f"{type(exc).__name__}: {exc}"}, **common)
@@ -554,7 +570,29 @@ def run_exam(
     return ev, {"passed": passed, "lower_bound": lower, "alpha": alpha, "divisor": divisor}
 
 
+def _same_code(strategy: Strategy, version: registry.Version) -> None:
+    """Eine Version ist Code-Stand + Parametersatz + Datenversion (Bauplan D). Hat sich der Code der Strategie seit
+    der Anmeldung geaendert, wird nichts mehr unter dieser Version gerechnet."""
+    now = runs_mod.strategy_version(strategy)
+    if now != version.code_version:
+        raise registry.RegistryError(
+            f"Der Code von {version.label} hat sich seit der Anmeldung geaendert (damals {version.code_version[:12]}, "
+            f"jetzt {now[:12]}). Geaenderter Code ist eine neue Version: neu rechnen und anmelden.")
+
+
+def settle_lost_exam(conn: Connection, version: registry.Version, guard: HoldoutGuard) -> bool:
+    """Verbrauchter Versuch ohne Ergebnis (Abbruch nach dem Verbrauch): als nicht bestanden nachtragen. Die Daten
+    koennen gesehen worden sein, also Retired. Gibt True zurueck, wenn nachgetragen wurde."""
+    if registry.exam_of(conn, version.exam_key) is not None or not guard.used_by(exam_name(version)):
+        return False
+    registry.record_exam(conn, version, run_id=None, set_id=guard.used_set(exam_name(version)), divisor=1, alpha=0.0, lower_bound=None,
+                         net_return=None, passed=False,
+                         detail={"fehler": "Versuch verbraucht, aber kein Ergebnis gespeichert (Abbruch nach dem Verbrauch)"})
+    return True
+
+
 def _exam_criterion(conn: Connection, version: registry.Version, guard: HoldoutGuard, cfg: GateConfig) -> Criterion:
+    settle_lost_exam(conn, version, guard)
     exam = registry.exam_of(conn, version.exam_key)
     holdout = guard.current()
     if exam is not None:
@@ -584,7 +622,7 @@ def refresh_gates(conn: Connection, version: registry.Version, guard: HoldoutGua
     criteria = [old[n] for n in range(1, 9)]
     criteria.append(_exam_criterion(conn, version, guard, cfg))
     reports = list(old[10].values.get("reports", []))
-    ok10, why10 = critic_mod.verdict(conn, reports) if reports else (False, "kein Critic-Bericht")
+    ok10, why10 = critic_mod.verdict(conn, reports, version_id=version.id) if reports else (False, "kein Critic-Bericht")
     criteria.append(Criterion(10, ok10, why10, {"reports": reports}))
     report = GateReport(version, criteria, research_run_id=head[0], venue_run_id=head[1])
     summary = json.loads(head[3])

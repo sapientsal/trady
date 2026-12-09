@@ -35,6 +35,7 @@ class Metrics:
     expectancy: float | None = None   # Erwartungswert je Trade, Quote-Waehrung
     avg_win: float | None = None
     avg_loss: float | None = None
+    invested_share: float = 0.0       # durchschnittlich investierter Anteil des Kapitals
 
     def to_dict(self) -> dict:
         out = asdict(self)
@@ -98,6 +99,7 @@ def compute_metrics(res: BacktestResult, phases: dict[int, str] | None = None) -
         n_trades=len(res.trades), open_trades=len(res.open_positions),
         missed_limits=res.missed_limits, limit_fallbacks=res.limit_fallbacks, fees=res.fees,
         exposure=sum(res.invested) / len(res.invested) if res.invested else 0.0,
+        invested_share=float(sum(res.invested_share) / len(res.invested_share)) if res.invested_share else 0.0,
         years=years, curve_r2=curve_r2(values), by_phase=by_phase,
         sortino=sortino(returns, bars_per_year), calmar=annual / max_dd if max_dd > 1e-12 else 0.0,
         **trade_stats(res.trades),

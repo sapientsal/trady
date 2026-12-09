@@ -88,6 +88,8 @@ class BacktestResult:
     equity_quote: list[tuple[int, Decimal]] = field(default_factory=list)   # dasselbe in der Quote-Waehrung
     initial_quote: Decimal = ZERO              # Startkapital in der Quote-Waehrung (zum Kurs des ersten Messbalkens)
     invested: list[bool] = field(default_factory=list)
+    # je Messbalken: Wert der Positionen / Kapital (durchschnittliche Exposition, Bauplan F6)
+    invested_share: list[Decimal] = field(default_factory=list)
     fills: list[Fill] = field(default_factory=list)
     trades: list[RoundTrip] = field(default_factory=list)
     signals: list[tuple[int, Signal]] = field(default_factory=list)
@@ -289,6 +291,7 @@ def run_backtest(
             res.equity.append((close_time, equity_quote * fx.rate_at(close_time) * keep))
             res.equity_quote.append((close_time, equity_quote))
             res.invested.append(position_value > DUST)
+            res.invested_share.append(position_value / equity_quote if equity_quote > 0 else ZERO)
 
         # 3) Strategie sieht die eben geschlossene Kerze und nichts sonst
         signals = strategy.handle_bar(ts, dict(bars))

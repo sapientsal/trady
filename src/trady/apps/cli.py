@@ -308,13 +308,9 @@ def cmd_validate(args, cfg: Config) -> int:
                              **({"start": _day(args.venue_start)} if args.venue_start else {}))
         venue_costs = CostModel.from_config(cfg, venue_quote)
         venue_fx = _fx(cfg, store, venue_exchange, venue_quote, v.timeframe, venue.end, venue.start)
-    options: dict[str, list[Any]] = {}
-    for item in args.grid:
-        key, _, raw = item.partition("=")
-        options[key] = [_parse_params([f"{key}={x}"])[key] for x in raw.split(",")]
     per_day = 86_400_000 // timeframe_ms(v.timeframe)
     report = run_gates(conn, v, data, CostModel.from_config(cfg, quote), train_bars=args.train_days * per_day,
-                       test_bars=args.test_days * per_day, grid=expand_grid(options) if options else None, fx=fx,
+                       test_bars=args.test_days * per_day, fx=fx,
                        venue=venue, venue_costs=venue_costs, venue_fx=venue_fx, guard=guard,
                        ctx=RunContext.from_config(cfg), llm=_critic_llm(conn, cfg), cfg=GateConfig.from_config(cfg),
                        initial_capital=cfg.require("backtest.initial_capital_eur"))
@@ -356,7 +352,8 @@ def cmd_final_exam(args, cfg: Config) -> int:
 
 def cmd_status_set(args, cfg: Config) -> int:
     conn = db.connect()
-    registry.set_status(conn, args.version, args.status, args.reason, actor=args.actor, approved_by=args.approved_by)
+    registry.set_status(conn, args.version, args.status, args.reason, actor=args.actor, approved_by=args.approved_by,
+                        conditions_confirmed=args.confirm_conditions)
     print(f"Version {args.version}: Status {registry.status(conn, args.version)}")
     return 0
 
@@ -365,7 +362,12 @@ def cmd_critic(args, cfg: Config) -> int:
     conn = db.connect()
     if args.close is not None:
         report_id, objection = args.close
-        critic.close_objection(conn, report_id, objection, actor=args.actor, reason=args.reason or "")
+        if not (args.reason or "").strip():
+            raise registry.RegistryError("Einen Einwand schliessen braucht einen Grund (--reason)")
+        try:
+            critic.close_objection(conn, report_id, objection, actor=args.actor, reason=args.reason)
+        except ValueError as exc:
+            raise registry.RegistryError(str(exc)) from exc
         print(f"Einwand {report_id}/{objection} geschlossen.")
         return 0
     rows = conn.execute("SELECT id, source, available, model FROM critic_reports WHERE version_id = ? ORDER BY id DESC LIMIT 2",
@@ -837,7 +839,6 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("version", type=int)
     p.add_argument("--start", metavar="JJJJ-MM-TT", help="Entwicklungsdaten erst ab diesem Tag (UTC)")
     p.add_argument("--venue-start", metavar="JJJJ-MM-TT", help="Daten des Handelsmarktes erst ab diesem Tag (UTC)")
-    p.add_argument("-g", "--grid", action="append", default=[], metavar="name=w1,w2")
     p.add_argument("--train-days", type=int, default=730)
     p.add_argument("--test-days", type=int, default=180)
     p.add_argument("--refresh", action="store_true",
@@ -855,6 +856,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--reason", required=True)
     p.add_argument("--actor", default="system")
     p.add_argument("--approved-by")
+    p.add_argument("--confirm-conditions", action="store_true",
+                   help="der Nutzer bestaetigt, dass die Auflagen des Pruefprogramms erfuellt sind (nur fuer approved)")
     p.set_defaults(func=cmd_status_set)
 
     p = sub.add_parser("critic", help="Critic-Berichte einer Version; Einwand schliessen nur mit --actor admin")

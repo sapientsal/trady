@@ -139,6 +139,7 @@ def _chain(parts: list[BacktestResult], template: BacktestResult, capital: float
         out.equity += part.equity
         out.equity_quote += part.equity_quote
         out.invested += part.invested
+        out.invested_share += part.invested_share
         out.fills += part.fills
         out.trades += part.trades
         out.signals += part.signals

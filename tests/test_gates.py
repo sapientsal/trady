@@ -180,9 +180,20 @@ def _force(conn, version_id, to, frm):
     conn.commit()
 
 
-def test_approved_and_champion_only_with_user_approval_and_suspension_never_promotes(conn, clean_git):
+def test_approved_and_champion_only_with_user_approval_and_suspension_never_promotes(conn, clean_git, monkeypatch):
     guard, store, data, v = setup(conn)
     _force(conn, v.id, "challenger", "research")
+    # ohne bestandenes Pruefprogramm gibt es kein Approved, auch nicht mit Freigabe des Nutzers
+    with pytest.raises(RegistryError, match="Pruefprogramm ist nicht bestanden"):
+        registry.set_status(conn, v.id, "approved", "x", actor="admin", approved_by="Salem")
+    # Auflagen des Pruefprogramms muss der Nutzer ausdruecklich bestaetigen; sie stehen dann im Grund
+    monkeypatch.setattr(registry, "approval_requirements", lambda c, i: ([], ["Punkt 9: 12 Wochen Paper Trading"]))
+    with pytest.raises(RegistryError, match="12 Wochen Paper Trading"):
+        registry.set_status(conn, v.id, "approved", "x", actor="admin", approved_by="Salem")
+    monkeypatch.setattr(registry, "approval_requirements", lambda c, i: (["die Deflated Sharpe Ratio erreicht die Schwelle"], []))
+    with pytest.raises(RegistryError, match="Deflated Sharpe Ratio"):
+        registry.set_status(conn, v.id, "approved", "x", actor="admin", approved_by="Salem", conditions_confirmed=True)
+    monkeypatch.setattr(registry, "approval_requirements", lambda c, i: ([], []))
     with pytest.raises(RegistryError, match="Freigabe des Nutzers"):
         registry.set_status(conn, v.id, "approved", "laeuft gut")                       # System darf nicht
     with pytest.raises(RegistryError, match="Freigabe des Nutzers"):

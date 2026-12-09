@@ -184,6 +184,11 @@ class HoldoutGuard:
         return self.conn.execute("SELECT 1 FROM holdout_usage WHERE strategy = ?",
                                  (self.base_name(strategy),)).fetchone() is not None
 
+    def used_set(self, strategy: str) -> int | None:
+        """Datensatz (Generation), auf dem die Strategie ihren Versuch verbraucht hat; None: nicht verbraucht."""
+        row = self.conn.execute("SELECT set_id FROM holdout_usage WHERE strategy = ?", (self.base_name(strategy),)).fetchone()
+        return None if row is None else int(row[0])
+
     # -- Zugriff --------------------------------------------------------------
 
     def _deny(self, purpose: str, detail: str, reason: str, set_id: int | None = None) -> HoldoutError:

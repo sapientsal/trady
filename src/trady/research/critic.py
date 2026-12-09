@@ -163,8 +163,18 @@ def close_objection(conn: Connection, report_id: int, objection: int, *, actor: 
     audit(conn, "critic_objection_closed", {"report": report_id, "objection": objection, "reason": reason.strip()}, actor=actor)
 
 
-def verdict(conn: Connection, report_ids: list[int]) -> tuple[bool, str]:
-    """(ohne offenen Einwand?, Begruendung) ueber die Berichte eines Pruefprogramms."""
+def verdict(conn: Connection, report_ids: list[int], *, version_id: int | None = None) -> tuple[bool, str]:
+    """(ohne offenen Einwand?, Begruendung) ueber die Berichte eines Pruefprogramms.
+
+    Mit ``version_id`` zaehlen zusaetzlich alle frueheren Berichte des Sprachmodells zu dieser Version, in denen
+    noch ein Einwand offen ist: ein Einwand verschwindet nicht dadurch, dass das Pruefprogramm noch einmal laeuft.
+    Schliessen kann ihn nur der Nutzer. (Die festen Regeln liefern bei gleichen Zahlen dieselben Einwaende neu.)
+    """
+    report_ids = list(report_ids)
+    if version_id is not None:
+        earlier = conn.execute("SELECT id FROM critic_reports WHERE version_id = ? AND source = 'llm' AND available"
+                               " ORDER BY id", (version_id,)).fetchall()
+        report_ids = sorted({int(r[0]) for r in earlier if open_objections(conn, int(r[0]))} - set(report_ids)) + report_ids
     reasons = []
     for report_id in report_ids:
         source, available = conn.execute("SELECT source, available FROM critic_reports WHERE id = ?", (report_id,)).fetchone()

@@ -185,13 +185,36 @@ def latest_gate_run(conn: Connection, version_id: int) -> tuple[int, bool] | Non
     return None if row is None else (int(row[0]), bool(row[1]))
 
 
+def approval_requirements(conn: Connection, version_id: int) -> tuple[list[str], list[str]]:
+    """(Hindernisse, Auflagen) fuer ``approved`` aus dem letzten Freigabe-Pruefprogramm.
+
+    Hindernis: Pruefprogramm fehlt oder nicht bestanden, Deflated Sharpe Ratio unter der Schwelle fuer Approved
+    (Bauplan F4). Auflagen: was das Pruefprogramm nur unter Bedingungen als erfuellt gewertet hat (z. B. 12 Wochen
+    Paper statt Abschlusspruefung). Auflagen muss der Nutzer ausdruecklich als erfuellt bestaetigen.
+    """
+    gate = latest_gate_run(conn, version_id)
+    if gate is None or not gate[1]:
+        return ["das letzte Freigabe-Pruefprogramm ist nicht bestanden oder nicht gelaufen"], []
+    rows = conn.execute("SELECT criterion, condition, values_json FROM gate_results WHERE gate_run_id = ? ORDER BY criterion",
+                        (gate[0],)).fetchall()
+    blockers, conditions = [], []
+    for criterion, condition, values in rows:
+        if int(criterion) == 4 and json.loads(values).get("approved_level") is not True:
+            blockers.append("die Deflated Sharpe Ratio erreicht die Schwelle fuer Approved nicht")
+        if condition:
+            conditions.append(f"Punkt {criterion}: {condition}")
+    return blockers, conditions
+
+
 def set_status(conn: Connection, version_id: int, to: str, reason: str, *, actor: str = "system",
-               approved_by: str | None = None) -> None:
+               approved_by: str | None = None, conditions_confirmed: bool = False) -> None:
     """Setzt einen neuen Status. Jeder Wechsel steht mit Grund im Register.
 
     * Wer wechseln darf: das System (fester Code) oder der Nutzer (Rolle ``admin``). Sonst niemand.
     * ``challenger`` aus ``validation`` nur, wenn das letzte Freigabe-Pruefprogramm dieser Version bestanden ist.
     * ``approved`` und ``champion`` nur durch den Nutzer und mit dessen Freigabe.
+    * ``approved`` aus ``challenger`` nur, wenn das letzte Pruefprogramm bestanden ist, die Deflated Sharpe Ratio die
+      strengere Schwelle erreicht und der Nutzer offene Auflagen ausdruecklich bestaetigt (``conditions_confirmed``).
     * Aus ``suspended`` zurueck hoechstens in den Status vor der Sperre.
     * ``retired`` ist endgueltig.
     """
@@ -214,6 +237,15 @@ def set_status(conn: Connection, version_id: int, to: str, reason: str, *, actor
         if gate is None or not gate[1]:
             raise RegistryError("Challenger wird eine Version nur, wenn ALLE zehn Freigabekriterien erfuellt sind "
                                 "(letztes Pruefprogramm nicht bestanden oder nicht gelaufen)")
+    if to == APPROVED and current == CHALLENGER:
+        blockers, conditions = approval_requirements(conn, version_id)
+        if blockers:
+            raise RegistryError("Approved ist nicht moeglich: " + "; ".join(blockers))
+        if conditions and not conditions_confirmed:
+            raise RegistryError("Approved braucht die ausdrueckliche Bestaetigung des Nutzers, dass diese Auflagen "
+                                "erfuellt sind: " + " | ".join(conditions))
+        if conditions:
+            reason = f"{reason.strip()} [Auflagen als erfuellt bestaetigt: {' | '.join(conditions)}]"
     if current == SUSPENDED:
         before = conn.execute("SELECT from_status FROM strategy_status_log WHERE version_id = ? AND to_status = ?"
                               " ORDER BY id DESC LIMIT 1", (version_id, SUSPENDED)).fetchone()[0]
