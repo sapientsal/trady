@@ -53,6 +53,13 @@ Ergänzung ab Phase 1 (Vorgabe vom 09.12.2026):
 | 19 | Phase 1, P1-F18 | Die Reserve des Anfragelimits greift nicht, wenn der Rücksetz-Zeitpunkt aus Sicht der eigenen Uhr schon vorbei ist (falsch gehende Uhr) | Phase 4 |
 | 20 | Phase 1, P1-F19 | Kleinigkeiten: Risikokonfiguration im Lauf kommt aus der Datei statt aus der Datenbank (reine Beschriftung, der Backtest nutzt keine Risikogrenzen); die Abschlussprüfung lässt sich ohne Rückfrage auf einem Nicht-Handelsmarkt verbrauchen; `--start` nimmt nur ein Datum; `months_before` kann bis zu 4 Tage mehr als 6 Monate ergeben | Phase 2 (Register) |
 | 21 | Phase 1, P1-F11 | Die Woche Spread- und Tiefenmessung fehlt noch (braucht den Server). Bis dahin tragen Ergebnisse den Hinweis „Spread angenommen“ | Phase 4, sobald der Server läuft |
+| 22 | Nachprüfung Phase 1, N8 | Das Ende eines Nachfolge-Datensatzes hängt vom Markt des Aufrufs ab, der die Rotation auslöst | Phase 2 (Register) |
+| 23 | Nachprüfung Phase 1, N9 | Der Euro-Kurs wird nur in der Abschlussprüfung vorab geprüft. Im Backtest und Walk-Forward kommt bei einer Lücke ein Fehler mitten im Lauf (kein falsches Ergebnis, aber unschöne Meldung) | Phase 2 |
+| 24 | Nachprüfung Phase 1, N10 | Der Standardwert `max_gap_bars=3` steht noch in `load_dataset`, `final_exam` und `download_history`. Die Befehle übergeben den richtigen Wert | Phase 2 |
+| 25 | Nachprüfung Phase 1, N11 | `fetch_prices` nimmt Kurse mit Leerzeichen oder Unterstrich (`" 5 "`, `"1_000"`) an | Phase 3 (Order-Weg) |
+| 26 | Nachprüfung Phase 1, N12 | Ein Fehler nach dem Verbrauch der Abschlussprüfung kostet den Versuch, weil Verbrauch und Speichern des Ergebnisses nicht in einer Transaktion liegen | Phase 2 (Register) |
+| 27 | Nachprüfung Phase 1, N13 | Die Kontrolle „Handrechnung“ vergleicht nur das Endkapital; ein Euro-Kurs eine Kerze aus der Zukunft fiele dort nicht auf (der Zukunftstest prüft die Strategie, nicht den Kurs) | Phase 2 |
+| 28 | Nachprüfung Phase 1 | Die Korrekturen der Funde N1 bis N7 hat kein unabhängiger Prüfer mehr gesehen (zwei Runden sind die Grenze). Sie sind durch die Belegtests des Prüfers abgedeckt | Vollprüfung Ende Phase 3, oder früher auf Wunsch |
 
 ## Vermerk für Phase 4: Nachrichtenquellen und Quellenverwaltung (Vorgabe vom 09.12.2026)
 
