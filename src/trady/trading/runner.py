@@ -112,6 +112,9 @@ class LiveRunner:
             need = max(s.strategy.warmup for s in self.engine._slots(timeframe)) + self.warmup_extra
             end = (self._now_ms() // step) * step
             history: dict[str, list[Candle]] = {}
+            # Kerzen, die die Engine schon verarbeitet hat, dienen nur dem Aufwaermen
+            done = self.engine._last_processed(timeframe)
+            first = done + step if done >= 0 else end
             for market in markets:
                 start = end - need * step
                 cursor = start
@@ -122,12 +125,12 @@ class LiveRunner:
                         break
                     self.store.upsert(self.source.name, market, timeframe, batch)
                     cursor = batch[-1].ts + step
-                # Aufwaermen auf denselben Kerzen wie der Backtest: Pausen ohne Handel flach aufgefuellt
+                # Aufwaermen auf denselben Kerzen wie der Backtest: Pausen ohne Handel flach aufgefuellt. Das gilt auch
+                # fuer eine Pause, die beim Neustart noch laeuft: die Strategie hat diese flachen Kerzen vor dem Neustart
+                # gesehen und muss sie wieder sehen.
                 history[market], _ = fill_small_gaps(self.store.load(self.source.name, market, timeframe, start, end),
-                                                     timeframe, allowed_gap_bars(timeframe, self.max_no_trade_hours))
-            # Kerzen, die die Engine schon verarbeitet hat, dienen nur dem Aufwaermen
-            done = self.engine._last_processed(timeframe)
-            first = done + step if done >= 0 else end
+                                                     timeframe, allowed_gap_bars(timeframe, self.max_no_trade_hours),
+                                                     until=first)
             self.engine.warm_up(timeframe, {m: [c for c in cs if c.ts < first] for m, cs in history.items()})
         diffs = self.engine.reconcile()
         self._last_reconcile = self._clock()

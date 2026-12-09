@@ -157,7 +157,13 @@ def test_only_exam_and_rerun_get_a_grant(conn):
     with pytest.raises(HoldoutError, match="keinen Zugriff"):
         guard.grant("research", "neugierig")
     assert log(conn)[-1][:2] == ("research", False)
-    grant = guard.grant("rerun", "Lauf 7")
+    with pytest.raises(HoldoutError, match="gespeicherten Pruefungslauf"):      # Freigabe ohne Anlass gibt es nicht
+        guard.grant("rerun", "Lauf 7")
+    with pytest.raises(HoldoutError, match="gespeicherten Pruefungslauf"):
+        guard.grant("rerun", "Lauf 7", run_id=7)
+    with pytest.raises(HoldoutError, match="braucht die Strategie"):
+        guard.grant("exam", "ohne Strategie")
+    grant = guard.grant("exam", "Pruefung", strategy="sma_trend")
     assert CandleStore(conn).load("x", "BTC/EUR", "1d", grant=grant)[-1].ts == T0 + 399 * DAY
     # eine nachgemachte Freigabe (kein HoldoutGrant) zaehlt nicht
     with pytest.raises(HoldoutError):
@@ -211,7 +217,7 @@ def test_failed_quality_check_does_not_consume_the_exam(conn):
 def test_holdout_tables_are_append_only(conn):
     guard = HoldoutGuard(conn)
     guard.pin(T0 + 400 * DAY)
-    guard.grant("rerun", "x")
+    guard.grant("exam", "x", strategy="s")
     for table in ("holdout_sets", "holdout_access_log"):
         for sql in (f"UPDATE {table} SET account_id = 0", f"DELETE FROM {table}", f"TRUNCATE {table}"):
             with pytest.raises(psycopg.Error, match="unveraenderbar|cannot truncate a table referenced"):

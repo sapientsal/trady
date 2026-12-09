@@ -28,7 +28,7 @@ from trady.core.db import Connection, audit, now_ms
 from trady.core.strategies.base import NotRepeatable, Strategy, build_from_recipe
 from trady.intelligence.dataset import Dataset
 from trady.intelligence.frozen import freeze, source_level, thaw
-from trady.intelligence.holdout import HoldoutGrant, HoldoutGuard
+from trady.intelligence.holdout import HoldoutError, HoldoutGrant, HoldoutGuard, log_access
 from trady.research.engine import BacktestResult, run_backtest
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -138,7 +138,7 @@ def _fx_spec(conn: Connection, fx: Any, dataset: Dataset, level: str) -> dict[st
         return {"type": "const", "rate": format(fx.rate, "f")}
     if isinstance(fx, FxSeries):
         frozen = freeze(conn, fx.exchange or dataset.exchange, fx.market or "FX", fx.timeframe, fx.candles, level=level)
-        return {"type": "series", "dataset_id": frozen.id, "checksum": frozen.checksum}
+        return {"type": "series", "dataset_id": frozen.id, "checksum": frozen.checksum, "fee": format(fx.fee, "f")}
     return None
 
 
@@ -230,7 +230,9 @@ def _load_fx(conn: Connection, spec: dict[str, Any], timeframe: str, grant: Hold
     if spec["type"] == "const":
         return ConstantFx(spec["rate"])
     meta, candles = thaw(conn, spec["dataset_id"], grant=grant)
-    return FxSeries(candles, meta.timeframe, exchange=meta.exchange, market=meta.market)
+    # Laeufe von vor der Tauschgebuehr haben keinen Eintrag: sie liefen ohne Gebuehr und werden so wiederholt
+    fee = spec["fee"] if "fee" in spec else "0"
+    return FxSeries(candles, meta.timeframe, exchange=meta.exchange, market=meta.market, fee=fee)
 
 
 def rerun(conn: Connection, run_id: int, *, guard: HoldoutGuard | None = None, ctx: RunContext | None = None) -> RerunReport:
@@ -249,7 +251,13 @@ def rerun(conn: Connection, run_id: int, *, guard: HoldoutGuard | None = None, c
     if row[9] == "holdout":
         if guard is None:
             raise ValueError("Ein Lauf auf dem unberuehrten Datensatz laesst sich nur mit HoldoutGuard wiederholen (Zugriff wird protokolliert)")
-        grant = guard.grant("rerun", f"Wiederholung von Lauf {run_id}")
+        # Eine Wiederholung auf dem unberuehrten Datensatz darf nur bestaetigen, nie ein neues Ergebnis zeigen:
+        # geaenderter Strategie-Code waere eine zweite Pruefung einer nachgebesserten Strategie.
+        if strategy_version(build_from_recipe(spec["recipe"])) != row[10]:
+            log_access(conn, "rerun", False, f"Wiederholung von Lauf {run_id}: Strategie-Code geaendert")
+            raise HoldoutError(f"Lauf {run_id} lief auf dem unberuehrten Datensatz, und der Strategie-Code ist seither "
+                               "geaendert. Keine Wiederholung: das waere eine zweite Pruefung.")
+        grant = guard.grant("rerun", f"Wiederholung von Lauf {run_id}", run_id=run_id)
 
     candles, filled = {}, {}
     for market, dataset_id in spec["datasets"].items():
@@ -282,6 +290,12 @@ def rerun(conn: Connection, run_id: int, *, guard: HoldoutGuard | None = None, c
 
     new_checksum = result_checksum(result)
     matches = new_checksum == row[2]
+    if grant is not None and not matches:
+        # Abweichendes Ergebnis auf dem unberuehrten Datensatz: nichts ausgeben, nichts speichern ausser dem Vermerk
+        audit(conn, "backtest_rerun", {"run": run_id, "new_run": None, "matches": False,
+                                       "changes": ["Ergebnis weicht ab, Kennzahlen zurueckgehalten"]})
+        raise HoldoutError(f"Wiederholung von Lauf {run_id} liefert ein anderes Ergebnis als die Abschlusspruefung. "
+                           "Die neuen Kennzahlen werden nicht ausgegeben: das waere eine zweite Pruefung.")
     metrics = compute_metrics(result).to_dict()
     new_id = record_run(conn, kind=kind, strategy=strategy, dataset=dataset, costs=costs, fx=fx, result=result,
                         metrics=metrics, spec=extra, seeds=json.loads(row[11]), ctx=ctx, rerun_of=run_id, matches=matches)

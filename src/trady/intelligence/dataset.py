@@ -21,12 +21,12 @@ class DataQualityError(RuntimeError):
     """Die Daten haben die Pruefung nicht bestanden. Kein Backtest."""
 
 
-def allowed_gap_bars(timeframe: str, max_no_trade_hours: float, min_bars: int = 3) -> int:
+def allowed_gap_bars(timeframe: str, max_no_trade_hours: float, min_bars: int = 0) -> int:
     """So viele aufeinanderfolgende Kerzen duerfen fehlen und gelten als "kein Handel".
 
     Die Grenze ist eine Zeitspanne (Stunden), damit sie fuer Minuten- und Stundenkerzen dasselbe bedeutet.
     Eine laengere Pause ist kein duenner Markt mehr, sondern ein Ausfall oder ein Markt, den es noch nicht
-    richtig gab: auf solchen Daten wird nicht gerechnet.
+    richtig gab: auf solchen Daten wird nicht gerechnet. Bei Tageskerzen ist darum schon EINE fehlende Kerze zu viel.
     """
     return max(min_bars, int(max_no_trade_hours * 3_600_000 // timeframe_ms(timeframe)))
 
@@ -76,6 +76,7 @@ def load_dataset(
     warmup_bars: int = 0,
     max_gap_bars: int = 3,
     quality_kwargs: dict | None = None,
+    claim: bool = True,
 ) -> Dataset:
     """Laedt geprueften Datensatz. ``segment='holdout'`` verbraucht den unberuehrten Datensatz.
 
@@ -91,13 +92,20 @@ def load_dataset(
         if not ends:
             raise DataQualityError(f"Keine Kerzen fuer {markets} {timeframe} auf {exchange} gespeichert")
         bounds = guard.pin(min(ends))
+    current = guard.current()
+    if current is not None and current.consumed:
+        # Nach 5 Pruefungen gehoert der alte Datensatz zu den Forschungsdaten. Sind seither genug neue Kerzen
+        # angefallen, entsteht daraus der Nachfolger (Bauplan F).
+        ends = [s[1] + step for m in markets if (s := store.span(exchange, m, timeframe))]
+        if ends and guard.rotate(min(ends)) is not None:
+            bounds = guard.boundary()
     h_start, h_end = bounds
 
     if segment == "holdout":
         if not strategy or not variant_key:
             raise HoldoutError("Der unberuehrte Datensatz braucht Strategie und Variante (wird protokolliert)")
-        guard.check_available(strategy)     # schon verbraucht: gar nicht erst laden (Ablehnung wird protokolliert)
-        grant = guard.grant("exam", f"{strategy} [{variant_key}] {exchange} {','.join(markets)} {timeframe}")
+        # schon verbraucht: gar nicht erst laden (die Freigabe prueft das, die Ablehnung wird protokolliert)
+        grant = guard.grant("exam", f"{strategy} [{variant_key}] {exchange} {','.join(markets)} {timeframe}", strategy=strategy)
         lo, hi = h_start - warmup_bars * step, h_end
     else:
         grant = None
@@ -125,7 +133,7 @@ def load_dataset(
                         f"nutzbar (Startdatum angeben).")
             raise DataQualityError(f"Datenpruefung fehlgeschlagen, kein Backtest:\n{rep.summary()}{hint}")
         data[market], reports[market], filled[market] = candles, rep, n_filled
-    if segment == "holdout":
+    if segment == "holdout" and claim:
         # Verbraucht wird erst jetzt: die Daten sind geladen und geprueft, die Auswertung findet wirklich statt.
         # Scheitert vorher die Datenpruefung, bleibt der einmalige Versuch erhalten.
         guard.claim(strategy, variant_key)

@@ -12,6 +12,7 @@ Vor dem Bau der Order-Anbindung (Phase 3/4) wird die Doku erneut gelesen.
 | Kein Handel | Für ein Intervall ohne Handel gibt es keine Kerze | Regel „keine Kerze = kein Handel“, siehe unten |
 | Intervalle | 1m, 5m, 15m, 30m, 1h, 2h, 4h, 6h, 8h, 12h, 1d | `INTERVALS` |
 | Orderbuch `GET /{market}/book` | Gewicht 1 | Spread-Aufzeichnung |
+| Kurs `GET /ticker/price?market=…` | Letzter gehandelter Kurs. Per Lese-Test geprüft (Antwort `{"market","price"}`, Gewicht 1 laut Kopfzeile) | `fetch_prices`, Paper-Betrieb |
 | Ratenlimit | 1000 Gewichtspunkte je Minute. Ohne Anmeldung darüber: IP 15 Minuten gesperrt (HTTP 429, Fehlercode 105) | Client liest `bitvavo-ratelimit-remaining` und `-resetat`, lässt 200 Punkte Reserve, wiederholt bei 429 nicht |
 
 ## Aus dem Lese-Test (09.12.2026)
@@ -60,7 +61,8 @@ Folge für die USDC-Märkte: Mit der 8-Stunden-Grenze beginnt die nutzbare Stund
 
 `GET /0/public/OHLC` liefert unabhängig von `since` nur die letzten 720 Kerzen: bei 1m 12 Stunden, bei 1h
 30 Tage, bei 1d zwei Jahre. Das reicht nicht für mehrere Jahre. `GET /0/public/Trades` reicht zurück
-(geprüft bis 2019, 1000 Trades je Anfrage). Vorschlag dazu in `docs/BAUPLAN-AENDERUNGEN.md`.
+(geprüft bis 2019, 1000 Trades je Anfrage). Entschieden am 09.12.2026: Krakens Kerzen-Archiv, siehe
+`docs/BAUPLAN-AENDERUNGEN.md`.
 
 ## Nicht erneut geprüft
 

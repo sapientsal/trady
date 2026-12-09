@@ -46,6 +46,13 @@ Ergänzung ab Phase 1 (Vorgabe vom 09.12.2026):
 | 12 | Vorgabe 09.12.2026 | Nachrichtenquellen und Quellenverwaltung, siehe Abschnitt unten. Das Datenmodell (`news_sources`, `news_source_changes`) ist angelegt, gebaut wird in Phase 4 | Phase 4 |
 | 13 | Phase 1 | Der Vorwärtstest des Lernkreislaufs rechnet auf Kerzen aus dem gesperrten Bereich (Kerzen, die nach dem Vorschlag entstanden sind). Der Zugriff ist protokolliert und auf diese eine Stelle begrenzt. Sauber wird es, wenn die Challenger-Phase des Registers (Paper) diesen Test ersetzt | Phase 2 (Register) |
 | 14 | Phase 1 | „Je Version genau eine Abschlussprüfung“ gilt heute strenger je Strategie (alle Varianten zusammen). Die Zuordnung je Version, „durchgefallen = Retired“ und das geteilte Sicherheitsniveau in der Statistik kommen mit dem Register. Zähler und Teiler (`significance_divisor`) sind vorhanden | Phase 2 |
+| 15 | Phase 1, P1-F14 | `thaw` liefert alles, solange keine Grenze festgeschrieben ist. Die Sperre wirkt im Kerzenspeicher, nicht gegen direktes SQL (gehört zu Punkt 10: eigene Datenbank-Rollen) | Phase 4 |
+| 16 | Phase 1, P1-F15 | Angaben an abgelegten Datensätzen können ungenau sein: Datenebene bei gleichem Inhalt aus zweiter Quelle, Zahl der aufgefüllten Kerzen nach `Dataset.slice` | Phase 2 |
+| 17 | Phase 1, P1-F16 | Vermutung: Market-Orders laufen im Backtest auf Kerzen ohne Umsatz zum alten Kurs mit normalem Spread. Wirkung nicht belegt. Mit der Spread-Messung prüfen, ob dünne Stunden einen Aufschlag brauchen | Phase 4 (nach der Messung) |
+| 18 | Phase 1, P1-F17 | Sieben Mutationen bemerkt kein Test (u. a. `MAX_EXAMS` 5→6, ignoriertes `git status`, fehlende Ausführungen in der Ergebnis-Prüfsumme) | Phase 2, spätestens Vollprüfung Ende Phase 3 |
+| 19 | Phase 1, P1-F18 | Die Reserve des Anfragelimits greift nicht, wenn der Rücksetz-Zeitpunkt aus Sicht der eigenen Uhr schon vorbei ist (falsch gehende Uhr) | Phase 4 |
+| 20 | Phase 1, P1-F19 | Kleinigkeiten: Risikokonfiguration im Lauf kommt aus der Datei statt aus der Datenbank (reine Beschriftung, der Backtest nutzt keine Risikogrenzen); die Abschlussprüfung lässt sich ohne Rückfrage auf einem Nicht-Handelsmarkt verbrauchen; `--start` nimmt nur ein Datum; `months_before` kann bis zu 4 Tage mehr als 6 Monate ergeben | Phase 2 (Register) |
+| 21 | Phase 1, P1-F11 | Die Woche Spread- und Tiefenmessung fehlt noch (braucht den Server). Bis dahin tragen Ergebnisse den Hinweis „Spread angenommen“ | Phase 4, sobald der Server läuft |
 
 ## Vermerk für Phase 4: Nachrichtenquellen und Quellenverwaltung (Vorgabe vom 09.12.2026)
 

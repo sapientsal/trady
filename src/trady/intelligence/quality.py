@@ -151,13 +151,16 @@ def check_candles(
     return rep
 
 
-def fill_small_gaps(candles: Sequence[Candle], timeframe: str, max_gap_bars: int = 3) -> tuple[list[Candle], int]:
+def fill_small_gaps(candles: Sequence[Candle], timeframe: str, max_gap_bars: int = 3,
+                    until: int | None = None) -> tuple[list[Candle], int]:
     """Fuellt kleine Luecken mit flachen Kerzen ohne Volumen.
 
     Bitvavo liefert keine Kerze, wenn in dem Zeitraum nicht gehandelt wurde.
     Der letzte Kurs gilt dann unveraendert weiter; die Kerze nutzt nur den
     vorherigen Schlusskurs, also keine Zukunftsdaten. Groessere Luecken bleiben
     offen und werden vom Qualitaetsbericht als Fehler gemeldet.
+    ``until``: auch eine Pause am Ende wird bis zu diesem Zeitpunkt (exklusiv) aufgefuellt, wenn sie klein genug ist.
+    Das braucht der laufende Betrieb nach einem Neustart mitten in einer Handelspause.
     """
     step = timeframe_ms(timeframe)
     out: list[Candle] = []
@@ -172,4 +175,11 @@ def fill_small_gaps(candles: Sequence[Candle], timeframe: str, max_gap_bars: int
                     out.append(Candle(last + k * step, px, px, px, px, 0))
                     filled += 1
         out.append(c)
+    if until is not None and out:
+        missing = (until - out[-1].ts) // step - 1
+        if 0 < missing <= max_gap_bars:
+            px, last = out[-1].close, out[-1].ts
+            for k in range(1, missing + 1):
+                out.append(Candle(last + k * step, px, px, px, px, 0))
+                filled += 1
     return out, filled

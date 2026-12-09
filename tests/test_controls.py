@@ -20,7 +20,8 @@ USDC = CostModel("0.0005", "0.0005", "0.0005", "0.0003")
 def test_all_controls_pass_on_the_real_engine(costs):
     report = run_engine_controls(costs, runs=60)
     assert report.ok, report.render()
-    assert [c.name for c in report.checks] == ["Zukunftstest", "Kaufen und Halten exakt", "Zufallseinstiege"]
+    assert [c.name for c in report.checks] == ["Zukunftstest", "Kaufen und Halten exakt", "Zufallseinstiege",
+                                              "Handrechnung je Orderart"]
     assert "ALLE BESTANDEN" in report.render() and report.seeds["random"] == 1
 
 

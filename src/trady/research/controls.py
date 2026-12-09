@@ -6,6 +6,10 @@ Drei Pruefungen, die vor jeder Freigabe gruen sein muessen:
 2. Kaufen und Halten ergibt EXAKT die Kursentwicklung minus Kosten (von Hand nachgerechnet).
 3. Zufallseinstiege ergeben im Mittel die negativen Kosten: ohne Kosten null, mit Kosten genau den
    Kostenabzug. Wuerde die Engine irgendwo Geld erfinden oder verlieren, fiele es hier auf.
+4. Handrechnung je Orderart: Kauf UND Verkauf als Market-Order, als Limit-Order, Ausstieg ueber den Stop und der
+   Euro-Ausweis einer fremden Quote-Waehrung, jeweils exakt gegen eine Rechnung, die keine Funktion der Engine
+   benutzt. (Kontrollen 2 und 3 allein bemerken einen zu guten Verkaufspreis nicht: Kaufen und Halten verkauft
+   nie, und der Vergleich mit und ohne Kosten enthaelt denselben Fehler zweimal.)
 """
 
 from __future__ import annotations
@@ -16,8 +20,8 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Any
 
-from trady.core.costs import CostModel
-from trady.core.models import Bar, Candle, Signal
+from trady.core.costs import CostModel, FxSeries
+from trady.core.models import Bar, Candle, OrderType, Signal
 from trady.core.money import ONE, dec
 from trady.core.strategies.base import Strategy, all_strategies
 from trady.core.strategies.buy_and_hold import BuyAndHold
@@ -201,9 +205,97 @@ def control_random_entries(costs: CostModel, runs: int = 200, bars: int = 400, s
     return Check("Zufallseinstiege", exact and no_edge and costs_only, detail)
 
 
+# --- 4. Handrechnung je Orderart ----------------------------------------------
+
+class Scripted(Strategy):
+    """Gibt zu festen Kerzen feste Signale aus. Kennt keine Kurse."""
+
+    name = "kontrolle_drehbuch"
+    idea = "Drehbuch"
+    why = "Kontrolltest"
+    default_params: dict[str, Any] = {}
+
+    def __init__(self, markets: list[str], plan: dict[int, Signal]) -> None:
+        super().__init__(markets)
+        self._plan = plan
+
+    @property
+    def warmup(self) -> int:
+        return 0
+
+    def on_bar(self, ts: int, bars: dict[str, Bar]) -> list[Signal]:
+        sig = self._plan.get(ts)
+        return [sig] if sig else []
+
+
+# Feste Kerzen (Eroeffnung, Hoch, Tief, Schluss). Von Hand gewaehlt, damit jede Orderart genau einmal greift.
+_BARS = [(100, 101, 99, 100), (100, 102, 99, 101), (101, 103, 100, 102), (102, 104, 97, 103), (103, 106, 102, 105),
+         (105, 108, 104, 107), (107, 112, 106, 110), (110, 111, 108, 109), (109, 110, 90, 95), (95, 96, 94, 95)]
+
+
+def control_hand_calculation(costs: CostModel, capital: int = 1000) -> Check:
+    candles = [Candle(T0 + i * DAY, *map(str, b), 1) for i, b in enumerate(_BARS)]
+    data = Dataset("synthetic", "1d", {MARKET: candles}, "dev")
+    ts = [c.ts for c in candles]
+    a, f, m, c0 = costs.half_spread + costs.slippage, costs.taker_fee, costs.maker_fee, dec(capital)
+    worst, notes = Decimal(0), []
+
+    def compare(name: str, got: Decimal, expected: Decimal, fills: int, want_fills: int) -> None:
+        nonlocal worst
+        diff = abs(got - expected)
+        worst = max(worst, diff)
+        if diff > Decimal("1e-18") or fills != want_fills:
+            notes.append(f"{name}: Engine {got}, Handrechnung {expected}, Ausfuehrungen {fills} statt {want_fills}")
+
+    # a) Market: Signal Kerze 1 -> Kauf Eroeffnung Kerze 2 (101); Signal Kerze 5 -> Verkauf Eroeffnung Kerze 6 (107)
+    plan = {ts[1]: Signal(MARKET, 1, "rein"), ts[5]: Signal(MARKET, 0, "raus")}
+    res = run_backtest(Scripted([MARKET], plan), data, costs, initial_capital=capital)
+    qty = c0 / (Decimal(101) * (ONE + a) * (ONE + f))
+    market_end = qty * Decimal(107) * (ONE - a) * (ONE - f)
+    compare("Market", res.final_equity, market_end, len(res.fills), 2)
+
+    # b) Limit: Kauf zu 99 (Kerze 3 handelt bis 97, klar darunter), Verkauf zu 110 (Kerze 6 handelt bis 112)
+    plan = {ts[2]: Signal(MARKET, 1, "rein", OrderType.LIMIT, Decimal(99)),
+            ts[5]: Signal(MARKET, 0, "raus", OrderType.LIMIT, Decimal(110))}
+    res = run_backtest(Scripted([MARKET], plan), data, costs, initial_capital=capital)
+    through = (Decimal(97) < Decimal(99) * (ONE - costs.limit_through)
+               and Decimal(112) > Decimal(110) * (ONE + costs.limit_through))
+    if through:
+        compare("Limit", res.final_equity, c0 / (Decimal(99) * (ONE + m)) * Decimal(110) * (ONE - m), len(res.fills), 2)
+    else:
+        notes.append("Limit: nicht pruefbar, limit_through passt nicht zu den Kontrollkerzen")
+
+    # c) Stop: Kauf wie a), Stop 5 % unter dem Einstand (mit Gebuehr). Kerze 8 faellt auf 90: Verkauf zum Stop
+    res = run_backtest(Scripted([MARKET], {ts[1]: Signal(MARKET, 1, "rein")}), data, costs, initial_capital=capital,
+                       protective_stop="0.05")
+    stop = Decimal(101) * (ONE + a) * (ONE + f) * Decimal("0.95")
+    if Decimal(97) > stop and Decimal(90) <= stop < Decimal(109):      # sonst passen die Kosten nicht zu diesen Kerzen
+        compare("Stop", res.final_equity, qty * stop * (ONE - a) * (ONE - f), len(res.fills), 2)
+        if res.stops != 1:
+            notes.append(f"Stop: {res.stops} Ausloesungen statt 1")
+    else:
+        notes.append("Stop: nicht pruefbar, die Kosten passen nicht zu den Kontrollkerzen")
+
+    # d) Euro-Ausweis: dieselbe Market-Rundreise, Quote-Waehrung kostet erst 0,90 und am Ende 0,80 Euro
+    rates = ["0.90"] * 5 + ["0.80"] * 5
+    fx = FxSeries([Candle(T0 + (i - 1) * DAY, r, r, r, r, 1) for i, r in enumerate(rates + ["0.80"])], "1d",
+                  fee="0.001")
+    plan = {ts[1]: Signal(MARKET, 1, "rein"), ts[5]: Signal(MARKET, 0, "raus")}
+    res = run_backtest(Scripted([MARKET], plan), data, costs, initial_capital=capital, fx=fx)
+    # Hin- und Ruecktausch kosten je 0,10 %
+    compare("Euro-Ausweis", res.final_equity,
+            market_end / Decimal("0.90") * Decimal("0.999") * Decimal("0.80") * Decimal("0.999"), len(res.fills), 2)
+
+    ok = not notes
+    detail = (f"Market, Limit, Stop und Euro-Ausweis stimmen mit der Handrechnung, groesste Abweichung {worst:.1E}"
+              if ok else "; ".join(notes))
+    return Check("Handrechnung je Orderart", ok, detail)
+
+
 def run_engine_controls(costs: CostModel, *, seed: int = 1, runs: int = 200) -> ControlReport:
     report = ControlReport(seeds={"lookahead": 7, "buy_and_hold": 7, "random": seed, "runs": runs})
     report.checks.append(control_lookahead())
     report.checks.append(control_buy_and_hold(costs))
     report.checks.append(control_random_entries(costs, runs=runs, seed=seed))
+    report.checks.append(control_hand_calculation(costs))
     return report

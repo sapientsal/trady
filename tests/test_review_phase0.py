@@ -562,7 +562,7 @@ def test_immutable_tables_reject_update_delete_and_truncate_with_real_rows(conn,
                result=run_backtest(BuyAndHold(["BTC/EUR"]), data, CostModel.free()), metrics={}, spec={}, seeds={}, ctx=None)
     guard = HoldoutGuard(conn)
     guard.pin(10 * 365 * 86_400_000)
-    guard.grant("rerun", "x")
+    guard.grant("exam", "x", strategy="noch_nie_geprueft")
     sid = conn.execute("INSERT INTO news_sources (kind, identifier, name, added_by, added_ts) VALUES ('feed', 'f', 'F', 'admin', 1)"
                        " RETURNING id").fetchone()[0]
     conn.execute("INSERT INTO news_source_changes (ts, source_id, actor, action) VALUES (1, ?, 'admin', 'hinzugefuegt')", (sid,))

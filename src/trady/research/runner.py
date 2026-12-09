@@ -7,6 +7,8 @@ Halten (je Coin und als Mischung). Jeder Aufruf zaehlt als Versuch.
 
 from __future__ import annotations
 
+from decimal import Decimal
+
 from trady.core.db import Connection
 from dataclasses import dataclass, field
 from typing import Callable
@@ -22,6 +24,7 @@ from trady.research.metrics import Metrics, compute_metrics
 from trady.core.regimes import PHASES, label_candles
 from trady.research.suspicion import suspicion_flags
 from trady.intelligence.dataset import Dataset, HoldoutGuard, load_dataset
+from trady.intelligence.spread import MIN_MEASURED_DAYS, measured_days
 from trady.intelligence.store import CandleStore
 from trady.core.models import iso, timeframe_ms
 from trady.core.strategies.base import Strategy
@@ -179,6 +182,12 @@ def evaluate_strategy(
         eligible, reason = conn.execute("SELECT eligible, ineligible_reason FROM backtest_runs WHERE id = ?", (run_id,)).fetchone()
 
     notes = [f"{m}: {n} Kerzen ohne Handel flach aufgefuellt" for m, n in dataset.filled.items() if n]
+    if conn is not None and level == "venue":
+        unmeasured = [m for m in dataset.candles if measured_days(conn, dataset.exchange, m) < MIN_MEASURED_DAYS]
+        if unmeasured:
+            # Ehrlich bleiben: "Handelsplatzdaten" heisst hier nur Kerzen und Gebuehren des Marktes
+            notes.append(f"Spread und Tiefe fuer {', '.join(unmeasured)} sind ANGENOMMEN, nicht gemessen (weniger als "
+                         f"{MIN_MEASURED_DAYS} Tage Aufzeichnung). Die Validierung auf dem Handelsmarkt ist damit nicht bestanden.")
     return Evaluation(
         strategy=probe.name, variant_key=probe.variant_key, timeframe=dataset.timeframe,
         start=result.start, end=result.end, segment=dataset.segment, result=result, metrics=metrics,
@@ -200,6 +209,7 @@ def final_exam(
     costs: CostModel,
     fx_market: str | None = None,
     max_gap_bars: int = 3,
+    fx_fee: Decimal | str | int = 0,
     **kwargs,
 ) -> Evaluation:
     """Abschlusspruefung auf dem unberuehrten Datensatz. Geht je Strategie genau einmal.
@@ -212,10 +222,14 @@ def final_exam(
     probe = cls(markets, **params)
     dataset = load_dataset(store, exchange, markets, timeframe, guard, segment="holdout",
                            strategy=probe.name, variant_key=probe.variant_key, warmup_bars=probe.warmup,
-                           max_gap_bars=max_gap_bars)
+                           max_gap_bars=max_gap_bars, claim=False)
     if fx_market is not None:
         candles = store.load(exchange, fx_market, timeframe, None, dataset.end, grant=dataset.grant)
         if not candles:
             raise ValueError(f"Kein Euro-Kurs {fx_market} gespeichert")
-        kwargs["fx"] = FxSeries(candles, timeframe, exchange=exchange, market=fx_market)
+        fx = FxSeries(candles, timeframe, exchange=exchange, market=fx_market, fee=fx_fee)
+        fx.require_coverage(dataset.start, dataset.end)       # wirft, wenn der Kurs den Zeitraum nicht deckt
+        kwargs["fx"] = fx
+    # Verbraucht wird erst jetzt: Kerzen und Euro-Kurs sind geladen und geprueft, die Auswertung findet statt.
+    guard.claim(probe.name, probe.variant_key)
     return evaluate_strategy(conn, lambda: cls(markets, **params), dataset, costs, kind="holdout", **kwargs)

@@ -91,24 +91,51 @@ class FxSeries:
     Ein Kurs gilt erst ab dem Schluss seiner Kerze als bekannt.
     """
 
-    def __init__(self, candles: Sequence[Candle], timeframe: str, *, exchange: str = "", market: str = "") -> None:
+    def __init__(self, candles: Sequence[Candle], timeframe: str, *, exchange: str = "", market: str = "",
+                 fee: Decimal | str | int = 0) -> None:
         if not candles:
             raise ValueError("FxSeries braucht Kerzen")
+        # Gebuehr fuer den Tausch Euro <-> Quote-Waehrung, je Richtung (Bitvavo USDC/EUR: 0,10 %). Das Startkapital
+        # wird damit getauscht, und der Euro-Ausweis zeigt, was nach dem Ruecktausch uebrig waere.
+        self.fee = dec(fee)
+        if not ZERO <= self.fee < ONE:
+            raise ValueError("Tauschgebuehr muss zwischen 0 und 1 liegen")
         # Herkunft merken: ein Backtest-Lauf legt auch den Wechselkurs als Datensatz ab (Reproduzierbarkeit)
         self.candles, self.timeframe, self.exchange, self.market = list(candles), timeframe, exchange, market
         step = timeframe_ms(timeframe)
         self._times = [c.ts + step for c in candles]
         self._rates = [dec(c.close) for c in candles]
-        self._first = dec(candles[0].open)
+        self._first, self._first_ts = dec(candles[0].open), candles[0].ts
+        # Ein Kurs darf nicht beliebig alt sein: laenger als ein Tag (bei Tageskerzen drei) ohne neuen Kurs heisst,
+        # dass die Kursreihe den Zeitraum nicht deckt. Dann gibt es keinen Euro-Ausweis statt eines falschen.
+        self.max_age_ms = max(3 * step, 86_400_000)
 
     def rate_at(self, ts: int) -> Decimal:
-        """Letzter bis ``ts`` bekannter Kurs."""
+        """Letzter bis ``ts`` bekannter Kurs. Wirft, wenn es fuer ``ts`` keinen (aktuellen) Kurs gibt."""
         idx = bisect_right(self._times, ts)
-        return self._rates[idx - 1] if idx else self._first
+        if not idx:
+            if ts < self._first_ts:
+                raise ValueError(f"Kein Euro-Kurs {self.market or ''} vor Beginn der Kursreihe: ein spaeterer Kurs "
+                                 "waere ein Blick in die Zukunft")
+            return self._first
+        if ts - self._times[idx - 1] > self.max_age_ms:
+            raise ValueError(f"Euro-Kurs {self.market or ''} ist veraltet: letzter Kurs liegt "
+                             f"{(ts - self._times[idx - 1]) // 3_600_000} Stunden zurueck")
+        return self._rates[idx - 1]
+
+    def require_coverage(self, start: int, end: int) -> None:
+        """Wirft, wenn die Kursreihe den Zeitraum ``start`` bis ``end`` nicht deckt."""
+        self.rate_at(start)
+        self.rate_at(end)
+        gaps = [b - a for a, b in zip(self._times, self._times[1:]) if b > start and a < end]
+        if gaps and max(gaps) > self.max_age_ms:
+            raise ValueError(f"Euro-Kurs {self.market or ''} hat im Zeitraum eine Luecke von {max(gaps) // 3_600_000} Stunden")
 
 
 class ConstantFx:
     """Quote-Waehrung ist Euro (oder Test)."""
+
+    fee = ZERO                 # Quote-Waehrung ist Euro: kein Tausch, keine Tauschgebuehr
 
     def __init__(self, rate: Decimal | int | str = 1) -> None:
         self.rate = dec(rate)

@@ -28,6 +28,7 @@ outlier_return_threshold = 0.35  # Kerzenrendite, ab der ein Ausreisser gemeldet
 [fees.USDC]
 maker = 0.0005
 taker = 0.0005
+conversion = 0.001       # Tausch USDC/EUR je Richtung (Bauplan J). Geht in den Euro-Ausweis ein
 
 [fees.EUR]
 maker = 0.0015

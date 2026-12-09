@@ -165,13 +165,27 @@ class HoldoutGuard:
                              current.id)
         return current
 
-    def grant(self, purpose: str, detail: str) -> HoldoutGrant:
-        """Stellt eine Freigabe aus und protokolliert den Zugriff. Nur fuer Abschlusspruefung und deren Wiederholung."""
+    def grant(self, purpose: str, detail: str, *, strategy: str | None = None, run_id: int | None = None) -> HoldoutGrant:
+        """Stellt eine Freigabe aus und protokolliert den Zugriff. Nur fuer Abschlusspruefung und deren Wiederholung.
+
+        Eine Freigabe ist an ihren Anlass gebunden: ``exam`` braucht eine Strategie, die ihre Pruefung noch nicht
+        verbraucht hat, ``rerun`` einen gespeicherten Pruefungslauf. Ohne Anlass gibt es keinen Zugriff.
+        """
         if purpose not in ("exam", "rerun"):
             raise self._deny(purpose, detail, f"Zweck {purpose!r} bekommt keinen Zugriff auf den unberuehrten Datensatz")
         current = self.current()
         if current is None:
             raise self._deny(purpose, detail, "Grenze des unberuehrten Datensatzes ist noch nicht festgeschrieben")
+        if purpose == "exam":
+            if not strategy:
+                raise self._deny(purpose, detail, "Freigabe fuer eine Pruefung braucht die Strategie")
+            self.check_available(strategy)
+        else:
+            row = None if run_id is None else self.conn.execute(
+                "SELECT 1 FROM backtest_runs WHERE id = ? AND segment = 'holdout' AND rerun_of IS NULL", (run_id,)).fetchone()
+            if row is None:
+                raise self._deny(purpose, detail, "Freigabe fuer eine Wiederholung braucht einen gespeicherten Pruefungslauf",
+                                 current.id)
         access_id = log_access(self.conn, purpose, True, detail, current.id)
         return HoldoutGrant(current.id, purpose, access_id)
 

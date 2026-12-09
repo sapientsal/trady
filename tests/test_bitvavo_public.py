@@ -188,7 +188,7 @@ def test_download_report_with_outliers_can_be_stored(conn):
     assert len(res.report.outliers) == 2 and conn.execute("SELECT COUNT(*) FROM data_quality_reports").fetchone()[0] == 1
 
 
-@pytest.mark.parametrize("timeframe, hours, bars", [("1h", 8, 8), ("15m", 8, 32), ("1m", 8, 480), ("1d", 8, 3), ("1h", 2, 3), ("4h", 24, 6)])
+@pytest.mark.parametrize("timeframe, hours, bars", [("1h", 8, 8), ("15m", 8, 32), ("1m", 8, 480), ("1d", 8, 0), ("1h", 2, 2), ("4h", 24, 6)])
 def test_allowed_gap_is_a_time_span_not_a_candle_count(timeframe, hours, bars):
     assert allowed_gap_bars(timeframe, hours) == bars
 

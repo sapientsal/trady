@@ -98,7 +98,7 @@ def test_frozen_dataset_in_locked_range_needs_a_grant(conn):
     with pytest.raises(HoldoutError, match="gesperrt"):
         thaw(conn, inside.id)
     assert conn.execute("SELECT allowed FROM holdout_access_log ORDER BY id DESC LIMIT 1").fetchone()[0] is False
-    assert len(thaw(conn, inside.id, grant=guard.grant("rerun", "test"))[1]) == 400
+    assert len(thaw(conn, inside.id, grant=guard.grant("exam", "test", strategy="s"))[1]) == 400
 
 
 # --- Datenebenen --------------------------------------------------------------
@@ -336,3 +336,17 @@ def test_cli_backtest_then_rerun(conn, capsys, monkeypatch, clean_git):
     assert cli.main(["runs"]) == 0
     listing = capsys.readouterr().out
     assert f"Wiederholung von {run_id} (identisch)" in listing and "zaehlt nicht: Testdaten" in listing
+
+
+def test_venue_result_says_when_spread_is_assumed_not_measured(conn, clean_git):
+    """P1-F11: Ohne eine Woche Spread-Messung steht am Ergebnis, dass Spread und Tiefe nur angenommen sind."""
+    data = synthetic(exchange="bitvavo")
+    ev = evaluate_strategy(conn, factory(), data, COSTS, ctx=CTX)
+    assert ev.data_level == "venue" and any("ANGENOMMEN" in n for n in ev.data_notes)
+    for market in MARKETS:                                # acht Tage Messung, zwei Proben je Markt
+        for ts in (0, 8 * 86_400_000):
+            conn.execute("INSERT INTO spread_samples (exchange, market, ts, bid, ask, depth_json) VALUES (?, ?, ?, 1, 2, '{}')",
+                         ("bitvavo", market, ts))
+    conn.commit()
+    ev = evaluate_strategy(conn, factory(), data, COSTS, ctx=CTX)
+    assert not any("ANGENOMMEN" in n for n in ev.data_notes)

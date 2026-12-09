@@ -25,6 +25,7 @@ from trady.intelligence.sources import SourceError
 BASE_URL = "https://api.bitvavo.com/v2"
 MAX_CANDLES = 1440
 INTERVALS = ("1m", "5m", "15m", "30m", "1h", "2h", "4h", "6h", "8h", "12h", "1d")
+BAN_SECONDS = 15 * 60 + 30   # Doku: 15 Minuten Sperre nach Ueberschreitung, dazu etwas Abstand
 RESERVE = 200          # so viele Gewichtspunkte bleiben immer uebrig (Bauplan J: zentraler Zaehler mit Reserve)
 
 Http = Callable[[str], tuple[int, dict[str, str], bytes]]
@@ -60,6 +61,7 @@ class BitvavoPublic:
         self.remaining: int | None = None        # Gewichtspunkte laut letzter Antwort
         self.reset_at: int | None = None         # ms
         self.requests = 0
+        self.banned_until = 0.0                  # Sekunden; bis dahin geht keine Anfrage raus (Sperre nach 429)
 
     # -- Anfragen -----------------------------------------------------------
 
@@ -75,6 +77,9 @@ class BitvavoPublic:
         url = f"{BASE_URL}{path}?{urllib.parse.urlencode(params)}" if params else f"{BASE_URL}{path}"
         last = ""
         for attempt in range(self._retries):
+            if self._clock() < self.banned_until:
+                raise SourceError(f"bitvavo: gesperrt nach Ueberschreitung des Anfragelimits, noch "
+                                  f"{self.banned_until - self._clock():.0f} s. Keine Anfrage gesendet.")
             self._wait_for_budget()
             try:
                 status, headers, body = self._http(url)
@@ -83,14 +88,19 @@ class BitvavoPublic:
                 self._sleep(2 ** attempt)
                 continue
             self.requests += 1
-            if "bitvavo-ratelimit-remaining" in headers and "bitvavo-ratelimit-resetat" in headers:
-                self.remaining = int(headers["bitvavo-ratelimit-remaining"])
-                self.reset_at = int(headers["bitvavo-ratelimit-resetat"])
-            if status == 200:
-                return json.loads(body, parse_float=Decimal)
+            try:
+                if "bitvavo-ratelimit-remaining" in headers and "bitvavo-ratelimit-resetat" in headers:
+                    self.remaining = int(headers["bitvavo-ratelimit-remaining"])
+                    self.reset_at = int(headers["bitvavo-ratelimit-resetat"])
+                if status == 200:
+                    return json.loads(body, parse_float=Decimal)
+            except ValueError as exc:                        # kaputte Antwort trotz Status 200: nicht raten
+                raise SourceError(f"bitvavo: unlesbare Antwort auf {path}: {exc}") from exc
             last = f"HTTP {status}: {body[:200].decode(errors='replace')}"
             if status == 429:
                 # Gesperrt. Nicht weiter anklopfen: jede weitere Anfrage wuerde die Sperre nur verlaengern.
+                # Doku: 15 Minuten. Die Sperre gilt fuer jeden weiteren Aufruf dieses Clients.
+                self.banned_until = self._clock() + BAN_SECONDS
                 raise SourceError(f"bitvavo: Anfragelimit ueberschritten, gesperrt ({last})")
             if 400 <= status < 500:
                 raise SourceError(f"bitvavo: Anfrage abgelehnt ({last})")
@@ -126,6 +136,24 @@ class BitvavoPublic:
                 continue                                        # nicht im angefragten Fenster: nie uebernehmen
             out[ts] = Candle(ts, *(str(v) for v in row[1:]))
         return [out[ts] for ts in sorted(out)]
+
+    # -- Kurse --------------------------------------------------------------
+
+    def fetch_prices(self, markets: list[str]) -> dict[str, Decimal]:
+        """Letzter gehandelter Kurs je Markt (``GET /ticker/price``, Gewicht 1 je Markt). Erfuellt ``PriceSource``."""
+        out: dict[str, Decimal] = {}
+        for market in markets:
+            row = self._get("/ticker/price", {"market": to_bitvavo(market)})
+            if not isinstance(row, dict) or row.get("market") != to_bitvavo(market) or "price" not in row:
+                raise SourceError(f"bitvavo: unerwartete Antwort fuer Kurs {market}: {str(row)[:200]}")
+            try:
+                price = Decimal(str(row["price"]))
+            except ArithmeticError as exc:
+                raise SourceError(f"bitvavo: ungueltiger Kurs fuer {market}: {row['price']!r}") from exc
+            if not price.is_finite() or price <= 0:
+                raise SourceError(f"bitvavo: ungueltiger Kurs fuer {market}: {row['price']!r}")
+            out[market] = price
+        return out
 
     # -- Orderbuch ----------------------------------------------------------
 

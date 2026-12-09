@@ -131,7 +131,7 @@ def cmd_download(args, cfg: Config) -> int:
             try:
                 res = download_history(source, store, market, timeframe, start, end,
                                        quality_kwargs={"outlier_return": cfg.require("data.outlier_return_threshold")},
-                                       max_tail_bars=allowed_gap_bars(timeframe, cfg.require("data.max_no_trade_hours")),
+                                       max_tail_bars=max(1, allowed_gap_bars(timeframe, cfg.require("data.max_no_trade_hours"))),
                                        refresh_bars=int(refresh_days * 86_400_000 // step))
             except Exception as exc:               # Fehler sichtbar machen, nicht verschlucken
                 print(f"{market} {timeframe}: FEHLER beim Laden: {exc}")
@@ -149,7 +149,7 @@ def _fx(cfg: Config, store: CandleStore, exchange: str, quote: str, timeframe: s
     candles = store.load(exchange, f"{quote}/EUR", timeframe, None, end)
     if not candles:
         raise SystemExit(f"Kein Euro-Kurs fuer {quote} gespeichert. Erst 'trady download' ausfuehren.")
-    return FxSeries(candles, timeframe, exchange=exchange, market=f"{quote}/EUR")
+    return FxSeries(candles, timeframe, exchange=exchange, market=f"{quote}/EUR", fee=cfg.require(f"fees.{quote}.conversion"))
 
 
 def _setup(args, cfg: Config):
@@ -234,6 +234,7 @@ def cmd_final_exam(args, cfg: Config) -> int:
     fx_market = None if args.quote == cfg.require("general.base_currency") else f"{args.quote}/EUR"
     ev = final_exam(conn, store, guard, exchange, cls, markets, params, args.timeframe,
                     CostModel.from_config(cfg, args.quote), fx_market=fx_market,
+                    fx_fee=cfg.require(f"fees.{args.quote}.conversion") if fx_market else 0,
                     max_gap_bars=allowed_gap_bars(args.timeframe, cfg.require("data.max_no_trade_hours")), **common)
     print("ABSCHLUSSPRUEFUNG auf dem unberuehrten Datensatz\n")
     print(ev.render().replace("BESTANDEN (vorlaeufig, Walk-Forward steht aus)", "BESTANDEN"))
@@ -340,8 +341,9 @@ def cmd_paper(args, cfg: Config) -> int:
         prices = LastClosePrices(CandleStore(conn, full_access="trading"), source.name)
         print("TESTDATEN: Zufallskurse, keine echten Maerkte.")
     else:
-        source = CcxtSource(cfg.require("general.exchange"))
-        prices = CcxtPrices(source._client)
+        source = _market_data(cfg.require("general.exchange"))
+        # Bitvavo: eigener Client fuer Kerzen UND Kurse (Decimal, ein Zaehler fuers Anfragelimit)
+        prices = source if isinstance(source, BitvavoPublic) else CcxtPrices(source._client)
     url = os.environ.get("HEALTHCHECK_URL")
     engine, runner = build_paper(conn, cfg, source=source, prices=prices, ping=heartbeat.url_ping(url) if url else None,
                                  agents=False if args.synthetic else None)   # Testdaten: keine Abrufe im Netz

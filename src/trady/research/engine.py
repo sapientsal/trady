@@ -149,6 +149,7 @@ def run_backtest(
     if unknown:
         raise ValueError(f"Maerkte fehlen im Datensatz: {sorted(unknown)}")
     fx = fx or ConstantFx(1)
+    keep = ONE - fx.fee        # Anteil, der nach der Tauschgebuehr Euro <-> Quote-Waehrung bleibt (je Richtung)
     initial_capital, min_rebalance = dec(initial_capital), dec(min_rebalance)
     protective_stop = None if protective_stop is None else dec(protective_stop)
     step = timeframe_ms(dataset.timeframe)
@@ -237,7 +238,7 @@ def run_backtest(
         measuring = ts >= eval_start
         if measuring and cash is None:
             # Startkapital in Euro wird zum zuletzt bekannten Kurs in die Quote-Waehrung getauscht
-            cash = initial_capital / fx.rate_at(ts)
+            cash = initial_capital / fx.rate_at(ts) * keep
             res.initial_quote = cash
 
         # 1) Offene Orders aus frueheren Kerzen ausfuehren: Verkaeufe zuerst, dann Kaeufe
@@ -285,7 +286,7 @@ def run_backtest(
             assert cash is not None
             position_value = sum((qty[m] * last_close[m] for m in qty if qty[m] > 0), ZERO)
             equity_quote = cash + position_value
-            res.equity.append((close_time, equity_quote * fx.rate_at(close_time)))
+            res.equity.append((close_time, equity_quote * fx.rate_at(close_time) * keep))
             res.equity_quote.append((close_time, equity_quote))
             res.invested.append(position_value > DUST)
 
@@ -348,7 +349,7 @@ def run_backtest(
             res.fees += fee
             res.fills.append(Fill(res.end, market, Side.SELL, amount, price, last_close[market], fee,
                                   OrderType.MARKET, last_ts, "Abschnittsende"))
-        res.equity[-1] = (res.end, cash * fx.rate_at(res.end))
+        res.equity[-1] = (res.end, cash * fx.rate_at(res.end) * keep)
         res.equity_quote[-1] = (res.end, cash)
     res.open_positions = {m: q for m, q in qty.items() if q > 0}
     return res
