@@ -308,3 +308,15 @@ Ab hier gilt die V1.1-Ergänzung des Bauplans. Frühere Entscheidungen, die ihr 
 | 221 | Die Punkte 9 und 10 lassen sich nachziehen, ohne neu zu rechnen (`trady validate N --refresh`): Die Abschlussprüfung liegt zeitlich nach dem Prüfprogramm, Einwände schließt der Nutzer danach. Das Ergebnis ist ein neuer Eintrag mit Verweis auf den alten | Ergebnisse werden nie überschrieben |
 | 222 | `trady final-exam` nimmt nur noch eine Version aus dem Register. Der frühere Weg über den Strategienamen ist als Befehl entfernt | Sonst ließe sich eine Prüfung am Register vorbei verbrauchen |
 | 223 | Kostenregel (15 % des Trade-Risikos): `trady cost-check` rechnet je Strategie und Markt nach, ob die Regel mit dem Stop-Abstand erfüllbar ist. Trade-Risiko = Stop-Abstand + Kosten. Durchgesetzt wird die Regel je Trade vom Risk Manager in Phase 3 | Vorgabe vom 09.12.2026: berichten, nicht entscheiden |
+
+## 224. Niedrige Listenpunkte in Phase 2 abgearbeitet (09.12.2026)
+
+- Punkt 32: `load_dataset` prüft in der Abschlussprüfung den Euro-Kurs, bevor es Kerzen lädt. Der Zeitraum kommt aus den
+  gespeicherten Zeitstempeln (`store.span`), nicht aus den Kerzen selbst.
+- Punkt 24: `max_gap_bars` hat keinen festen Standardwert 3 mehr. Ohne Angabe gilt `allowed_gap_bars(timeframe, 8)`,
+  derselbe Wert wie `data.max_no_trade_hours`; ein Test hält Konstante und Konfiguration gleich.
+- Punkt 23: `_fx` in der Kommandozeile prüft die Abdeckung des Euro-Kurses vor dem Lauf.
+- Punkt 20: `months_before` nimmt den letzten gültigen Tag des Zielmonats statt pauschal den 28.
+- Punkt 18: Tests für drei der bisher unbemerkten Mutationen.
+- Der Test zur Prozess-Sperre wartet bis zu 10 Sekunden auf die Freigabe durch Postgres (unter Last war er einmal rot,
+  weil der Server die Verbindung noch nicht beendet hatte). Die Sperre selbst ist unverändert.

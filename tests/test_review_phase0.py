@@ -330,7 +330,17 @@ def test_second_trading_process_for_the_same_account_is_refused(new_database):
     with pytest.raises(RuntimeError, match="laeuft bereits ein Handelsprozess"):
         second.start()
     first.engine.conn.close()                                          # Prozess endet: die Sperre ist frei
-    second.start()
+    # Postgres gibt die Sperre frei, sobald der Serverprozess der Verbindung beendet ist; unter Last dauert das kurz
+    import time
+    deadline = time.monotonic() + 10
+    while True:
+        try:
+            second.start()
+            break
+        except RuntimeError:
+            if time.monotonic() > deadline:
+                raise
+            time.sleep(0.05)
 
 
 # --- F10: Marktphase --------------------------------------------------------

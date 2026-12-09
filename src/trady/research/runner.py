@@ -228,7 +228,7 @@ def final_exam(
     timeframe: str,
     costs: CostModel,
     fx_market: str | None = None,
-    max_gap_bars: int = 3,
+    max_gap_bars: int | None = None,
     fx_fee: Decimal | str | int = 0,
     exam_name: str | None = None,
     wrap: Callable[[Strategy], Strategy] | None = None,

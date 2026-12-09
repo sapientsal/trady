@@ -158,7 +158,7 @@ def test_fill_small_gaps_uses_only_previous_close():
 
 def test_months_before():
     assert from_ms(months_before(T1, 6)).strftime("%Y-%m-%d") == "2023-07-01"
-    assert from_ms(months_before(T0 + 30 * DAY, 2)).strftime("%Y-%m-%d") == "2021-11-28"
+    assert from_ms(months_before(T0 + 30 * DAY, 2)).strftime("%Y-%m-%d") == "2021-11-30"   # 31. Januar minus 2 Monate: letzter Novembertag
 
 
 @pytest.fixture
@@ -214,6 +214,6 @@ def test_dataset_refuses_bad_data(store, conn):
 def test_dataset_fills_small_gaps_and_reports(store, conn):
     src = SyntheticSource(start=T0, end=T1, drop={"BTC/EUR": {T0 + 10 * DAY, T0 + 11 * DAY}})
     download_history(src, store, "BTC/EUR", "1d", T0, T1)
-    ds = load_dataset(store, "synthetic", ["BTC/EUR"], "1d", HoldoutGuard(conn))
+    ds = load_dataset(store, "synthetic", ["BTC/EUR"], "1d", HoldoutGuard(conn), max_gap_bars=3)
     assert ds.filled["BTC/EUR"] == 2
     assert ds.candles["BTC/EUR"][10].volume == 0.0

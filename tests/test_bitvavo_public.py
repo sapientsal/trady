@@ -209,6 +209,7 @@ def test_dataset_fills_no_trade_pauses_up_to_the_limit_and_refuses_longer_ones_w
     assert data.start == T0 + 320 * HOUR and data.filled == {"XRP/USDC": 8}
     filled = [c for c in data.candles["XRP/USDC"] if T0 + 900 * HOUR <= c.ts < T0 + 908 * HOUR]
     assert len(filled) == 8 and all(c.volume == 0 and c.open == c.high == c.low == c.close == D("100.5") for c in filled)
-    # mit der alten festen Grenze (3 Kerzen) waere schon die 8-Stunden-Pause ein Fehler
+    # ohne Angabe gilt dieselbe Regel (8 Stunden), eine engere Grenze lehnt die 8-Stunden-Pause ab
+    assert load_dataset(research, "bitvavo", ["XRP/USDC"], "1h", guard, start=T0 + 320 * HOUR).filled == {"XRP/USDC": 8}
     with pytest.raises(DataQualityError, match="Luecke von 8 Kerzen"):
-        load_dataset(research, "bitvavo", ["XRP/USDC"], "1h", guard, start=T0 + 320 * HOUR)
+        load_dataset(research, "bitvavo", ["XRP/USDC"], "1h", guard, start=T0 + 320 * HOUR, max_gap_bars=3)

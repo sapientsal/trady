@@ -22,6 +22,10 @@ class DataQualityError(RuntimeError):
     """Die Daten haben die Pruefung nicht bestanden. Kein Backtest."""
 
 
+# Standard fuer Aufrufe ohne Konfiguration; derselbe Wert wie ``data.max_no_trade_hours`` (ein Test haelt beide gleich)
+DEFAULT_NO_TRADE_HOURS = 8
+
+
 def allowed_gap_bars(timeframe: str, max_no_trade_hours: float, min_bars: int = 0) -> int:
     """So viele aufeinanderfolgende Kerzen duerfen fehlen und gelten als "kein Handel".
 
@@ -76,7 +80,7 @@ def load_dataset(
     variant_key: str | None = None,
     start: int | None = None,
     warmup_bars: int = 0,
-    max_gap_bars: int = 3,
+    max_gap_bars: int | None = None,
     quality_kwargs: dict | None = None,
     claim: bool = True,
     fx_market: str | None = None,
@@ -93,6 +97,8 @@ def load_dataset(
         raise HoldoutError("Der unberuehrte Datensatz laesst sich nicht laden, ohne den Versuch zu verbrauchen.")
     if segment not in ("dev", "holdout"):
         raise ValueError("segment muss 'dev' oder 'holdout' sein")
+    if max_gap_bars is None:
+        max_gap_bars = allowed_gap_bars(timeframe, DEFAULT_NO_TRADE_HOURS)
     step = timeframe_ms(timeframe)
     bounds = guard.boundary()
     if bounds is None:
@@ -122,6 +128,24 @@ def load_dataset(
         # zu den Forschungsdaten, und gesperrt ist erst, was danach kommt.
         lo, hi = start, locked_from(store.conn)
 
+    # Der Euro-Kurs wird VOR den Kerzen geprueft: scheitert er, hat noch niemand gesperrte Kerzen gesehen
+    # (der Versuch bleibt dann erhalten). Der Zeitraum kommt aus den gespeicherten Zeitstempeln, nicht aus den Kerzen.
+    fx_candles = None
+    if segment == "holdout" and fx_market is not None:
+        fx_candles = store.load(exchange, fx_market, timeframe, None, hi, grant=grant, _exam_internal=True)
+        try:
+            if not fx_candles:
+                raise ValueError(f"Kein Euro-Kurs {fx_market} gespeichert")
+            spans = [s for m in markets if (s := store.span(exchange, m, timeframe))]
+            if not spans:
+                raise DataQualityError(f"Keine Kerzen fuer {markets} {timeframe} auf {exchange} gespeichert")
+            first = max(lo, min(s[0] for s in spans))
+            last = min(hi, max(s[1] for s in spans) + step)
+            FxSeries(fx_candles, timeframe, market=fx_market).require_coverage(first, last)
+        except (ValueError, DataQualityError) as exc:
+            guard.release(grant, f"Euro-Kurs nicht brauchbar: {exc}")
+            raise
+
     data: dict[str, list[Candle]] = {}
     reports: dict[str, QualityReport] = {}
     filled: dict[str, int] = {}
@@ -145,19 +169,7 @@ def load_dataset(
                 guard.release(grant, f"Datenpruefung {market} nicht bestanden")
             raise DataQualityError(f"Datenpruefung fehlgeschlagen, kein Backtest:\n{rep.summary()}{hint}")
         data[market], reports[market], filled[market] = candles, rep, n_filled
-    fx_candles = None
     if segment == "holdout":
-        if fx_market is not None:
-            fx_candles = store.load(exchange, fx_market, timeframe, None, hi, grant=grant, _exam_internal=True)
-            try:
-                if not fx_candles:
-                    raise ValueError(f"Kein Euro-Kurs {fx_market} gespeichert")
-                first = min(c[0].ts for c in data.values())
-                last = max(c[-1].ts for c in data.values()) + step
-                FxSeries(fx_candles, timeframe, market=fx_market).require_coverage(first, last)
-            except ValueError as exc:
-                guard.release(grant, f"Euro-Kurs nicht brauchbar: {exc}")
-                raise
         # Verbraucht wird erst jetzt: Kerzen und Euro-Kurs sind geladen und geprueft, die Auswertung findet wirklich
         # statt. Scheitert vorher eine Pruefung, bleibt der einmalige Versuch erhalten (mit Grund im Protokoll).
         guard.claim(strategy, variant_key)

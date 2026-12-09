@@ -154,13 +154,21 @@ def cmd_download(args, cfg: Config) -> int:
     return 0 if ok else 1
 
 
-def _fx(cfg: Config, store: CandleStore, exchange: str, quote: str, timeframe: str, end: int):
+def _fx(cfg: Config, store: CandleStore, exchange: str, quote: str, timeframe: str, end: int, start: int | None = None):
+    """Euro-Kurs der Quote-Waehrung. Mit ``start`` wird vorab geprueft, dass er den ganzen Zeitraum deckt."""
     if quote == cfg.require("general.base_currency"):
         return ConstantFx(1.0)
     candles = store.load(exchange, f"{quote}/EUR", timeframe, None, end)
     if not candles:
         raise SystemExit(f"Kein Euro-Kurs fuer {quote} gespeichert. Erst 'trady download' ausfuehren.")
-    return FxSeries(candles, timeframe, exchange=exchange, market=f"{quote}/EUR", fee=cfg.require(f"fees.{quote}.conversion"))
+    fx = FxSeries(candles, timeframe, exchange=exchange, market=f"{quote}/EUR", fee=cfg.require(f"fees.{quote}.conversion"))
+    if start is not None:
+        try:
+            fx.require_coverage(start, end)
+        except ValueError as exc:
+            raise SystemExit(f"Euro-Kurs deckt den Zeitraum nicht, kein Lauf: {exc}. "
+                             f"'trady download' ausfuehren oder ein spaeteres Startdatum (--start) waehlen.") from exc
+    return fx
 
 
 def _setup(args, cfg: Config):
@@ -198,7 +206,7 @@ def cmd_backtest(args, cfg: Config) -> int:
     conn, store, exchange, markets, cls, guard, common = _setup(args, cfg)
     params = _parse_params(args.param)
     dataset = load_dataset(store, exchange, markets, args.timeframe, guard, **_data_args(args, cfg))
-    fx = _fx(cfg, store, exchange, args.quote, args.timeframe, dataset.end)
+    fx = _fx(cfg, store, exchange, args.quote, args.timeframe, dataset.end, dataset.start)
 
     def factory():
         strategy = cls(markets, **params)
@@ -218,7 +226,7 @@ def cmd_walkforward(args, cfg: Config) -> int:
         options[key] = [_parse_params([f"{key}={v}"])[key] for v in raw.split(",")]
     grid = expand_grid(options) if options else None
     dataset = load_dataset(store, exchange, markets, args.timeframe, guard, **_data_args(args, cfg))
-    fx = _fx(cfg, store, exchange, args.quote, args.timeframe, dataset.end)
+    fx = _fx(cfg, store, exchange, args.quote, args.timeframe, dataset.end, dataset.start)
     per_day = 86_400_000 // timeframe_ms(args.timeframe)
     wf = walk_forward(
         conn, cls, markets, dataset, CostModel.from_config(cfg, args.quote), grid=grid,
@@ -286,7 +294,7 @@ def cmd_validate(args, cfg: Config) -> int:
     quote = v.markets[0].split("/")[1]
     args.timeframe = v.timeframe
     data = load_dataset(store, v.exchange, v.markets, v.timeframe, guard, **_data_args(args, cfg))
-    fx = _fx(cfg, store, v.exchange, quote, v.timeframe, data.end)
+    fx = _fx(cfg, store, v.exchange, quote, v.timeframe, data.end, data.start)
     venue_exchange, venue_quote = _venue_market(cfg, v)
     venue = venue_costs = venue_fx = None
     # Testdaten haben keinen Handelsmarkt: Punkt 8 bleibt dann offen
@@ -296,7 +304,7 @@ def cmd_validate(args, cfg: Config) -> int:
                              max_gap_bars=allowed_gap_bars(v.timeframe, cfg.require("data.max_no_trade_hours")),
                              **({"start": _day(args.venue_start)} if args.venue_start else {}))
         venue_costs = CostModel.from_config(cfg, venue_quote)
-        venue_fx = _fx(cfg, store, venue_exchange, venue_quote, v.timeframe, venue.end)
+        venue_fx = _fx(cfg, store, venue_exchange, venue_quote, v.timeframe, venue.end, venue.start)
     options: dict[str, list[Any]] = {}
     for item in args.grid:
         key, _, raw = item.partition("=")

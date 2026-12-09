@@ -492,7 +492,7 @@ def run_exam(
     markets: list[str] | None = None,
     fx_market: str | None = None,
     fx_fee: Decimal | str | int = 0,
-    max_gap_bars: int = 3,
+    max_gap_bars: int | None = None,
     ctx: RunContext | None = None,
     cfg: GateConfig = GateConfig(),
     initial_capital: Decimal | int | str = 1000,

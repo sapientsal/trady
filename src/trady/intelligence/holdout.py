@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+import calendar
 import json
 
 from dataclasses import dataclass
@@ -32,7 +33,7 @@ def months_before(ts: int, months: int) -> int:
     dt = from_ms(ts)
     total = dt.year * 12 + (dt.month - 1) - months
     year, month = divmod(total, 12)
-    day = min(dt.day, 28)  # vermeidet ungueltige Tage wie 31. Februar
+    day = min(dt.day, calendar.monthrange(year, month + 1)[1])  # 31. Maerz minus 1 Monat = letzter Februartag
     return to_ms(datetime(year, month + 1, day, tzinfo=timezone.utc))
 
 
