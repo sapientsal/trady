@@ -14,5 +14,21 @@ Abweichungen werden vorgeschlagen und erst nach Zustimmung umgesetzt.
 
 ## Offene Vorschläge
 
-Noch keine. Die Prüfung von Phase 0 (`REVIEW.md`, `REVIEW-NACHPRUEFUNG.md`) hat keine Änderung am Bauplan nötig
+### Zweite Börse für Forschungsdaten (09.12.2026) – wartet auf Entscheidung
+
+- **Anlass:** Der Bauplan (E) verlangt als Forschungsdaten die lange Historie „einer zweiten Börse“. Gedacht
+  war Kraken.
+- **Beleg:** Lese-Test vom 09.12.2026: Krakens Kerzen-Schnittstelle liefert nur die letzten 720 Kerzen
+  (1h: 30 Tage, 1d: zwei Jahre, 1m: 12 Stunden), egal welcher Startzeitpunkt angefragt wird. Siehe
+  `docs/BITVAVO.md`.
+- **Vorschlag A (empfohlen):** Kerzen aus Krakens öffentlicher Handelshistorie (`/0/public/Trades`) selbst
+  bilden. Reicht bis 2019 zurück, kein Schlüssel, keine neue Adresse. Dauert einmalig mehrere Stunden je
+  Markt und läuft deshalb auf dem Server.
+- **Vorschlag B:** Krakens herunterladbares Kerzen-Archiv. Schneller, braucht aber die Freigabe einer
+  weiteren Adresse und liegt als Datei außerhalb der Schnittstelle.
+- **Vorschlag C:** Vorerst ohne zweite Börse. Bitvavo selbst liefert die Euro-Paare seit 2019 bis zur
+  Minutenkerze. Die zweite Börse wäre nur eine Gegenprobe.
+- **Stand:** Nichts davon ist gebaut. Bis zur Entscheidung sind Forschungsdaten = Bitvavo Euro-Paare.
+
+Die Prüfung von Phase 0 (`REVIEW.md`, `REVIEW-NACHPRUEFUNG.md`) hat keine Änderung am Bauplan nötig
 gemacht. Was aus der Prüfung bewusst in spätere Phasen gehört, steht in `docs/OFFENE-PUNKTE.md`.

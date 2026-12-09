@@ -18,6 +18,7 @@ daytrading = "USDC"
 max_no_trade_hours = 8           # Bitvavo liefert fuer Intervalle ohne Handel keine Kerze. Bis zu dieser Dauer gilt
                                  # eine Pause als "kein Handel" und wird flach aufgefuellt. Laengere Pausen: kein Backtest.
 history_years = 5
+refresh_days = 3                 # bei jedem Download die letzten Tage erneut laden: traegt verspaetete Kerzen nach
 timeframes = ["1h", "1d"]
 holdout_months = 6               # Unberuehrter Datensatz (Bauplan 5)
 outlier_return_threshold = 0.35  # Kerzenrendite, ab der ein Ausreisser gemeldet wird

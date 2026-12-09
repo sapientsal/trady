@@ -70,6 +70,29 @@ def test_download_resumes_without_refetching(store, synthetic):
     assert res.report.coverage == 1.0
 
 
+def test_download_refresh_backfills_a_late_candle(store, synthetic):
+    """Eine Kerze, die die Boerse erst nachtraeglich liefert, wird beim naechsten Lauf nachgetragen."""
+    mid = T0 + 300 * DAY
+    late = mid - 2 * DAY
+
+    class Late:
+        name, max_limit = synthetic.name, synthetic.max_limit
+        hide = True
+
+        def fetch_candles(self, market, timeframe, since, limit):
+            return [c for c in synthetic.fetch_candles(market, timeframe, since, limit) if not (self.hide and c.ts == late)]
+
+    source = Late()
+    download_history(source, store, "BTC/EUR", "1d", T0, mid)
+    assert late not in {c.ts for c in store.load("synthetic", "BTC/EUR", "1d")}
+    source.hide = False
+    download_history(source, store, "BTC/EUR", "1d", T0, mid + DAY)             # ohne Nachladen bleibt das Loch
+    assert late not in {c.ts for c in store.load("synthetic", "BTC/EUR", "1d")}
+    res = download_history(source, store, "BTC/EUR", "1d", T0, mid + 2 * DAY, refresh_bars=5)
+    assert late in {c.ts for c in store.load("synthetic", "BTC/EUR", "1d")}
+    assert res.report.missing == 0
+
+
 def test_download_continues_over_empty_pages_and_reports_gap(store):
     # 30 Tage ohne Daten: mehr als eine Seite (max_limit=10)
     hole = {T0 + i * DAY for i in range(50, 80)}

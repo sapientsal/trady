@@ -10,9 +10,11 @@ Stand: Paper Trading. Es wird kein echtes Geld bewegt, es braucht keinen Börsen
 | Dashboard | `trady dashboard --host 0.0.0.0 --port 8080` | Übersicht (nur lesend). `/health` für den Wächter gibt es nur mit `TRADY_HEALTH_TOKEN` (mindestens 32 Zeichen, als Bearer-Token) |
 | Research | `trady research-jobs` | Eigener Prozess: Abgleich Paper gegen Backtest, Vorwärtstests, Neu-Optimierung als Vorschlag. Sendet nie Orders |
 | Wächter | `trady watchdog` | Alarm per Telegram, wenn das Lebenszeichen ausbleibt |
-| Spread-Messung | `trady record-spread --minutes 10080` | Einmalig eine Woche: USDC gegen Euro |
+| Spread-Messung | `trady record-spread --forever` | Dauerdienst: Spread und Orderbuchtiefe aller Märkte aufzeichnen (Bauplan J). Auswertung mit `trady spread-report` |
+| Daten | `trady download` (täglich) | Neue Kerzen laden, die letzten 3 Tage nachtragen |
 
 Alle Dienste nutzen dieselbe PostgreSQL-Datenbank der Umgebung `paper` (`TRADY_DATABASE_URL`).
+Damit Backtest-Läufe für Freigaben zählen, bekommt das Image den Commit als `TRADY_COMMIT` und seine Kennung als `TRADY_IMAGE`.
 Notabschaltung als eigenes Programm, tägliche Sicherung außerhalb des Servers und Monitoring kommen in Phase 4 dazu.
 
 ## Einrichten in Coolify

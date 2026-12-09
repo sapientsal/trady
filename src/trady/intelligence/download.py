@@ -35,6 +35,7 @@ def download_history(
     max_empty_pages: int = 10_000,
     quality_kwargs: dict | None = None,
     max_tail_bars: int = 3,
+    refresh_bars: int = 0,
 ) -> DownloadResult:
     """Laedt alle Kerzen mit ``start <= ts < end`` seitenweise und prueft sie.
 
@@ -47,7 +48,9 @@ def download_history(
     if resume:
         span = store.span(source.name, market, timeframe)
         if span and span[0] <= cursor <= span[1]:
-            cursor = span[1] + step  # vorhandene Daten nicht erneut laden
+            # Vorhandene Daten nicht erneut laden - bis auf die letzten ``refresh_bars`` Kerzen: eine Kerze, die
+            # die Boerse erst nachtraeglich liefert, wird so beim naechsten Lauf nachgetragen.
+            cursor = max(cursor, span[1] + step - refresh_bars * step)
     pages = fetched = empty = 0
     page_span = source.max_limit * step
 

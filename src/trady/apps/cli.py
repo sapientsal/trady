@@ -115,6 +115,9 @@ def cmd_download(args, cfg: Config) -> int:
     timeframes = args.timeframes or cfg.require("data.timeframes")
     quotes = args.quotes or cfg.require("general.quote_candidates")
     years = args.years or cfg.require("data.history_years")
+    refresh_days = cfg.require("data.refresh_days") if args.refresh_days is None else args.refresh_days
+    if refresh_days < 0:
+        raise SystemExit("--refresh-days darf nicht negativ sein.")
     ok = True
     for timeframe in timeframes:
         step = timeframe_ms(timeframe)
@@ -128,7 +131,8 @@ def cmd_download(args, cfg: Config) -> int:
             try:
                 res = download_history(source, store, market, timeframe, start, end,
                                        quality_kwargs={"outlier_return": cfg.require("data.outlier_return_threshold")},
-                                       max_tail_bars=allowed_gap_bars(timeframe, cfg.require("data.max_no_trade_hours")))
+                                       max_tail_bars=allowed_gap_bars(timeframe, cfg.require("data.max_no_trade_hours")),
+                                       refresh_bars=int(refresh_days * 86_400_000 // step))
             except Exception as exc:               # Fehler sichtbar machen, nicht verschlucken
                 print(f"{market} {timeframe}: FEHLER beim Laden: {exc}")
                 ok = False
@@ -577,6 +581,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--timeframes", nargs="*")
     p.add_argument("--quotes", nargs="*")
     p.add_argument("--years", type=float)
+    p.add_argument("--refresh-days", type=float, help="so viele letzte Tage erneut laden (verspaetete Kerzen nachtragen)")
     p.set_defaults(func=cmd_download)
 
     p = sub.add_parser("backtest", help="Strategie auf den Entwicklungsdaten pruefen")

@@ -34,7 +34,10 @@ trady strategies                 # Steckbriefe aller Strategien
 trady download                   # 5 Jahre Kerzen von Bitvavo laden und prüfen (öffentlich, kein Schlüssel)
 trady backtest sma_trend         # Prüflauf auf den Entwicklungsdaten, Euro-Paare
 trady backtest breakout --quote USDC -p entry_lookback=30
-trady record-spread --minutes 10080   # eine Woche Spread aufzeichnen (USDC gegen Euro)
+trady record-spread --forever    # Spread und Tiefe dauerhaft aufzeichnen (Server)
+trady engine-check               # Kontrolltests der Backtest-Engine
+trady runs                       # gespeicherte Läufe
+trady rerun <id>                 # Lauf wiederholen und Ergebnis vergleichen
 trady spread-report
 trady walkforward sma_trend -g fast=20,50 -g slow=100,200   # nur ungesehene Abschnitte zählen
 trady final-exam sma_trend --confirm-once                   # unberührter Datensatz, genau einmal
