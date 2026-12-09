@@ -16,6 +16,7 @@ from trady.backtest.engine import run_backtest
 from trady.data.dataset import Dataset
 from trady.data.store import CandleStore
 from trady.db import audit
+from trady.learning.performance import twr
 from trady.models import timeframe_ms
 from trady.strategies.base import Strategy
 from trady.trading.engine import TradingEngine
@@ -56,7 +57,7 @@ def compare_paper_to_backtest(
         step = timeframe_ms(slot.timeframe)
         first_close, last_close = rows[0]["ts"], rows[-1]["ts"]
         allocated = engine._sleeve(name)["allocated"]
-        paper = rows[-1]["equity"] / allocated - 1
+        paper = twr(conn, engine.account_id, engine.mode, name)     # bereinigt um Kapitalverschiebungen
 
         fresh = factories[name]()
         eval_start = first_close - step

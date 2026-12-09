@@ -160,3 +160,18 @@ unter `[risk]` und sind unten im Etappenbericht als offene Frage an dich aufgef�
 | 97 | News-Agent bewertet jede Meldung einmal im Stapel (alle 30 Minuten). Zum Signal wird nur noch gerechnet: Summe aus Richtung mal Wichtigkeit der letzten 24 Stunden | Ein Aufruf je halbe Stunde statt einer je Signal. Das Urteil ist nachvollziehbar |
 | 98 | Telegram-Kanäle als Quelle sind noch nicht angebunden | Braucht ein eigenes Nutzerkonto mit Telefonnummer (Bauplan 8). Die Quellen sind steckbar, der Kanal-Leser kommt dazu, sobald das Konto da ist |
 | 99 | Die Feed-Adressen in der Konfiguration sind nicht gegen das Netz geprüft | Die Entwicklungsumgebung hat keinen Zugang. Eine ausgefallene Quelle wird protokolliert und hält die anderen nicht auf |
+
+## Modul 12: Lernkreislauf Stufe 1
+
+| # | Entscheidung | Warum |
+|---|---|---|
+| 100 | Umverteilt wird einmal pro Woche und nur innerhalb eines Topfs. Die Aufteilung zwischen Swing und Day Trading bleibt unberührt | Die Topf-Aufteilung ist eine Risikogrenze. Die fasst der Bot nie selbst an |
+| 101 | Grenzen 5 % und 40 % gelten für den Anteil am Gesamtkapital. Je Woche bewegt sich ein Anteil höchstens um 5 Prozentpunkte | Bauplan 8b. Kleine Schritte, damit der Bot Mustern folgt und nicht dem Zufall einer Woche |
+| 102 | Maßstab ist die Rendite der letzten 28 Tage. Eine Strategie mit weniger als 5 Trades in dieser Zeit zählt als Durchschnitt | Ohne Trades gibt es nichts zu beurteilen |
+| 103 | Wer 10 Punkte über dem Schnitt des Topfs liegt, bekommt das 1,5-Fache des Gleichgewichts, wer 10 Punkte darunter liegt, die Hälfte | Einfache, begrenzte Regel statt einer Optimierung, die sich an Rauschen anpasst |
+| 104 | Verschoben wird nur freies Bargeld. Offene Positionen werden für eine Umverteilung nie verkauft | Keine zusätzlichen Gebühren, kein Eingriff in laufende Trades |
+| 105 | Leistung wird zeitgewichtet gemessen: Zu- und Abflüsse zählen nicht als Gewinn oder Verlust. Auch der Abgleich Paper gegen Backtest rechnet so | Sonst sähe eine Strategie gut aus, nur weil sie Kapital bekommen hat |
+| 106 | Marktphasen: Hat eine Strategie in der aktuellen Phase mindestens 10 eigene Trades, wird ihr Gewicht mit 1,25 (im Schnitt Gewinn) oder 0,75 (im Schnitt Verlust) multipliziert | „Muster lernen“ braucht Belege. Darunter gibt es kein Urteil |
+| 107 | Agenten-Auswertung: Trefferquote (zustimmen bei Gewinn, ablehnen bei Verlust) und Filter-Effekt (Ergebnis ohne die Trades, die der Agent blockiert hätte). kein_urteil zählt nicht mit | Genau die Frage aus dem Bauplan: Wären die Ergebnisse mit Filter besser gewesen? |
+| 108 | Bei Notabschaltung oder Halt wird nichts umverteilt | Erst klären, dann weiterarbeiten |
+| 109 | Der Lernbericht geht wöchentlich per Telegram und steht zusätzlich in der Datenbank | Bauplan 8b. Ohne Telegram-Token liegt er im Dashboard |

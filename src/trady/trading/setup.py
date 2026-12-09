@@ -12,6 +12,7 @@ from trady.config import Config
 from trady.data.store import CandleStore
 from trady.db import DEFAULT_ACCOUNT_ID, kv_get, kv_set
 from trady.execution.paper import PaperExecutor
+from trady.learning.report import LearningLoop
 from trady.ops import heartbeat
 from trady.ops.notify import Notifier
 from trady.risk.limits import load_limits, seed_limits
@@ -76,6 +77,7 @@ def build_paper(conn: sqlite3.Connection, cfg: Config, *, source: Any = None, pr
         agents = agents or build_agents(conn, cfg, clock=clock, notify=notifier.send)
         agents.attach(engine)
         background.append(agents.process)
+    background.append(LearningLoop(engine, notifier, clock=clock).tick)
     runner = LiveRunner(engine, source, prices, store, notifier, clock=clock, sleep=sleep, ping=ping, daily=daily,
                         background=background)
     return engine, runner

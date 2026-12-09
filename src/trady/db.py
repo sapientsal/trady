@@ -252,6 +252,32 @@ CREATE TABLE IF NOT EXISTS agent_evaluations (
     cost_usd REAL NOT NULL DEFAULT 0
 );
 
+-- Kapitalverschiebungen zwischen Strategien (Lernkreislauf Stufe 1). Summe je Vorgang = 0.
+CREATE TABLE IF NOT EXISTS capital_transfers (
+    id INTEGER PRIMARY KEY,
+    account_id INTEGER NOT NULL REFERENCES accounts(id),
+    mode TEXT NOT NULL,
+    ts INTEGER NOT NULL,
+    strategy TEXT NOT NULL,
+    amount REAL NOT NULL,              -- positiv = Zufluss
+    reason TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_capital_transfers ON capital_transfers (account_id, mode, strategy, ts);
+
+-- Vorschlaege des Lernkreislaufs (Stufe 2). Nichts davon wirkt ohne bestandenen Test.
+CREATE TABLE IF NOT EXISTS proposals (
+    id INTEGER PRIMARY KEY,
+    account_id INTEGER NOT NULL REFERENCES accounts(id),
+    ts INTEGER NOT NULL,
+    kind TEXT NOT NULL,                -- parameter | strategie
+    strategy TEXT NOT NULL,
+    payload_json TEXT NOT NULL DEFAULT '{}',
+    status TEXT NOT NULL,              -- offen | im_test | bestanden | verworfen | uebernommen
+    result_json TEXT NOT NULL DEFAULT '{}',
+    decided_by TEXT,
+    decided_ts INTEGER
+);
+
 -- Jeder Aufruf eines Sprachmodells mit Kosten (Bauplan 8: API-Kosten pro Tag mitloggen).
 CREATE TABLE IF NOT EXISTS agent_costs (
     id INTEGER PRIMARY KEY,
