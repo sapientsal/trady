@@ -66,7 +66,6 @@ Folge für die USDC-Märkte: Mit der 8-Stunden-Grenze beginnt die nutzbare Stund
 
 ## Nicht erneut geprüft
 
-- Gebühren (Bauplan J: Euro 0,15/0,25 %, USDC 0,05/0,05 %, Tausch USDC/EUR 0,10 %). Die Gebührenseite liegt
-  nicht auf den freigegebenen Adressen; die Konto-Abfrage braucht einen Schlüssel. Prüfung mit dem Schlüssel
-  in Phase 4.
+- Gebühren (Bauplan J: Euro 0,15/0,25 %, USDC 0,05/0,05 %, Tausch USDC/EUR 0,10 %): nicht von hier aus prüfbar.
+  Der Nutzer hat sie am 09.12.2026 an der offiziellen Gebührenseite geprüft; sie gelten als Kostenmodell.
 - Alles zu Orders (Typen, eigene Order-ID, Stops). Kommt mit dem Order State Manager.

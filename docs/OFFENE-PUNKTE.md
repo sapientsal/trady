@@ -60,6 +60,9 @@ Ergänzung ab Phase 1 (Vorgabe vom 09.12.2026):
 | 26 | Nachprüfung Phase 1, N12 | Ein Fehler nach dem Verbrauch der Abschlussprüfung kostet den Versuch, weil Verbrauch und Speichern des Ergebnisses nicht in einer Transaktion liegen | Phase 2 (Register) |
 | 27 | Nachprüfung Phase 1, N13 | Die Kontrolle „Handrechnung“ vergleicht nur das Endkapital; ein Euro-Kurs eine Kerze aus der Zukunft fiele dort nicht auf (der Zukunftstest prüft die Strategie, nicht den Kurs) | Phase 2 |
 | 28 | Nachprüfung Phase 1 | Die Korrekturen der Funde N1 bis N7 hat kein unabhängiger Prüfer mehr gesehen (zwei Runden sind die Grenze). Sie sind durch die Belegtests des Prüfers abgedeckt | Vollprüfung Ende Phase 3, oder früher auf Wunsch |
+| 29 | Vorgabe 09.12.2026 | Bei jeder Day-Trading-Strategie vermerken, wie viele unabhängige Trade-Gruppen die USDC-Historie (brauchbar ab 2025) hergibt. Reicht es nicht für die Mindestzahl (100), bleibt der Status Challenger mit verlängerter Paper-Phase (Bauplan E) | Phase 2 |
+| 30 | Vorgabe 09.12.2026 | Prüfen und berichten (keine Entscheidung treffen): Kann Day Trading auf den Euro-Paaren mit Limit-Orders die Kostenregel (Kosten höchstens 15 % des Trade-Risikos) überhaupt erfüllen? | Phase 2 |
+| 31 | Vorgabe 09.12.2026 | Server zunächst nur für Datenaufzeichnung (Spread, Tiefe, Kerzen) und als Ablage der Datensätze, ohne Handel und ohne Börsenschlüssel. Bitvavo- und Kraken-Daten dort dauerhaft ablegen | sobald der Server steht |
 
 ## Vermerk für Phase 4: Nachrichtenquellen und Quellenverwaltung (Vorgabe vom 09.12.2026)
 

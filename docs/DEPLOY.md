@@ -17,7 +17,36 @@ Alle Dienste nutzen dieselbe PostgreSQL-Datenbank der Umgebung `paper` (`TRADY_D
 Damit Backtest-Läufe für Freigaben zählen, bekommt das Image den Commit als `TRADY_COMMIT` und seine Kennung als `TRADY_IMAGE`.
 Notabschaltung als eigenes Programm, tägliche Sicherung außerhalb des Servers und Monitoring kommen in Phase 4 dazu.
 
-## Einrichten in Coolify
+## Stufe 0: Server nur für Daten (vor Phase 4)
+
+Zweck: Spread, Orderbuchtiefe und Kerzen dauerhaft aufzeichnen und die Datensätze (Bitvavo, Kraken) ablegen.
+Kein Handel, keine Börsenschlüssel, kein Telegram, kein Sprachmodell.
+
+**Größe:** 4 CPU-Kerne, 8 GB Arbeitsspeicher, 80 GB Platte (bei Hetzner z. B. CX32), Ubuntu 24.04, Standort
+Deutschland oder Finnland. Bedarf im ersten Jahr: Kerzen und Kraken-Archiv rund 10 GB, Orderbuch-Aufzeichnung
+rund 15 GB, dazu Sicherungen. Derselbe Server reicht später für Paper Trading und Dashboard.
+
+**Einrichten:**
+
+1. Coolify auf dem Server installieren, dieses Repository als Quelle verbinden (Build mit dem `Dockerfile`).
+2. PostgreSQL 16 als Dienst in Coolify, eine Datenbank für die Umgebung `paper`. Nicht nach außen öffnen.
+3. Secrets für alle Dienste: `TRADY_ENV=paper`, `TRADY_DATABASE_URL=postgresql://...`. Sonst nichts.
+4. Ein dauerhaftes Laufwerk (Volume) unter `/data` für die unveränderten Quelldateien.
+5. Dienste aus demselben Image:
+
+| Dienst | Befehl | Art |
+|---|---|---|
+| Schema | `trady db upgrade` | einmalig, vor allem anderen |
+| Spread und Tiefe | `trady record-spread --forever` | Dauerdienst, Neustart-Regel „unless-stopped“ |
+| Kerzen | `trady download --timeframes 1m 5m 15m 1h 1d --years 8` | geplante Aufgabe, täglich; der erste Lauf lädt die ganze Historie |
+| Kraken-Archiv | `trady kraken-import --zip … --sha256 … --dest /data/kraken`, danach `trady kraken-sample` | einmalig, siehe `docs/KRAKEN.md` |
+
+6. Ausgehende Verbindungen: nur `api.bitvavo.com`, `api.kraken.com`, `assets.kraken.com`. Eingehend: nur SSH
+   (Schlüssel, kein Passwort) und Coolify.
+
+Nach 7 Tagen: `trady spread-report`. Erst dann kann ein Lauf als Handelsplatz-Validierung zählen.
+
+## Einrichten in Coolify (Paper-Betrieb, Phase 4)
 
 1. Neues Projekt, Quelle: dieses Repository, Build mit dem `Dockerfile`.
 2. PostgreSQL 16 als Dienst in Coolify anlegen, eine Datenbank nur für diese Umgebung.
@@ -32,7 +61,7 @@ Notabschaltung als eigenes Programm, tägliche Sicherung außerhalb des Servers 
    Die Stops liegen in der Zwischenzeit an der Börse.
 5. Weitere Dienste aus demselben Image und mit denselben Secrets: `trady watchdog` und `trady research-jobs`.
 6. Dashboard: dritter Dienst mit `trady dashboard --host 0.0.0.0 --port 8080`, in Coolify eine Domain mit HTTPS davorlegen. Einmalig im Terminal des Containers den Admin anlegen: `trady dashboard-user <name>` (fragt das Passwort ab, mindestens 12 Zeichen). Ohne HTTPS funktioniert die Anmeldung absichtlich nicht.
-7. Für die Spread-Messung einen dritten Dienst mit `trady record-spread --minutes 10080` eine Woche laufen lassen, danach `trady spread-report`.
+7. Spread-Messung und Kerzen laufen schon seit Stufe 0 (siehe oben).
 
 Der Server braucht ausgehenden Zugriff auf `api.bitvavo.com`, `api.telegram.org`, `api.anthropic.com`, `api.alternative.me` und die Nachrichten-Feeds aus `config/default.toml`.
 
