@@ -100,3 +100,20 @@ unter `[risk]` und sind unten im Etappenbericht als offene Frage an dich aufgef�
 | 57 | Zu große Orders werden auf die Obergrenze gekürzt statt abgelehnt; jede Kürzung und jede Ablehnung wird protokolliert | Die Strategie bleibt handlungsfähig, das Risiko bleibt begrenzt |
 | 58 | Die Obergrenze je Position bezieht sich auf den Topf. Bei hoher Schwankung (ATR über 5 % vom Kurs) sinkt sie im selben Verhältnis | Betriebssicherung 5: bei hoher Volatilität kleinere Positionen |
 | 59 | Bei Verbindungsfehlern geht gar keine Order raus, auch kein Verkauf | Eine Order ohne sichere Verbindung kann doppelt oder gar nicht ankommen. Dafür liegt der Stop an der Börse |
+
+## Modul 8: Paper Trading, Ausführungsschicht, Trade-Tagebuch
+
+| # | Entscheidung | Warum |
+|---|---|---|
+| 60 | Backtest und Paper Trading rufen dieselben drei Funktionen für Market-, Limit- und Stop-Ausführung auf | Bauplan 6: gleiche Kosten- und Slippage-Annahmen. Ein Test spielt vier Strategien durch beide und vergleicht die Kapitalkurve Kerze für Kerze |
+| 61 | Jede Strategie bekommt eine eigene „Scheibe“ Kapital mit eigenem Cash und eigenen Positionen | Strategien lassen sich einzeln messen und später einzeln mit Kapital ausstatten (Lernkreislauf) |
+| 62 | Ablauf je Kerze in zwei Schritten: zur Eröffnung Market-Orders ausführen (Verkäufe zuerst), zum Schluss Limits und Stops prüfen und Strategien befragen | Entspricht dem Backtest. Live ist „Eröffnung“ der aktuelle Kurs direkt nach Kerzenschluss |
+| 63 | Die Order-ID wird aus Konto, Strategie, Markt, Signalzeit und Seite berechnet, nicht zufällig vergeben | Wird derselbe Anlass nach einem Absturz noch einmal verarbeitet, entsteht dieselbe ID und die Datenbank lehnt sie ab. Doppelte Orders sind so ausgeschlossen |
+| 64 | Jede Kerze wird höchstens einmal verarbeitet; der Stand steht in der Datenbank | Schutz nach Neustart und bei doppelt gelieferten Daten |
+| 65 | Die Paper-Börse führt ein eigenes Kontobuch, getrennt von der Buchführung des Bots | Der Abgleich mit dem Börsenkonto (Betriebssicherung 2) wird so schon im Paper-Betrieb wirklich geprüft |
+| 66 | Bei einer Abweichung im Abgleich hält der Bot an und meldet sich. Weiter geht es erst, wenn ein Mensch freigibt | Bauplan 7 |
+| 67 | Stop-Loss an der Börse je Position, als Anteil unter dem Einstandspreis je Topf einstellbar. Derselbe Stop ist auch im Backtest zuschaltbar | Betriebssicherung 1. Der Wert ist eine Risikogrenze und damit deine Entscheidung |
+| 68 | Mengen werden auf die Genauigkeit der Börse abgerundet, nie aufgerundet. Zu kleine Orders werden abgelehnt und gemeldet | Prüfung vor jeder Order (Robustheit 5) |
+| 69 | Bei der Notabschaltung werden offene Orders storniert und alle Positionen sofort verkauft. Strategien rechnen weiter mit, handeln aber nicht | So stimmt ihr Zustand, wenn ein Mensch den Betrieb wieder freigibt |
+| 70 | Fehler in Agenten oder Benachrichtigungen werden protokolliert und ändern nichts am Handel | Schattenmodus: Agenten können nichts auslösen und nichts verhindern |
+| 71 | Tagebuch-Eintrag entsteht beim vollständigen Schließen einer Position und ist danach unveränderbar | Ein Trade ist erst fertig, wenn er zu ist. Das Tagebuch ist die Grundlage für den Lernkreislauf |

@@ -50,6 +50,33 @@ class CostModel:
         )
 
 
+# --- Ausfuehrungsregeln -------------------------------------------------------
+# Backtest und Paper Trading nutzen genau diese Funktionen. So gelten in beiden
+# dieselben Kosten- und Slippage-Annahmen (Bauplan 6).
+
+def market_fill_price(ref_price: float, buy: bool, costs: CostModel) -> float:
+    """Preis einer Market-Order: Referenzpreis plus/minus halber Spread und Slippage."""
+    adj = costs.half_spread + costs.slippage
+    return ref_price * (1 + adj) if buy else ref_price * (1 - adj)
+
+
+def limit_is_filled(limit: float, bar: Candle, buy: bool, costs: CostModel) -> bool:
+    """Eine Limit-Order gilt nur als gefuellt, wenn der Kurs klar DURCH das Limit gehandelt hat."""
+    if buy:
+        return bar.low < limit * (1 - costs.limit_through)
+    return bar.high > limit * (1 + costs.limit_through)
+
+
+def stop_fill_price(stop: float, bar: Candle, costs: CostModel) -> float | None:
+    """Preis, zu dem ein Stop-Loss (Verkauf) auf dieser Kerze ausgeloest wird, oder None.
+
+    Eroeffnet die Kerze schon unter dem Stop, wird zur (schlechteren) Eroeffnung verkauft.
+    """
+    if bar.low > stop:
+        return None
+    return market_fill_price(min(stop, bar.open), False, costs)
+
+
 class FxSeries:
     """Wert einer Einheit Quote-Waehrung in Euro, je Zeitpunkt.
 

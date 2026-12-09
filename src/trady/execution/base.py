@@ -1,0 +1,131 @@
+"""Ausfuehrungsschicht: einheitliche Schnittstelle fuer Paper und (spaeter) echte Boerse.
+
+Die Handels-Engine kennt nur diese Schnittstelle. Ob dahinter virtuelles Geld
+oder Bitvavo steht, entscheidet die Verdrahtung, nicht der Handelscode.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import math
+from dataclasses import dataclass
+from typing import Protocol
+
+from trady.models import Candle, OrderType, Side
+
+
+class ExecutionError(RuntimeError):
+    """Fehler der Boerse oder der Verbindung. Wird protokolliert und gemeldet, nie verschluckt."""
+
+
+class OrderInvalid(ValueError):
+    """Order verletzt die Regeln der Boerse (Mindestgroesse, Mindestwert, Genauigkeit)."""
+
+
+@dataclass(frozen=True)
+class MarketInfo:
+    market: str
+    min_qty: float = 0.0
+    min_notional: float = 0.0
+    qty_decimals: int = 8
+    price_decimals: int = 8
+    quote_decimals: int = 8
+
+
+@dataclass
+class ExecOrder:
+    client_order_id: str
+    market: str
+    side: Side
+    order_type: OrderType
+    qty: float = 0.0            # Stueckzahl (Verkauf, Limit-Kauf)
+    notional: float = 0.0       # Betrag in Quote-Waehrung (Market-Kauf)
+    limit_price: float | None = None
+    expected_price: float = 0.0
+
+
+@dataclass(frozen=True)
+class ExecFill:
+    client_order_id: str
+    qty: float
+    price: float
+    fee: float                  # in Quote-Waehrung
+    ts: int
+    exchange_order_id: str | None = None
+
+
+class Executor(Protocol):
+    mode: str                   # paper | live
+
+    def market_info(self, market: str) -> MarketInfo: ...
+
+    def fill_market(self, order: ExecOrder, ref_price: float, ts: int) -> ExecFill | None:
+        """Fuehrt eine Market-Order aus. ``ref_price`` ist der aktuelle Kurs (im Paper-Modus Grundlage der Simulation)."""
+
+    def check_limit(self, order: ExecOrder, bar: Candle, ts: int) -> ExecFill | None:
+        """Prueft, ob eine liegende Limit-Order auf dieser Kerze gefuellt wurde."""
+
+    def place_limit(self, order: ExecOrder, ts: int) -> None: ...
+
+    def cancel(self, order: ExecOrder) -> None: ...
+
+    def fees(self, market: str) -> tuple[float, float]:
+        """(Maker, Taker) fuer diesen Markt. Live werden sie ueber die API abgefragt."""
+
+    def set_stop(self, key: str, market: str, qty: float, stop_price: float | None) -> None:
+        """Legt den Stop-Loss einer Position an die Boerse (``stop_price=None`` loescht ihn).
+
+        ``key`` kennzeichnet die Position (Strategie und Markt).
+        """
+
+    def check_stop(self, key: str, market: str, bar: Candle, ts: int) -> tuple[float, float] | None:
+        """(Preis, Gebuehrensatz), falls der Stop auf dieser Kerze ausgeloest wurde."""
+
+    def settle_stop(self, order: ExecOrder, price: float, fee_rate: float, ts: int) -> ExecFill:
+        """Verbucht einen ausgeloesten Stop."""
+
+    def balances(self) -> dict[str, float]:
+        """Bestaende laut Boerse, fuer den Abgleich."""
+
+
+def new_client_order_id(account_id: int, mode: str, strategy: str, market: str, signal_ts: int, side: Side,
+                        kind: str = "signal") -> str:
+    """Eindeutige, vom Bot vergebene Order-ID.
+
+    Sie haengt nur vom Anlass ab (Konto, Strategie, Markt, Signalzeit, Seite).
+    Wird derselbe Anlass nach einem Absturz noch einmal verarbeitet, entsteht
+    dieselbe ID, und die Datenbank lehnt die zweite Order ab. So kann dieselbe
+    Order nie doppelt abgeschickt werden.
+    """
+    raw = f"{account_id}|{mode}|{strategy}|{market}|{signal_ts}|{side.value}|{kind}"
+    return f"t{account_id}-{hashlib.sha256(raw.encode()).hexdigest()[:20]}"
+
+
+def _floor(value: float, decimals: int) -> float:
+    factor = 10 ** decimals
+    return math.floor(value * factor + 1e-9) / factor
+
+
+def validate_order(order: ExecOrder, info: MarketInfo, ref_price: float) -> ExecOrder:
+    """Prueft Mindestgroesse, Mindestwert und Genauigkeit vor dem Absenden.
+
+    Mengen werden auf die erlaubte Genauigkeit ABgerundet (nie mehr als gewollt).
+    Wirft ``OrderInvalid``, wenn die Order danach zu klein ist.
+    """
+    if order.side is Side.BUY and order.order_type is OrderType.MARKET:
+        notional = _floor(order.notional, info.quote_decimals)
+        if notional <= 0 or notional < info.min_notional:
+            raise OrderInvalid(f"{order.market}: Betrag {order.notional:.2f} unter Mindestwert {info.min_notional}")
+        order.notional = notional
+        return order
+    qty = _floor(order.qty, info.qty_decimals)
+    price = order.limit_price if order.limit_price else ref_price
+    if order.limit_price is not None:
+        order.limit_price = round(order.limit_price, info.price_decimals)
+        price = order.limit_price
+    if qty <= 0 or qty < info.min_qty:
+        raise OrderInvalid(f"{order.market}: Menge {order.qty:.10f} unter Mindestgroesse {info.min_qty}")
+    if qty * price < info.min_notional:
+        raise OrderInvalid(f"{order.market}: Wert {qty * price:.2f} unter Mindestwert {info.min_notional}")
+    order.qty = qty
+    return order

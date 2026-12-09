@@ -60,6 +60,7 @@ class Candle:
 class OrderType(str, Enum):
     MARKET = "market"
     LIMIT = "limit"
+    STOP = "stop"       # Stop-Loss an der Boerse (nur Verkauf)
 
 
 class Side(str, Enum):

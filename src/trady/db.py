@@ -117,11 +117,16 @@ CREATE TABLE IF NOT EXISTS orders (
     market TEXT NOT NULL,
     side TEXT NOT NULL,
     order_type TEXT NOT NULL,
-    qty REAL NOT NULL,
+    qty REAL NOT NULL,             -- Stueckzahl (bei Market-Kauf nach Betrag: Schaetzung)
+    notional REAL NOT NULL DEFAULT 0,   -- Market-Kauf: Betrag in Quote-Waehrung
     limit_price REAL,
     expected_price REAL,
     status TEXT NOT NULL,          -- new | filled | partially_filled | missed | rejected | cancelled
     mode TEXT NOT NULL,            -- backtest | paper | live
+    pot TEXT NOT NULL DEFAULT '',
+    timeframe TEXT NOT NULL DEFAULT '',
+    ttl INTEGER NOT NULL DEFAULT 1,
+    reason TEXT NOT NULL DEFAULT '',
     exchange_order_id TEXT,
     error TEXT
 );
@@ -150,10 +155,56 @@ CREATE TABLE IF NOT EXISTS positions (
     strategy TEXT NOT NULL,
     market TEXT NOT NULL,
     qty REAL NOT NULL,
-    avg_price REAL NOT NULL,
+    avg_price REAL NOT NULL,       -- Einstand je Stueck inklusive Gebuehren
     mode TEXT NOT NULL,
     updated_ts INTEGER NOT NULL,
+    entry_ts INTEGER NOT NULL DEFAULT 0,
+    qty_bought REAL NOT NULL DEFAULT 0,
+    cost REAL NOT NULL DEFAULT 0,
+    qty_sold REAL NOT NULL DEFAULT 0,
+    proceeds REAL NOT NULL DEFAULT 0,
+    entry_reason TEXT NOT NULL DEFAULT '',
+    entry_signal_id INTEGER,
+    entry_phase TEXT,
+    stop_price REAL,               -- Stop-Loss, der an der Boerse liegt
     UNIQUE (account_id, strategy, market, mode)
+);
+
+-- Kapital je Strategie ("Scheibe"): eigenes Cash, eigene Positionen.
+CREATE TABLE IF NOT EXISTS sleeves (
+    account_id INTEGER NOT NULL REFERENCES accounts(id),
+    strategy TEXT NOT NULL,
+    mode TEXT NOT NULL,            -- paper | live
+    pot TEXT NOT NULL,
+    timeframe TEXT NOT NULL,
+    allocated REAL NOT NULL,       -- zugeteiltes Startkapital (Quote-Waehrung)
+    cash REAL NOT NULL,
+    status TEXT NOT NULL DEFAULT 'active',
+    updated_ts INTEGER NOT NULL,
+    PRIMARY KEY (account_id, strategy, mode)
+);
+
+CREATE TABLE IF NOT EXISTS equity_snapshots (
+    account_id INTEGER NOT NULL REFERENCES accounts(id),
+    strategy TEXT NOT NULL,
+    mode TEXT NOT NULL,
+    ts INTEGER NOT NULL,
+    equity REAL NOT NULL,          -- Quote-Waehrung
+    PRIMARY KEY (account_id, strategy, mode, ts)
+) WITHOUT ROWID;
+
+-- Eigenes Kontobuch der Paper-Boerse, damit der Abgleich etwas zum Abgleichen hat.
+CREATE TABLE IF NOT EXISTS paper_balances (
+    account_id INTEGER NOT NULL REFERENCES accounts(id),
+    asset TEXT NOT NULL,
+    amount REAL NOT NULL,
+    PRIMARY KEY (account_id, asset)
+);
+
+CREATE TABLE IF NOT EXISTS kv (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    updated_ts INTEGER NOT NULL
 );
 
 -- Trade-Tagebuch: jeder abgeschlossene Trade mit Begruendung (Bauplan 7).
@@ -172,6 +223,8 @@ CREATE TABLE IF NOT EXISTS journal (
     pnl REAL,
     pnl_pct REAL,
     signal_reason TEXT NOT NULL DEFAULT '',
+    exit_reason TEXT NOT NULL DEFAULT '',
+    signal_id INTEGER,
     market_phase TEXT,
     agent_opinion_json TEXT NOT NULL DEFAULT '{}',
     notes TEXT NOT NULL DEFAULT ''
@@ -234,6 +287,8 @@ CREATE TRIGGER IF NOT EXISTS trades_no_update BEFORE UPDATE ON trades
 BEGIN SELECT RAISE(ABORT, 'trades sind unveraenderbar'); END;
 CREATE TRIGGER IF NOT EXISTS trades_no_delete BEFORE DELETE ON trades
 BEGIN SELECT RAISE(ABORT, 'trades sind unveraenderbar'); END;
+CREATE TRIGGER IF NOT EXISTS journal_no_update BEFORE UPDATE ON journal
+BEGIN SELECT RAISE(ABORT, 'journal ist unveraenderbar'); END;
 CREATE TRIGGER IF NOT EXISTS journal_no_delete BEFORE DELETE ON journal
 BEGIN SELECT RAISE(ABORT, 'journal ist unveraenderbar'); END;
 CREATE TRIGGER IF NOT EXISTS holdout_no_update BEFORE UPDATE ON holdout_usage
@@ -267,6 +322,20 @@ def connect(path: str | Path = ":memory:") -> sqlite3.Connection:
     )
     conn.commit()
     return conn
+
+
+def kv_get(conn: sqlite3.Connection, key: str, default: str | None = None) -> str | None:
+    row = conn.execute("SELECT value FROM kv WHERE key = ?", (key,)).fetchone()
+    return row[0] if row else default
+
+
+def kv_set(conn: sqlite3.Connection, key: str, value: str) -> None:
+    conn.execute(
+        "INSERT INTO kv (key, value, updated_ts) VALUES (?, ?, ?)"
+        " ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_ts = excluded.updated_ts",
+        (key, value, now_ms()),
+    )
+    conn.commit()
 
 
 def audit(

@@ -18,7 +18,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
-from trady.backtest.costs import ConstantFx, CostModel
+from trady.backtest.costs import ConstantFx, CostModel, limit_is_filled, market_fill_price, stop_fill_price
 from trady.data.dataset import Dataset
 from trady.models import Candle, Fill, OrderType, Side, Signal, timeframe_ms
 from trady.strategies.base import Strategy, TargetTracker
@@ -93,6 +93,7 @@ class BacktestResult:
     missed_limits: int = 0                   # verpasste Trades
     limit_fallbacks: int = 0                 # Limit-Ausstieg nicht gefuellt, als Market-Order nachgeholt
     cancelled: int = 0
+    stops: int = 0                           # ausgeloeste Stop-Loss-Orders
     rejected: int = 0
     open_positions: dict[str, float] = field(default_factory=dict)
     order_mode: str = "as_signaled"
@@ -114,6 +115,7 @@ def run_backtest(
     limit_ttl_bars: int = 1,
     limit_exit_fallback: bool = True,
     min_rebalance: float = 0.02,
+    protective_stop: float | None = None,
 ) -> BacktestResult:
     """Spielt eine Strategie auf dem Datensatz durch.
 
@@ -121,6 +123,8 @@ def run_backtest(
     gemessen wird erst ab dort.
     ``order_mode='market_only'``: Worst Case, jede Order als Market-Order
     (Taker-Gebuehr plus Spread).
+    ``protective_stop``: Stop-Loss an der Boerse, als Anteil unter dem
+    Einstiegspreis (z. B. 0.15). Entspricht Betriebssicherung 1 im Live-Betrieb.
     """
     if order_mode not in ("as_signaled", "market_only"):
         raise ValueError("order_mode muss 'as_signaled' oder 'market_only' sein")
@@ -159,16 +163,15 @@ def run_backtest(
             raise LookaheadError(f"Ausfuehrung {ts} nicht nach Signal {order.signal_ts}")
         buy = order.side is Side.BUY
         if order.order_type is OrderType.MARKET:
-            adj = costs.half_spread + costs.slippage
-            price = bar.open * (1 + adj) if buy else bar.open * (1 - adj)
-            fee_rate = costs.taker_fee
-        else:
+            price, fee_rate = market_fill_price(bar.open, buy, costs), costs.taker_fee
+        elif order.order_type is OrderType.LIMIT:
             limit = order.limit_price
             assert limit is not None
-            through = bar.low < limit * (1 - costs.limit_through) if buy else bar.high > limit * (1 + costs.limit_through)
-            if not through:
+            if not limit_is_filled(limit, bar, buy, costs):
                 return False
             price, fee_rate = limit, costs.maker_fee
+        else:   # Stop an der Boerse, Preis steht schon fest
+            price, fee_rate = order.limit_price, costs.taker_fee
 
         if buy:
             spend = min(order.notional, cash)
@@ -235,6 +238,20 @@ def run_backtest(
                 else:
                     res.missed_limits += 1
             pending = still
+
+        # 1b) Stop-Loss an der Boerse: gilt fuer jede gehaltene Position, auch fuer eben gekaufte
+        if protective_stop is not None and measuring:
+            for market, lot in list(lots.items()):
+                bar = bars.get(market)
+                if bar is None or qty[market] <= 0:
+                    continue
+                stop = lot.cost / lot.qty_bought * (1 - protective_stop)
+                price = stop_fill_price(stop, bar, costs)
+                if price is not None:
+                    res.stops += 1
+                    pending = [o for o in pending if o.market != market]
+                    execute(_Order(market, Side.SELL, OrderType.STOP, lot.entry_ts, stop, "Stop-Loss an der Boerse",
+                                   qty=qty[market], limit_price=price), bar, ts)
 
         for market, bar in bars.items():
             last_close[market] = bar.close

@@ -255,3 +255,29 @@ def test_lookahead_check_passes_honest_strategies():
     assert check_no_lookahead(lambda: SmaTrend([M], fast=5, slow=20), data, cuts=4) == 4
     assert check_no_lookahead(lambda: Breakout([M], entry_lookback=10, exit_lookback=5), data) == 3
     assert check_no_lookahead(lambda: BuyAndHold([M]), data) == 3
+
+
+# --- Stop-Loss an der Boerse -------------------------------------------------
+
+def test_protective_stop_sells_at_stop_and_blocks_nothing_else():
+    costs = CostModel(0.0, 0.001, 0.0, 0.0)
+    candles = [Candle(T0, 100, 100, 100, 100, 1), Candle(T0 + DAY, 100, 101, 99, 100, 1),
+               Candle(T0 + 2 * DAY, 100, 100, 80, 82, 1), Candle(T0 + 3 * DAY, 82, 83, 81, 82, 1)]
+    data = Dataset("test", "1d", {M: candles}, "dev")
+    res = run_backtest(Scripted([M], {0: [Signal(M, 1.0)]}), data, costs, protective_stop=0.10)
+    buy, stop = res.fills
+    entry = 1000 / buy.qty                         # Einstand je Stueck inklusive Gebuehr
+    assert stop.order_type is OrderType.STOP and stop.price == pytest.approx(entry * 0.9)
+    assert res.stops == 1 and not res.open_positions and res.trades[0].exit_reason == "Stop-Loss an der Boerse"
+    assert res.final_equity == pytest.approx(buy.qty * stop.price * 0.999)
+
+    without = run_backtest(Scripted([M], {0: [Signal(M, 1.0)]}), data, costs)
+    assert without.open_positions and without.final_equity < res.final_equity
+
+
+def test_protective_stop_fills_at_open_when_price_gaps_below():
+    candles = [Candle(T0, 100, 100, 100, 100, 1), Candle(T0 + DAY, 100, 101, 99, 100, 1),
+               Candle(T0 + 2 * DAY, 70, 72, 69, 71, 1)]
+    data = Dataset("test", "1d", {M: candles}, "dev")
+    res = run_backtest(Scripted([M], {0: [Signal(M, 1.0)]}), data, FREE, protective_stop=0.10)
+    assert res.fills[-1].price == 70                # Kurs eroeffnet unter dem Stop: schlechtere Eroeffnung zaehlt
