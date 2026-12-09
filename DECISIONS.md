@@ -58,3 +58,16 @@ Entscheidungen über echtes Geld oder Risikogrenzen stehen hier **nicht**; die t
 | 34 | Versuche zählen: Jede Kombination aus Strategie, Parametern, Orderart und Märkten zählt einmal. Die nötige Sharpe Ratio steigt mit der Zahl der Versuche (Bonferroni, 5 %) | Bauplan 5. Bewusst einfach und eher streng |
 | 35 | Gesamturteil „bestanden“ nur, wenn Messlatte geschlagen, Sharpe-Hürde genommen und kein Alarm (zu gut, zu wenige Trades, Härtetest) | Ein Alarm heißt „erst prüfen“, nie „Gewinner“ |
 | 36 | Synthetische Testdaten liegen in einer eigenen Datenbank (`synthetic.sqlite`) und jede Ausgabe ist als Testdaten markiert | Testdaten dürfen nie mit echten Ergebnissen verwechselt werden und verbrauchen keinen echten unberührten Datensatz |
+
+## Modul 5: Alle Start-Strategien
+
+| # | Entscheidung | Warum |
+|---|---|---|
+| 37 | Mean Reversion über RSI (14, Einstieg unter 30, Ausstieg über 55) mit Zeit-Ausstieg nach 10 Kerzen | Der Zeit-Ausstieg verhindert, dass die Strategie im Crash dauerhaft investiert bleibt |
+| 38 | Momentum-Rotation entscheidet nur alle 7 Kerzen neu | Sonst wechselt sie ständig den Coin und zahlt nur Gebühren |
+| 39 | Der Volatilitätsfilter ist eine Hülle um eine beliebige Strategie, kein eigenes Plugin. Er zählt als eigene Variante | „Zusatz für alle“ laut Bauplan. Mit Filter ist es ein neuer Versuch und wird mitgezählt |
+| 40 | Day Trading: Der Tag ist der UTC-Tag, ab 23:00 UTC wird nichts mehr gehalten | Krypto hat keinen Börsenschluss. UTC ist eindeutig und ohne Sommerzeit |
+| 41 | Opening-Range-Breakout orientiert sich an 9:30 Uhr New York, nicht fest an 15:30 Uhr deutscher Zeit | USA und Europa stellen die Uhr an verschiedenen Tagen um. In diesen Wochen wäre 15:30 Uhr deutscher Zeit die falsche Stunde |
+| 42 | Stops der Day-Trading-Strategien werden am Schlusskurs geprüft und zur nächsten Eröffnung ausgeführt | Vorsichtige Annahme im Backtest. Live liegt zusätzlich ein Stop an der Börse (Betriebssicherung 1) |
+| 43 | Nach einem Stop kauft die Strategie denselben Markt an diesem Tag nicht noch einmal | Verhindert Serien von Fehleinstiegen an einem schlechten Tag |
+| 44 | Squeeze heißt: Bandbreite unter der Hälfte ihres Medians der letzten 96 Kerzen. Die Bollinger-Breite 2,0 ist fest, keine Stellschraube | Wenige Parameter. Die erste Fassung („so eng wie nie“) schlug auf gleichmäßigen Daten dauernd an, das hat ein Test gezeigt |
