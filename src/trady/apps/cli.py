@@ -638,7 +638,8 @@ def cmd_kill(args, cfg: Config) -> int:
     quote = cfg.require("paper.quote")
     venue = PaperVenue(conn, CostModel.from_config(cfg, quote), mode="paper")
     alert = lambda text: notifier.send("stopp", text)
-    osm = OrderStateManager(conn, venue, mode="paper", operator_id=int(cfg.require("live.operator_id")), alert=alert)
+    osm = OrderStateManager(conn, venue, mode="paper", operator_id=int(cfg.require("live.operator_id")), alert=alert,
+                            max_orders_per_minute=int(cfg.require("orders.max_per_minute")))
     ks = KillSwitch(osm, quote=quote, actor=f"{args.actor} (cli)", alert=alert, price=venue.price)
     if args.level == "pause":
         done = ks.pause(args.reason)

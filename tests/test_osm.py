@@ -41,7 +41,7 @@ def venue():
 
 
 def make(conn, venue, **kw):
-    return OrderStateManager(conn, venue, mode="dev", operator_id=7, clock=venue.clock, **kw)
+    return OrderStateManager(conn, venue, mode="dev", operator_id=7, clock=venue.clock, **{"max_orders_per_minute": 10, **kw})
 
 
 def buy(strategy="sma_trend", market=M, qty="1", key="d1", purpose="entry", **kw):
@@ -331,3 +331,90 @@ def test_only_the_order_state_manager_sends_orders():
         if "venue.place(" in text or ".place(" in text and "client_order_id=" in text:
             bad.append(rel)
     assert bad == []
+
+
+# --- Fehlerbremsen (Vorgabe vom 10.12.2026, BAUPLAN-AENDERUNGEN) ------------------------
+
+def test_more_than_ten_orders_a_minute_pauses_and_alarms_but_never_blocks_stops(conn, venue):
+    alarms = []
+    o = make(conn, venue, alert=alarms.append)
+    for i in range(10):                                                 # 10 Kaeufe in derselben Minute: erlaubt
+        o.submit(buy(qty="0.1", key=f"d{i}"))
+    assert o.process() == 10 and StopFlags(conn).level() == "none"
+    eleventh = o.submit(buy(qty="0.1", key="d10"))
+    stop = o.submit(OrderSpec("sma_trend", M, Side.SELL, "stopLoss", "stop", "s1", qty=D("0.5"), trigger_price=D(90)))
+    o.process()
+    assert state(conn, eleventh) == "created"                           # blockiert
+    assert state(conn, stop) == "acknowledged"                          # Stop geht trotzdem raus
+    assert StopFlags(conn).level() == "pause"
+    assert sum("Fehlerbremse" in a for a in alarms) == 1                # einmal gemeldet, nicht je Order
+    assert conn.execute("SELECT COUNT(*) FROM audit_log WHERE event = 'osm_order_brake'").fetchone()[0] == 1
+    venue.clock.now += 61_000                                           # eine Minute spaeter, Pause bleibt bis zur Freigabe
+    o.process()
+    assert state(conn, eleventh) == "created"
+    StopFlags(conn).set("none", actor="admin", reason="geprueft")
+    o.process()
+    assert state(conn, eleventh) == "filled"
+
+
+def test_brake_limit_comes_from_the_configuration_and_must_be_set(conn, venue):
+    from trady.core.config import load_config
+
+    assert load_config().require("orders.max_per_minute") == 10
+    for bad in (0, -1, 2.5, True):
+        with pytest.raises(ValueError):
+            make(conn, venue, max_orders_per_minute=bad)
+    with pytest.raises(TypeError):
+        OrderStateManager(conn, venue, mode="dev", operator_id=7)          # kein stiller Standardwert
+
+
+def test_brake_during_flatten_keeps_flatten_and_sends_its_orders(conn, venue):
+    o = make(conn, venue, max_orders_per_minute=2)
+    o.submit(buy(qty="3", key="d1"))
+    o.process()
+    StopFlags(conn).set("flatten", actor="admin", reason="Test")
+    ids = [o.submit(OrderSpec("sma_trend", M, Side.SELL, "market", "flatten", f"f{i}", qty=D("1"))) for i in range(3)]
+    o.process()
+    assert [state(conn, i) for i in ids] == ["filled"] * 3                # nie blockiert
+    assert StopFlags(conn).level() == "flatten"                         # die Bremse stuft nicht auf Pause herab
+
+
+def test_at_most_one_active_stop_per_position(conn, venue):
+    alarms = []
+    o = make(conn, venue, alert=alarms.append)
+    o.submit(buy(qty="2", key="d1"))
+    o.process()
+    first = o.submit(OrderSpec("sma_trend", M, Side.SELL, "stopLoss", "stop", "s1", qty=D("2"), trigger_price=D(90)))
+    second = o.submit(OrderSpec("sma_trend", M, Side.SELL, "stopLoss", "stop", "s2", qty=D("2"), trigger_price=D(80)))
+    assert second == first and any("Zweiter Stop" in a for a in alarms)
+    o.process()
+    assert len([x for x in venue.open_orders(M) if x.order_type == "stopLoss"]) == 1
+    # eine andere Strategie im selben Markt hat ihre eigene Position und darf ihren eigenen Stop haben
+    o.submit(buy(strategy="breakout", qty="1", key="d2"))
+    o.process()
+    other = o.submit(OrderSpec("breakout", M, Side.SELL, "stopLoss", "stop", "s1", qty=D("1"), trigger_price=D(90)))
+    assert other != first
+    o.cancel(first)                                                     # storniert: ein neuer Stop ist wieder erlaubt
+    third = o.submit(OrderSpec("sma_trend", M, Side.SELL, "stopLoss", "stop", "s3", qty=D("2"), trigger_price=D(85)))
+    assert third not in (first, other)
+
+
+def test_open_sell_orders_never_exceed_the_held_quantity(conn, venue):
+    alarms = []
+    o = make(conn, venue, alert=alarms.append)
+    o.submit(buy(qty="2", key="d1"))
+    o.process()
+    stop = o.submit(OrderSpec("sma_trend", M, Side.SELL, "stopLoss", "stop", "s1", qty=D("2"), trigger_price=D(90)))
+    o.process()
+    exit_ = o.submit(sell(qty="2", key="x1"))                           # Stop haelt schon die ganze Menge
+    o.process()
+    assert state(conn, exit_) == "created" and state(conn, stop) == "acknowledged"
+    assert StopFlags(conn).level() == "pause" and sum("uebersteigen den Bestand" in a for a in alarms) == 1
+    StopFlags(conn).set("none", actor="admin", reason="geprueft")
+    o.cancel(stop)                                                      # erst der Stop weg, dann der Verkauf
+    o.process()
+    assert state(conn, exit_) == "filled" and o.position("sma_trend", M) == 0
+    too_much = o.submit(sell(qty="1", key="x2"))                        # nichts mehr im Bestand
+    o.process()
+    assert state(conn, too_much) == "created"
+    assert conn.execute("SELECT COUNT(*) FROM audit_log WHERE event = 'osm_sell_exceeds_holding'").fetchone()[0] == 2

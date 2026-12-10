@@ -16,6 +16,11 @@ Einziger Weg zur Boerse. Regeln:
 * Vor jedem Senden wird das dauerhafte Stopp-Kennzeichen gelesen; nicht lesbar heisst nicht senden. Waehrend
   Pause oder Glattstellung gehen nur Stops (Schutz der Positionen) und Orders der Glattstellung raus.
 * Gewichtspunkte: normale Orders lassen eine Reserve fuer Stornieren und Stops.
+* Fehlerbremse (keine Risikogrenze): mehr als ``max_orders_per_minute`` gesendete Orders in 60 Sekunden heisst
+  Programmfehler. Dann Pause und Meldung. Stops und Orders der Glattstellung zaehlen mit, werden aber nie blockiert.
+* Hoechstens ein aktiver Stop je Position (Strategie und Markt).
+* Offene Verkaufsorders uebersteigen nie die gehaltene Menge: je Strategie die eigene Position, bei der
+  Glattstellung der Bestand an der Boerse. Sonst wird die Order nicht gesendet: Pause und Meldung.
 * Abgleich nach jedem Neustart und regelmaessig: die Boerse ist die Wahrheit. Bei Abweichung Pause und Alarm.
 """
 
@@ -100,9 +105,15 @@ def client_order_id(account_id: int, mode: str, spec: OrderSpec) -> str:
 class OrderStateManager:
     def __init__(self, conn: Connection, venue: Venue, *, mode: str, operator_id: int,
                  account_id: int = DEFAULT_ACCOUNT_ID, clock: Callable[[], int] | None = None,
-                 grace_ms: int = 60_000, weight_reserve: int = 200, alert: Callable[[str], None] | None = None) -> None:
+                 max_orders_per_minute: int, grace_ms: int = 60_000, weight_reserve: int = 200,
+                 alert: Callable[[str], None] | None = None) -> None:
         if not isinstance(operator_id, int) or operator_id <= 0:
             raise ValueError("operator_id muss eine positive Zahl sein (Bitvavo: Pflicht bei jeder Handelsanfrage)")
+        if isinstance(max_orders_per_minute, bool) or not isinstance(max_orders_per_minute, int) or max_orders_per_minute <= 0:
+            raise ValueError("max_orders_per_minute muss eine positive ganze Zahl sein")
+        self.max_orders_per_minute = max_orders_per_minute
+        self._brake_reported_at: int | None = None
+        self._held_back: set[int] = set()
         self.conn, self.venue, self.mode, self.operator_id = conn, venue, mode, operator_id
         self.account_id = account_id
         self.clock = clock or (lambda: int(time.time() * 1000))
@@ -144,6 +155,19 @@ class OrderStateManager:
             raise ValueError("Market-Order braucht genau eines: Menge oder Betrag")
         cid = client_order_id(self.account_id, self.mode, spec)
         now = self.clock()
+        if spec.purpose == "stop":
+            active = self.conn.execute(
+                "SELECT id, client_order_id FROM osm_orders WHERE account_id = ? AND mode = ? AND strategy = ? AND market = ?"
+                " AND purpose = 'stop' AND state = ANY(?) ORDER BY id LIMIT 1",
+                (self.account_id, self.mode, spec.strategy, spec.market,
+                 ["created", "sent", "unknown", *OPEN])).fetchone()
+            if active is not None and active["client_order_id"] != cid:
+                audit(self.conn, "osm_second_stop_refused", {"strategy": spec.strategy, "market": spec.market,
+                                                             "active": int(active["id"])},
+                      actor="osm", account_id=self.account_id)
+                self.alert(f"Zweiter Stop fuer {spec.strategy} {spec.market} abgelehnt: es gibt schon einen aktiven "
+                           f"(Order {active['id']}). Programmfehler, bitte pruefen.")
+                return int(active["id"])
         row = self.conn.execute(
             "INSERT INTO osm_orders (account_id, mode, client_order_id, strategy, market, side, order_type, purpose, qty,"
             " amount_quote, limit_price, trigger_price, state, decision_id, created_ts, updated_ts, expected_price, stop_price)"
@@ -196,9 +220,64 @@ class OrderStateManager:
                     continue
                 if row["purpose"] not in PRIORITY and self.venue.weight_remaining() <= self.weight_reserve:
                     continue                        # Reserve fuer Stornieren und Stops
+                if self._sent_last_minute() >= self.max_orders_per_minute:
+                    self._brake()
+                    if row["purpose"] not in PRIORITY:
+                        continue                    # Stops und Glattstellung werden nie blockiert
+                if row["side"] == Side.SELL.value and not self._sell_covered(row):
+                    continue
                 if self._send(row):
                     sent += 1
         return sent
+
+    # -- Fehlerbremsen -------------------------------------------------------------------
+
+    def _sent_last_minute(self) -> int:
+        return int(self.conn.execute(
+            "SELECT COUNT(*) FROM osm_events WHERE account_id = ? AND to_state = 'sent' AND ts > ?",
+            (self.account_id, self.clock() - 60_000)).fetchone()[0])
+
+    def _brake(self) -> None:
+        """Zu viele Orders in einer Minute: Pause und Meldung (einmal je Minute, nicht je Order)."""
+        now = self.clock()
+        if self._brake_reported_at is not None and now - self._brake_reported_at < 60_000:
+            return
+        self._brake_reported_at = now
+        text = (f"Fehlerbremse: {self.max_orders_per_minute} Orders in 60 Sekunden erreicht. Vermutlich ein "
+                "Programmfehler. Handel pausiert; Stops und Glattstellung laufen weiter.")
+        if self.flags.level() == "none":
+            self.flags.set("pause", actor="osm", reason=text[:500])
+        audit(self.conn, "osm_order_brake", {"limit": self.max_orders_per_minute}, actor="osm", account_id=self.account_id)
+        self.alert(text)
+
+    def _sell_covered(self, row) -> bool:
+        """Offene Verkaufsorders plus diese Order nie mehr als die gehaltene Menge. Sonst nicht senden, Pause, Meldung."""
+        qty = dec(row["qty"]) if row["qty"] is not None else None
+        if qty is None:                             # Verkauf nach Betrag: Menge erst nach Ausfuehrung bekannt
+            return True
+        if row["purpose"] == "flatten":
+            held = self.venue.balances().get(row["market"].split("/")[0], ZERO)
+            where, args = "", ()
+        else:
+            held = self.position(row["strategy"], row["market"])
+            where, args = " AND strategy = ?", (row["strategy"],)
+        open_rest = dec(self.conn.execute(
+            "SELECT COALESCE(SUM(qty - COALESCE(filled, 0)), 0) FROM osm_orders WHERE account_id = ? AND mode = ?"
+            " AND market = ? AND side = 'sell' AND state = ANY(?) AND id <> ?" + where,
+            (self.account_id, self.mode, row["market"], ["sent", "unknown", *OPEN], row["id"], *args)).fetchone()[0])
+        if open_rest + qty <= held:
+            return True
+        if row["id"] not in self._held_back:
+            self._held_back.add(row["id"])
+            text = (f"Verkauf {row['client_order_id']} ({row['strategy']} {row['market']}) nicht gesendet: offene "
+                    f"Verkaeufe {open_rest} plus {qty} uebersteigen den Bestand {held}. Handel pausiert.")
+            if self.flags.level() == "none":
+                self.flags.set("pause", actor="osm", reason=text[:500])
+            audit(self.conn, "osm_sell_exceeds_holding", {"order": int(row["id"]), "open": str(open_rest),
+                                                          "qty": str(qty), "held": str(held)},
+                  actor="osm", account_id=self.account_id)
+            self.alert(text)
+        return False
 
     def _send(self, row) -> bool:
         self._move(row, "sent")                              # gespeichert, bevor die Anfrage rausgeht

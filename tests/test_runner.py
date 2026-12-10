@@ -75,7 +75,7 @@ def engine_for(conn, world, *, strategies=None, capital="1000", **risk_changes):
         venue.deposit("EUR", D(capital))
     strategies = strategies or [(SmaTrend(MARKETS, fast=5, slow=20), D(capital))]
     notifier = Notifier(conn, transport=world.telegram, chat_id=7)
-    osm = OrderStateManager(conn, venue, mode="paper", operator_id=1, clock=ms,
+    osm = OrderStateManager(conn, venue, mode="paper", operator_id=1, clock=ms, max_orders_per_minute=10,
                             alert=lambda t: notifier.send("fehler", t))
     pcfg = PortfolioConfig(tuple(s.name for s, _ in strategies), D("1"), D("1"), D("100"), {"swing": D("1"), "daytrading": D("1")})
     pm = PortfolioManager(conn, rcfg, pcfg, mode="paper", min_notional=lambda m: venue.market_info(m).min_notional)

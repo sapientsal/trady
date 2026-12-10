@@ -51,7 +51,8 @@ def setup(conn, venue):
         slept.append(seconds)
         venue.clock.now += int(seconds * 1000)
 
-    osm = OrderStateManager(conn, venue, mode="dev", operator_id=7, clock=venue.clock, alert=alarm)
+    osm = OrderStateManager(conn, venue, mode="dev", operator_id=7, clock=venue.clock, alert=alarm,
+                            max_orders_per_minute=10)
     ks = KillSwitch(osm, quote="EUR", actor="admin", alert=alarm, sleep=sleep, price=venue.price,
                     quiet_ms=3_000, poll_ms=1_000, takeover_ms=5_000)
     return osm, ks, alarm, slept
@@ -210,7 +211,7 @@ def test_trading_process_holding_the_queue_stops_the_flatten_at_step_two(conn, v
     sid = open_position(osm)
     other = db.connect()
     try:
-        bot = OrderStateManager(other, venue, mode="dev", operator_id=7, clock=venue.clock)
+        bot = OrderStateManager(other, venue, mode="dev", operator_id=7, clock=venue.clock, max_orders_per_minute=10)
         with bot.queue():
             result = ks.flatten("Test")
         assert result.status == "incomplete"

@@ -74,7 +74,7 @@ def build(conn, *, capital="1000", ranking=("scripted", "a", "b", "loser", "swin
                        clock=lambda: int(clock() * 1000))
     if venue.balances() == {}:
         venue.deposit("EUR", D(capital))
-    osm = OrderStateManager(conn, venue, mode="paper", operator_id=1, account_id=account_id,
+    osm = OrderStateManager(conn, venue, mode="paper", operator_id=1, account_id=account_id, max_orders_per_minute=10,
                             clock=lambda: int(clock() * 1000), alert=lambda t: alerts.append(("osm", t)))
     pcfg = PortfolioConfig(ranking, D("1"), D("1"), D("100"), {"swing": D("1"), "daytrading": D("1")})
     pm = PortfolioManager(conn, rcfg, pcfg, mode="paper", account_id=account_id,

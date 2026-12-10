@@ -96,7 +96,8 @@ def build_paper(conn: Connection, cfg: Config, *, source: Any = None, prices: An
         kv_set(conn, "paper_venue_carried", "1", account_id=account_id)
     alert = lambda text: notifier.send("stopp", text)
     osm = OrderStateManager(conn, venue, mode=mode, operator_id=int(cfg.require("live.operator_id")),
-                            account_id=account_id, alert=alert, clock=ms)
+                            account_id=account_id, alert=alert, clock=ms,
+                            max_orders_per_minute=int(cfg.require("orders.max_per_minute")))
     portfolio = PortfolioManager(conn, rcfg, PortfolioConfig.from_config(cfg), mode=mode, account_id=account_id,
                                  min_notional=lambda market: venue.market_info(market).min_notional)
     engine = TradingEngine(conn, osm, portfolio, RiskState(conn, rcfg, account_id), costs=costs, quote=quote,

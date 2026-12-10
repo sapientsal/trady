@@ -181,18 +181,32 @@ def test_image_never_starts_paper_trading_by_itself():
     assert cmd == ['CMD ["trady", "db", "upgrade"]']
 
 
+# Erlaubter Stand der geschuetzten Module bis zur bestandenen Vollpruefung von Phase 3 (docs/PRUEFUNG-NACH-PHASE3.md).
+# Jede Aenderung hier braucht einen erlaubten Punkt (1, 3, a, b) und einen Eintrag in dieser Liste und dort.
+PROTECTED = {
+    "src/trady/trading/risk/rules.py": "f4eb5a1ca24d521c40d3bef213fcc5434673610efd9b8ba4524eac8671b9324f",     # Stand 8ccb307
+    "src/trady/trading/risk/config.py": "f7812f69106ae10a0e5e735cdd41d17ad2a8307effdf986f1d902aae2ba3b1a3",    # Stand 8ccb307
+    "src/trady/trading/portfolio.py": "f52343f07c1464beaeaa194ceffcce211b8196cb352311e3b8293d8bc85d2c5f",      # Stand 8ccb307
+    "src/trady/trading/osm.py": "35071e1d7a0956dfc21600239ab8dab567ff17c3b7e6ffdd2c49a6a0397fcdee",            # mit b)
+    "src/trady/trading/killswitch.py": "8058d61f2202998b8ccba70a4cdc06870c050f943d6a3d975279c7b2a9c752c2",     # Stand 8ccb307
+}
+
+
 def test_protected_modules_are_unchanged_since_phase3_build():
-    """Bis zur bestandenen Vollpruefung von Phase 3 bleiben Risk Manager, Portfolio Manager, Order State Manager und
-    Notabschaltung so, wie sie in 8ccb307 gebaut wurden (Vorgabe vom 10.12.2026)."""
+    """Bis zur bestandenen Vollpruefung von Phase 3 aendern sich Risk Manager, Portfolio Manager, Order State Manager
+    und Notabschaltung nur durch die erlaubten Punkte 1, 3, a) und b) (Vorgabe vom 10.12.2026)."""
+    import hashlib
     import subprocess
     from pathlib import Path
 
     root = Path(__file__).resolve().parents[1]
-    files = ["src/trady/trading/risk/rules.py", "src/trady/trading/risk/config.py", "src/trady/trading/portfolio.py",
-             "src/trady/trading/osm.py", "src/trady/trading/killswitch.py"]
+    got = {f: hashlib.sha256((root / f).read_bytes()).hexdigest() for f in PROTECTED}
+    assert got == PROTECTED
+    # Dateien ohne erlaubte Aenderung sind byte-genau die aus 8ccb307
     known = subprocess.run(["git", "cat-file", "-e", "8ccb307^{commit}"], cwd=root, capture_output=True)
     if known.returncode != 0:
         pytest.skip("Commit 8ccb307 nicht im Klon (flacher Klon)")
-    diff = subprocess.run(["git", "diff", "--name-only", "8ccb307", "--", *files], cwd=root, capture_output=True,
-                          text=True, check=True)
-    assert diff.stdout.strip() == ""
+    for f in ("src/trady/trading/risk/rules.py", "src/trady/trading/risk/config.py", "src/trady/trading/portfolio.py",
+              "src/trady/trading/killswitch.py"):
+        old = subprocess.run(["git", "show", f"8ccb307:{f}"], cwd=root, capture_output=True, check=True).stdout
+        assert hashlib.sha256(old).hexdigest() == PROTECTED[f], f

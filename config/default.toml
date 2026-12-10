@@ -14,6 +14,12 @@ quote_candidates = ["USDC", "EUR"]  # Offene Entscheidung, Wahl nach Spread-Mess
 swing = "EUR"
 daytrading = "USDC"
 
+# Fehlerbremse im Order State Manager (keine Risikogrenze): mehr Orders in 60 Sekunden heisst Programmfehler,
+# dann Pause und Meldung. Stops und Glattstellung zaehlen mit, werden aber nie blockiert. Aendern nur ueber das
+# Repository; Agenten haben keinen Zugriff auf die Konfiguration.
+[orders]
+max_per_minute = 10
+
 [data]
 max_no_trade_hours = 8           # Bitvavo liefert fuer Intervalle ohne Handel keine Kerze. Bis zu dieser Dauer gilt
                                  # eine Pause als "kein Handel" und wird flach aufgefuellt. Laengere Pausen: kein Backtest.
@@ -96,9 +102,9 @@ trading_capital_eur = "1000"      # Boersenlimit. Fuer echtes Geld legst du dies
 # deine Entscheidung steht aus (docs/PHASE3-PLAN.md). Sie gelten nur gegen die simulierte Boerse und im Paper-Betrieb.
 [portfolio]
 ranking = ["sma_trend", "breakout", "rsi_reversion"]   # feste Rangfolge bei konkurrierenden Signalen
-max_per_coin = "0.20"            # Vorschlag: gebundenes Kapital je Coin hoechstens 20 %
-max_per_strategy = "0.20"        # Vorschlag: gebundenes Kapital je Strategie hoechstens 20 %
-approved_amount_eur = "100"      # Vorschlag: fester Betrag fuer Approved (gilt erst ab Phase 6)
+max_per_coin = "0.20"            # Entscheidung 10.12.2026: hoechstens 20 % des Kapitals je Coin (Positionswert)
+max_per_strategy = "0.20"        # Entscheidung 10.12.2026: hoechstens 20 % je Strategie (Positionswert)
+approved_amount_eur = "100"      # vorlaeufig (Entscheidung 10.12.2026), endgueltig in Phase 6
 
 [portfolio.pot_share]
 swing = "1"
