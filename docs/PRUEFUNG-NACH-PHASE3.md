@@ -15,12 +15,38 @@ nachgeführt: der jeweils neueste Commit steht erst im nächsten, weil ein Commi
   Docker-Image startet von sich aus nur `trady db upgrade`.
 - Der Bitvavo-Adapter bleibt gesperrt.
 - Keine Änderungen an Risk Manager (`trading/risk/rules.py`, `trading/risk/config.py`), Portfolio Manager
-  (`trading/portfolio.py`), Order State Manager (`trading/osm.py`) und Notabschaltung (`trading/killswitch.py`).
+  (`trading/portfolio.py`), Order State Manager (`trading/osm.py`) und Notabschaltung (`trading/killswitch.py`),
+  außer den erlaubten unten. `tests/test_cli.py::test_protected_modules_are_unchanged_since_phase3_build` hält
+  für jede dieser Dateien die Prüfsumme des erlaubten Stands fest und schlägt bei jeder anderen Änderung an.
 - Erlaubt in Phase 4: Server-Einrichtung und Datenaufzeichnung, Dashboard (nur lesend), Agenten im Schattenmodus.
 - Die Research-Funktion läuft im Rahmen ihres Monatsbudgets weiter.
+
+## Erlaubte Änderungen an den geschützten Modulen (Vorgabe vom 10.12.2026)
+
+Nur die Entscheidungen 1 (Höchstanteile) und 3 (Swing-Topf) sowie a) (gemeinsame Größenfunktion für Backtest und
+Order-Weg) und b) (Fehlerbremse im Order State Manager). Alle stehen in `docs/BAUPLAN-AENDERUNGEN.md`.
+
+| Punkt | Datei | Änderung | Stand |
+|---|---|---|---|
+| 1 | – | Keine Code-Änderung nötig: der Portfolio Manager misst schon am Positionswert, die Werte stehen in der Konfiguration | erledigt |
+| 3 | – | Keine Code-Änderung nötig: der Swing-Topf war schon 70 % (Konfiguration) | erledigt |
+| b) | `trading/osm.py` | Fehlerbremse (10 Orders je 60 s, Pause und Meldung, Stops und Glattstellung nie blockiert), höchstens ein aktiver Stop je Position, offene Verkäufe nie über der gehaltenen Menge | erledigt, Tests in `tests/test_osm.py` |
+| a) | folgt | gemeinsame Größenfunktion | offen |
+
+## Zusätzlicher Auftrag an den Prüfer (Vorgabe vom 10.12.2026)
+
+- Volle Suite auf einem frischen Checkout des letzten Commits ausführen, nicht im Arbeitsverzeichnis.
+- DECISIONS.md 236 gegen die Korrektur N6 prüfen (Klarstellung in `docs/BAUPLAN-AENDERUNGEN.md`, 10.12.2026).
+- Den Test aus a) prüfen (exakter Vergleich Paper gegen Backtest, eigene Toleranz nur bei verspäteter Kerze).
+- Prüfen, ob durch den Wegfall der alten Grenzen (Kurssprung, Volatilitätsziel, Orders je Minute, Gesamtverlust
+  30 %) eine Schutzlücke entstanden ist.
+- P2-N10 wie vereinbart.
+
+Die Vollprüfung startet erst auf Anweisung des Nutzers (nach Samstag 19 Uhr, mit Fable).
 
 ## Commits seit 8ccb307
 
 | Commit | Inhalt | Berührt den Order-Weg? |
 |---|---|---|
-| (dieser Commit) | Sperre für den Paper-Start (`trady paper-release`), Image startet nur `db upgrade`, diese Liste | nein: nur Kommandozeile, Dockerfile, Doku |
+| `a8e8d8b` | Sperre für den Paper-Start (`trady paper-release`), Image startet nur `db upgrade`, diese Liste | nein: nur Kommandozeile, Dockerfile, Doku |
+| (dieser Commit) | b) Fehlerbremse im Order State Manager, ein Stop je Position, Verkäufe nie über dem Bestand; c) Konto nur für Trady; Einträge 1 bis 4; Prüfsummen-Test für die geschützten Module | ja: `trading/osm.py` (erlaubte Änderung b) |

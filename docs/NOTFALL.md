@@ -3,6 +3,11 @@
 Diese Anleitung gilt, wenn die Notabschaltung des Bots nicht hilft: Server weg, Bot hängt, Glattstellung meldet
 „unvollständig" oder „Börse nicht erreichbar" und es eilt. Alles hier machst du selbst bei Bitvavo, ohne den Bot.
 
+> **Das Börsenkonto gehört ausschließlich Trady.** Keine eigenen Coins darauf, keine Käufe oder Verkäufe von
+> Hand, kein zweites Programm mit demselben Konto. Die Glattstellung liest den Bestand von der Börse und verkauft
+> **alles**, was auf dem Konto liegt, auch Coins, die nicht von Trady stammen. Für eigene Anlagen ein eigenes,
+> getrenntes Konto (Unterkonto) verwenden.
+
 ## 1. API-Schlüssel löschen (zuerst)
 
 Melde dich bei Bitvavo an (Website oder App) und lösche in den Einstellungen unter **API** den Schlüssel des Bots.

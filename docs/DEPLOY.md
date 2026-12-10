@@ -2,6 +2,11 @@
 
 Stand: Paper Trading. Es wird kein echtes Geld bewegt, es braucht keinen Börsen-Schlüssel.
 
+> **Das Börsenkonto gehört ausschließlich Trady.** Keine eigenen Coins darauf, keine Käufe oder Verkäufe von
+> Hand, kein zweites Programm mit demselben Konto. Die Glattstellung liest den Bestand von der Börse und verkauft
+> **alles**, was auf dem Konto liegt, auch Coins, die nicht von Trady stammen. Für eigene Anlagen ein eigenes,
+> getrenntes Konto (Unterkonto) verwenden.
+
 ## Was läuft
 
 | Dienst | Befehl | Zweck |
@@ -71,10 +76,11 @@ Der Server braucht ausgehenden Zugriff auf `api.bitvavo.com`, `api.telegram.org`
 
 ```
 trady status                 # Kapital, Positionen, Stopps, Lebenszeichen
-trady kill --reason "..."    # Notabschaltung: alles verkaufen, Bot stoppt
-trady resume --actor admin   # Freigabe nach Notabschaltung, nur durch einen Menschen
-trady risk show
-trady risk set swing max_position_pct 0.25 --actor admin
+trady kill pause --reason "..."     # Notabschaltung Stufe Pause: keine neuen Orders, Stops bleiben
+trady kill flatten --reason "..."   # Stufe Glattstellen: ALLES auf dem Konto verkaufen, Bot stoppt
+trady resume --actor admin          # Freigabe nach Notabschaltung, nur durch einen Menschen
+trady risk-config show              # Risikogrenzen (Bauplan V1.1 B)
+trady risk-config set daily_loss 0.015 --actor admin --reason "..."
 trady journal --group-by market_phase
 ```
 

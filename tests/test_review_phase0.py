@@ -691,9 +691,10 @@ def test_sell_below_minimum_size_stays_open_and_is_sold_when_possible():
     assert engine._positions() == [] and engine.reconcile() == []
 
 
-def test_target_after_failed_cancel_is_retried_after_resume_even_across_a_restart():
-    """Neuer Weg: eine gescheiterte Stornierung haelt den Handel nicht mehr an (Order bleibt bekannt, naechster
-    Versuch zur naechsten Kerze). Gilt weiter: nach Neustart und Freigabe wird ein Ausstieg nachgeholt."""
+def test_exit_is_caught_up_after_release_even_across_a_restart():
+    """Klarstellung zu N6 (BAUPLAN-AENDERUNGEN, 10.12.2026): ein Ausstieg, der waehrend eines Halts entschieden
+    wurde, wird nach der Freigabe nachgeholt, auch ueber einen Neustart hinweg. (Eine gescheiterte Stornierung haelt
+    den Handel auf dem neuen Weg nicht mehr an; die Order bleibt bekannt, naechster Versuch zur naechsten Kerze.)"""
     script = {0: [Signal(M, 1.0)], 2: [Signal(M, 0.0)]}
     candles = make_candles([100] * 8)
     conn, engine = setup()
@@ -710,8 +711,8 @@ def test_target_after_failed_cancel_is_retried_after_resume_even_across_a_restar
     assert again._positions() == [] and again.reconcile() == []
 
 
-def test_target_changed_during_kill_switch_is_applied_after_release_without_restart():
-    """Geaendert in Phase 3 (DECISIONS.md, 236): ein Einstieg, der waehrend eines Stopps abgelehnt wurde, wird nach der
+def test_refused_entry_is_not_caught_up_after_release():
+    """Klarstellung zu N6 (BAUPLAN-AENDERUNGEN, 10.12.2026; DECISIONS.md, 236): ein Einstieg, der waehrend eines Stopps abgelehnt wurde, wird nach der
     Freigabe NICHT nachgeholt (er waere so veraltet wie ein Einstieg auf alten Daten). Ein Ausstieg dagegen schon."""
     conn, engine = setup()
     engine.add_strategy(Scripted([M], {2: [Signal(M, 1.0)], 5: [Signal(M, 0.0)], 6: [Signal(M, 1.0)]}),
