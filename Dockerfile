@@ -12,5 +12,6 @@ COPY config ./config
 RUN pip install --no-cache-dir --no-deps . && useradd --create-home trady
 USER trady
 # TRADY_ENV und TRADY_DATABASE_URL kommen als Secrets vom Server, nie aus dem Image.
-# Standard: Schema pruefen bzw. aktualisieren, dann Paper Trading (virtuelles Geld).
-CMD ["sh", "-c", "trady db upgrade && trady paper"]
+# Standard: nur das Schema pruefen bzw. aktualisieren. Jeder Dienst setzt seinen Befehl selbst (docs/DEPLOY.md).
+# Paper Trading startet nie von allein: `trady paper` verlangt die Freigabe durch einen Menschen.
+CMD ["trady", "db", "upgrade"]

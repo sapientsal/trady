@@ -146,3 +146,53 @@ def test_watchdog_and_journal_commands(env, capsys):
     assert cli.main(["--synthetic", "paper", "--ticks", "1"]) == 0
     assert cli.main(["--synthetic", "watchdog", "--once"]) == 0
     assert cli.main(["--synthetic", "journal"]) == 0
+
+
+def test_paper_does_not_start_outside_dev_without_a_human_release(env, monkeypatch, capsys):
+    """Vorgabe vom 10.12.2026: kein Paper-Betrieb vor bestandener Vollpruefung von Phase 3."""
+    import json
+    from types import SimpleNamespace
+
+    from trady.core.config import Config, load_config
+
+    raw = json.loads(json.dumps(load_config().raw))
+    raw["general"]["environment"] = "paper"
+    cfg = Config(raw)
+    monkeypatch.setattr(cli, "_conn", lambda args, cfg: db.connect())
+    args = SimpleNamespace(synthetic=False, ticks=1)
+    assert cli.cmd_paper(args, cfg) == 3
+    assert "noch nicht freigegeben" in capsys.readouterr().out
+    conn = db.connect()
+    assert conn.execute("SELECT COUNT(*) FROM sleeves").fetchone()[0] == 0           # nichts angelegt, keine Frist
+    assert conn.execute("SELECT COUNT(*) FROM audit_log WHERE event = 'orderpath_v11_start'").fetchone()[0] == 0
+    assert cli.main(["paper-release", "--actor", "bot", "--reason", "x"]) == 2         # nur Menschen
+    assert cli.main(["paper-release", "--actor", "admin", "--reason", " "]) == 2       # nur mit Grund
+    assert cli.paper_released(conn) is None
+    assert cli.main(["paper-release", "--actor", "admin", "--reason", "Vollpruefung Phase 3 bestanden"]) == 0
+    assert "Vollpruefung" in cli.paper_released(conn)
+    assert conn.execute("SELECT actor FROM audit_log WHERE event = 'paper_start_released'").fetchone()[0] == "admin"
+
+
+def test_image_never_starts_paper_trading_by_itself():
+    from pathlib import Path
+
+    docker = (Path(__file__).resolve().parents[1] / "Dockerfile").read_text()
+    cmd = [line for line in docker.splitlines() if line.startswith("CMD")]
+    assert cmd == ['CMD ["trady", "db", "upgrade"]']
+
+
+def test_protected_modules_are_unchanged_since_phase3_build():
+    """Bis zur bestandenen Vollpruefung von Phase 3 bleiben Risk Manager, Portfolio Manager, Order State Manager und
+    Notabschaltung so, wie sie in 8ccb307 gebaut wurden (Vorgabe vom 10.12.2026)."""
+    import subprocess
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    files = ["src/trady/trading/risk/rules.py", "src/trady/trading/risk/config.py", "src/trady/trading/portfolio.py",
+             "src/trady/trading/osm.py", "src/trady/trading/killswitch.py"]
+    known = subprocess.run(["git", "cat-file", "-e", "8ccb307^{commit}"], cwd=root, capture_output=True)
+    if known.returncode != 0:
+        pytest.skip("Commit 8ccb307 nicht im Klon (flacher Klon)")
+    diff = subprocess.run(["git", "diff", "--name-only", "8ccb307", "--", *files], cwd=root, capture_output=True,
+                          text=True, check=True)
+    assert diff.stdout.strip() == ""

@@ -552,9 +552,39 @@ def _conn(args, cfg: Config):
     return _connect(args, cfg)
 
 
+PAPER_RELEASE_KEY = "paper_start_released"
+
+
+def paper_released(conn) -> str | None:
+    """Freigabe des Paper-Betriebs durch einen Menschen (Vorgabe vom 10.12.2026: erst nach bestandener Vollpruefung
+    von Phase 3). Ohne sie startet ``trady paper`` ausserhalb von dev nicht, und die 6-Wochen-Frist beginnt nicht."""
+    return db.kv_get(conn, PAPER_RELEASE_KEY, account_id=db.DEFAULT_ACCOUNT_ID)
+
+
+def cmd_paper_release(args, cfg: Config) -> int:
+    conn = _conn(args, cfg)
+    try:
+        require_human(args.actor, "den Paper-Betrieb freigeben")
+    except RiskLimitError as exc:
+        print(f"Abgelehnt: {exc}")
+        return 2
+    if not args.reason.strip():
+        print("Abgelehnt: Grund fehlt (z. B. Datum und Ergebnis der Vollpruefung).")
+        return 2
+    db.kv_set(conn, PAPER_RELEASE_KEY, f"{args.actor}: {args.reason}", account_id=db.DEFAULT_ACCOUNT_ID)
+    db.audit(conn, "paper_start_released", {"reason": args.reason}, actor=args.actor, account_id=db.DEFAULT_ACCOUNT_ID)
+    print("Paper-Betrieb freigegeben. Start mit `trady paper`.")
+    return 0
+
+
 def cmd_paper(args, cfg: Config) -> int:
     """Paper Trading: echte Kurse, virtuelles Geld. Sendet nie eine Order an die Boerse."""
     conn = _conn(args, cfg)
+    if cfg.require("general.environment") != "dev" and paper_released(conn) is None:
+        print("Paper-Betrieb ist noch nicht freigegeben (erst nach bestandener Vollpruefung von Phase 3). "
+              "Freigabe nur durch einen Menschen: trady paper-release --actor admin --reason \"...\"")
+        conn.close()
+        return 3
     now = _now_ms()
     if args.synthetic:
         source = SyntheticSource(start=now - 400 * 86_400_000, end=now)
@@ -1009,6 +1039,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--actor", default="admin")
     p.add_argument("--attempts", type=int, default=8)
     p.set_defaults(func=cmd_kill)
+
+    p = sub.add_parser("paper-release", help="Paper-Betrieb freigeben (nur Menschen, nach bestandener Vollpruefung)")
+    p.add_argument("--actor", required=True)
+    p.add_argument("--reason", required=True)
+    p.set_defaults(func=cmd_paper_release)
 
     p = sub.add_parser("resume", help="Betrieb nach Notabschaltung oder Halt wieder freigeben (nur Menschen)")
     p.add_argument("--actor", required=True)

@@ -55,7 +55,9 @@ Nach 7 Tagen: `trady spread-report`. Erst dann kann ein Lauf als Handelsplatz-Va
    - `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`: Meldungen und die Befehle `/stop`, `/status`
    - `ANTHROPIC_API_KEY`: Sprachmodell für die Agenten. Ohne Schlüssel geben sie kein Urteil ab, alles andere läuft
    - `HEALTHCHECK_URL` (optional): Adresse eines externen Dienstes, der Alarm schlägt, wenn der ganze Server ausfällt
-4. Bot-Dienst starten. Der Standardbefehl bringt zuerst das Schema auf Stand (`trady db upgrade`) und startet dann `trady paper`.
+4. Bot-Dienst: Befehl `trady paper`. **Erst nach bestandener Vollprüfung von Phase 3** und nur nach
+   `trady paper-release --actor admin --reason "…"` (ohne diese Freigabe beendet sich `trady paper` sofort mit Hinweis;
+   siehe `docs/PRUEFUNG-NACH-PHASE3.md`). Vorher einmal `trady db upgrade` (Standardbefehl des Images).
    In Coolify für jeden Dienst die Neustart-Regel „unless-stopped“ einstellen (bei reinem Docker: `--restart unless-stopped`).
    Fällt die Datenbank aus, meldet sich der Bot per Telegram und beendet sich; der Neustart kommt von dieser Regel.
    Die Stops liegen in der Zwischenzeit an der Börse.
