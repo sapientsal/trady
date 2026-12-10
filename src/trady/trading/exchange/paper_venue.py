@@ -49,11 +49,24 @@ class PaperVenue(SimulatedExchange):
                          slippage=costs.half_spread + costs.slippage, market_info=market_info, clock=clock,
                          weight_limit=1_000_000)
         self.conn, self.costs, self.mode, self.account_id = conn, costs, mode, account_id
+        self._busy = False
         self._load()
 
     # -- Speicher --------------------------------------------------------------------
 
+    KEEP_FINAL_ORDERS = 500          # erledigte Orders, die die Boerse noch kennt (Bitvavo: Handelsverlauf begrenzt)
+    KEEP_FILLS = 2000
+
+    def _prune(self) -> None:
+        final = [cid for cid, rec in self._orders.items() if not rec.order.open]
+        for cid in final[:max(0, len(final) - self.KEEP_FINAL_ORDERS)]:
+            del self._orders[cid]
+        needed = {f.fill_id for rec in self._orders.values() for f in rec.order.fills}
+        cut = len(self._fills) - self.KEEP_FILLS
+        self._fills = [f for i, f in enumerate(self._fills) if i >= cut or f.fill_id in needed]
+
     def _state(self) -> dict[str, Any]:
+        self._prune()
         next_id = next(self._ids)
         self._ids = itertools.count(next_id)
         orders = []
@@ -75,9 +88,11 @@ class PaperVenue(SimulatedExchange):
             (self.account_id, self.mode, json.dumps(self._state(), sort_keys=True), now_ms()))
         self.conn.commit()
 
-    def _load(self) -> None:
-        row = self.conn.execute("SELECT state_json FROM sim_venue_state WHERE account_id = ? AND mode = ?",
-                                (self.account_id, self.mode)).fetchone()
+    def _load(self, lock: bool = False) -> None:
+        """Liest den gespeicherten Zustand. Mehrere Prozesse (Bot und Notabschaltung) teilen sich so eine Boerse;
+        veraendernde Anfragen sperren die Zeile bis zum Speichern."""
+        row = self.conn.execute("SELECT state_json FROM sim_venue_state WHERE account_id = ? AND mode = ?"
+                                + (" FOR UPDATE" if lock else ""), (self.account_id, self.mode)).fetchone()
         if row is None:
             return
         s = json.loads(row[0])
@@ -95,56 +110,86 @@ class PaperVenue(SimulatedExchange):
                                tuple(by_id[i] for i in d["fills"]))
             self._orders[d["client_order_id"]] = _Order(order, dec(d["quote_reserved"]), dec(d["base_reserved"]))
 
-    # -- veraendernde Anfragen: danach immer speichern --------------------------------------
+    # -- jede Anfrage liest den gespeicherten Stand; veraendernde sperren und speichern -------------
+
+    def _call(self, fn: Callable[..., Any], *args: Any, write: bool, **kwargs: Any) -> Any:
+        if self._busy:                                  # Aufruf innerhalb einer Anfrage: Stand ist schon geladen
+            return fn(*args, **kwargs)
+        self._busy = True
+        try:
+            self._load(lock=write)
+            try:
+                return fn(*args, **kwargs)
+            finally:
+                if write:
+                    self._save()
+                else:
+                    self.conn.commit()
+        finally:
+            self._busy = False
 
     def place(self, *args: Any, **kwargs: Any) -> VenueOrder:
-        try:
-            return super().place(*args, **kwargs)
-        finally:
-            self._save()
+        return self._call(super().place, *args, write=True, **kwargs)
 
     def cancel(self, *args: Any, **kwargs: Any) -> None:
-        try:
-            return super().cancel(*args, **kwargs)
-        finally:
-            self._save()
+        return self._call(super().cancel, *args, write=True, **kwargs)
 
     def deposit(self, asset: str, amount: Decimal | str | int) -> None:
-        super().deposit(asset, amount)
-        self._save()
+        return self._call(super().deposit, asset, amount, write=True)
+
+    def get_order(self, market: str, client_order_id: str) -> VenueOrder | None:
+        return self._call(super().get_order, market, client_order_id, write=False)
+
+    def open_orders(self, market: str) -> list[VenueOrder]:
+        return self._call(super().open_orders, market, write=False)
+
+    def fills(self, market: str, since_ts: int = 0) -> list[VenueFill]:
+        return self._call(super().fills, market, since_ts, write=False)
+
+    def balances(self) -> dict[str, Decimal]:
+        return self._call(super().balances, write=False)
+
+    def price(self, market: str) -> Decimal:
+        return self._call(super().price, market, write=False)
 
     def set_price(self, market: str, price: Decimal | str | int) -> list[VenueFill]:
         """Nur der aktuelle Kurs. Limits und Stops prueft ``apply_bar`` (Regeln des Backtests)."""
         price = dec(price)
         if price <= 0:
             raise ValueError("Kurs muss positiv sein")
-        self._prices[market] = price
-        self._save()
-        return []
+
+        def run() -> list[VenueFill]:
+            self._prices[market] = price
+            return []
+        return self._call(run, write=True)
 
     def apply_bar(self, market: str, bar: Candle) -> list[VenueFill]:
         """Prueft liegende Stops und Limits gegen eine abgeschlossene Kerze. Stops zuerst (vorsichtig: bei einer
         Kerze, die beides erreicht, gilt der Stop)."""
-        made: list[VenueFill] = []
-        recs = [r for r in self._orders.values() if r.order.market == market and r.order.open]
-        for rec in sorted(recs, key=lambda r: r.order.order_type != STOP_LOSS):
-            o = rec.order
-            if not o.open:
-                continue
-            if o.order_type == STOP_LOSS:
-                price = stop_fill_price(o.trigger_price, bar, self.costs)
-                if price is not None:
-                    made += self._execute(rec, price, self.taker_fee, o.amount - o.filled, final=True)
-            elif o.order_type == LIMIT and limit_is_filled(o.price, bar, o.side is Side.BUY, self.costs):
-                made += self._execute(rec, o.price, self.maker_fee, o.amount - o.filled, final=False)
-        self._prices[market] = bar.close
-        self._save()
-        return made
+        def run() -> list[VenueFill]:
+            clock, self._clock = self._clock, (lambda: bar.ts)    # wie im Backtest: Ausfuehrung in dieser Kerze
+            try:
+                return check()
+            finally:
+                self._clock = clock
+
+        def check() -> list[VenueFill]:
+            made: list[VenueFill] = []
+            recs = [r for r in self._orders.values() if r.order.market == market and r.order.open]
+            for rec in sorted(recs, key=lambda r: r.order.order_type != STOP_LOSS):
+                o = rec.order
+                if o.order_type == STOP_LOSS:
+                    price = stop_fill_price(o.trigger_price, bar, self.costs)
+                    if price is not None:
+                        made += self._execute(rec, price, self.taker_fee, o.amount - o.filled, final=True)
+                elif o.order_type == LIMIT and limit_is_filled(o.price, bar, o.side is Side.BUY, self.costs):
+                    made += self._execute(rec, o.price, self.maker_fee, o.amount - o.filled, final=False)
+            self._prices[market] = bar.close
+            return made
+        return self._call(run, write=True)
 
     def total_value(self, quote: str) -> Decimal:
         """Kontowert in der Quote-Waehrung zum aktuellen Kurs (fuer Anzeige und Abgleich)."""
-        total = self._balances.get(quote, ZERO)
-        for asset, qty in self._balances.items():
-            if asset != quote and qty:
-                total += qty * self.price(f"{asset}/{quote}")
-        return total
+        balances = self.balances()
+        return balances.get(quote, ZERO) + sum((q * self.price(f"{a}/{quote}") for a, q in balances.items()
+                                                if a != quote and q), ZERO)

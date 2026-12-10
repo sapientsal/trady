@@ -104,8 +104,10 @@ approved_amount_eur = "100"      # Vorschlag: fester Betrag fuer Approved (gilt 
 swing = "1"
 daytrading = "0"                 # Day Trading pausiert (Entscheidung des Nutzers vom 09.12.2026)
 
-# Alte Grenzen aus V1. Sie steuern nur noch den bisherigen Risk Manager im Paper-Betrieb
-# und entfallen, sobald der neue Order-Weg (Phase 3) die Grenzen oben durchsetzt.
+# Grenzen aus V1. Seit Phase 3 setzt der Order-Weg die Risikokonfiguration oben durch (DECISIONS.md 236).
+# Von hier gelten nur noch max_data_age_candles (kein Einstieg auf veralteten Daten) und je Topf capital_share
+# (Anteil je Strategie fuer Buchhaltung und Anzeige). Die uebrigen Werte gelten nur fuer den alten Weg
+# (Backtests mit dem alten Risk Manager) und steuern den Handel nicht mehr.
 [risk]
 total_loss_pct = 0.30            # Gesamtverlust: stoppt das ganze System, ohne Ausnahme
 max_orders_per_minute = 10       # Bremse gegen Order-Stuerme

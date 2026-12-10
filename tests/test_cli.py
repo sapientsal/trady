@@ -128,11 +128,11 @@ def test_paper_loop_status_kill_and_resume(env, capsys):
 def test_risk_limits_only_change_with_a_human_actor(env, capsys):
     assert cli.main(["--synthetic", "risk", "show"]) == 0
     out = capsys.readouterr().out
-    assert "Gesamtverlust-Stopp 30%" in out and "Tagesverlust 3%" in out and "Stop an der Boerse 15% unter Einstand" in out
-    assert cli.main(["--synthetic", "risk", "set", "swing", "max_position_pct", "0.25", "--actor", "bot"]) == 2
+    assert "swing: Kapitalanteil 70%" in out and "trady risk-config" in out and "Gesamtverlust" not in out
+    assert cli.main(["--synthetic", "risk", "set", "swing", "capital_share", "0.6", "--actor", "bot"]) == 2
     assert "Abgelehnt" in capsys.readouterr().out
-    assert cli.main(["--synthetic", "risk", "set", "swing", "max_position_pct", "0.25", "--actor", "admin"]) == 0
-    assert "je Trade 25%" in capsys.readouterr().out
+    assert cli.main(["--synthetic", "risk", "set", "swing", "capital_share", "0.6", "--actor", "admin"]) == 0
+    assert "swing: Kapitalanteil 60%" in capsys.readouterr().out
     conn = db.connect()
     assert conn.execute("SELECT actor FROM audit_log WHERE event = 'risk_limit_changed'").fetchone()[0] == "admin"
 

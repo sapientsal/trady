@@ -71,6 +71,8 @@ class Want:
     stop: Decimal | None
     cost_rate: Decimal
     reason: str
+    signal_id: int | None = None
+    limit: bool = False                 # Einstieg als Limit-Order zum Preis ``price``
 
 
 @dataclass(frozen=True)
@@ -109,6 +111,13 @@ class PortfolioManager:
             (self.account_id, ts, self.mode, strategy, market, action, approved, qty, reason,
              json.dumps(detail or {}, sort_keys=True, default=str)))
         return int(cur.fetchone()[0])
+
+    def refuse(self, w: Want, reason: str, ts: int) -> int:
+        """Ablehnung, die vor der Entscheidung feststeht (z. B. veraltete Daten). Steht wie jede Entscheidung im Journal."""
+        did = self._log(ts, w.strategy, w.market, "entry" if w.action == "enter" else "exit", False, ZERO, reason,
+                        {"signal_id": w.signal_id})
+        self.conn.commit()
+        return did
 
     def decide(self, wants: list[Want], *, positions: list[Exposure], pending: list[Exposure], book: Book,
                ts: int) -> list[Intent]:
@@ -153,7 +162,8 @@ class PortfolioManager:
             if (w.strategy, w.market) in closing:
                 continue
             d = assess_exit(book)
-            did = self._log(ts, w.strategy, w.market, "exit", True, pos.qty, f"{d.reason} ({w.reason})")
+            did = self._log(ts, w.strategy, w.market, "exit", True, pos.qty, f"{d.reason} ({w.reason})",
+                            {"signal_id": w.signal_id})
             out.append(Intent(w.strategy, w.market, "exit", pos.qty, w.price, pos.stop, w.reason, did))
         rank = {name: i for i, name in enumerate(self.cfg.ranking)}
         planned: list[Exposure] = []
@@ -207,5 +217,6 @@ class PortfolioManager:
             return refuse(f"Nach {limited} bleibt {qty * w.price:.2f}, unter dem Mindestwert")
         reason = d.reason if qty == d.qty else f"{d.reason}; verkleinert: {limited}"
         did = self._log(ts, w.strategy, w.market, "entry", True, qty, reason,
-                        {"limited_by": limited, "risk_qty": str(d.qty), "status": status or self.mode})
+                        {"limited_by": limited, "risk_qty": str(d.qty), "status": status or self.mode,
+                         "signal_id": w.signal_id, "limit": w.limit})
         return Intent(w.strategy, w.market, "entry", qty, w.price, w.stop, w.reason, did)

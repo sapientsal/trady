@@ -1,44 +1,49 @@
-"""Handels-Engine fuer Paper Trading (und spaeter live).
+"""Handels-Engine (Paper und spaeter live) auf dem Order-Weg nach Bauplan V1.1 final, A:
 
-Sie nutzt dieselben Strategien, dieselbe Signal-Logik und dieselben
-Ausfuehrungsregeln wie der Backtest. Zwischen Signal und Order sitzt der
-Risk Manager. Alles Wichtige steht in der Datenbank und ueberlebt Neustarts.
+    Strategie -> Portfolio Manager -> Risk Manager (Veto, Groesse) -> Order State Manager -> Boerse
+
+Die Strategien sind dieselben wie im Backtest. Sie melden ein Zielgewicht; die Engine macht daraus einen Wunsch
+(Einstieg oder Ausstieg), der Portfolio Manager entscheidet mit dem Risk Manager ueber Freigabe und Groesse, der Order
+State Manager sendet. Die Buchfuehrung (Positionen, Kasse je Strategie, Trades, Tagebuch, Transaktionsbuch) entsteht
+nur aus bestaetigten Ausfuehrungen der Boerse.
 
 Ablauf je Kerze eines Zeitrahmens:
 
-``on_open(timeframe, ts, preise)``
-    Market-Orders aus der vorigen Kerze werden zum aktuellen Kurs ausgefuehrt,
-    Verkaeufe zuerst, dann Kaeufe.
-
 ``on_close(timeframe, ts, kerzen)``
-    Limit-Orders und Stops pruefen, bewerten, Strategien befragen, neue Orders
-    durch den Risk Manager schicken.
+    Liegende Stops und Limits pruefen (Paper-Boerse: mit der ganzen Kerze), Ausfuehrungen buchen, Strategien
+    befragen (immer, auch in Pause und Halt: so stimmen die Indikatoren, offener Punkt 7), Wuensche an den
+    Portfolio Manager, freigegebene Auftraege in die Warteschlange.
+
+``on_open(timeframe, ts, preise)``
+    Wartende Auftraege senden (Verkaeufe zuerst, ihr Stop wird unmittelbar vorher storniert), Ausfuehrungen buchen,
+    fehlende Stops an die Boerse legen.
 """
 
 from __future__ import annotations
 
-from decimal import ROUND_DOWN, ROUND_HALF_EVEN, Decimal
-
-from trady.core.money import DUST, ONE, ZERO, dec
-
 import json
-from trady.core.db import Connection, Row
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from decimal import ROUND_DOWN, Decimal
 from typing import Any, Callable
 
-from trady.core.regimes import UNKNOWN, RegimeClassifier
-from trady.core.db import DEFAULT_ACCOUNT_ID, audit, kv_get, kv_set, now_ms
-from trady.trading.exchange.base import (ExecFill, ExecOrder, ExecutionError, Executor, OrderInvalid, new_client_order_id,
-                                  validate_order)
+from trady.core.costs import CostModel
+from trady.core.db import DEFAULT_ACCOUNT_ID, Connection, Row, audit, kv_get, kv_set, now_ms
 from trady.core.models import Candle, OrderType, Side, Signal, timeframe_ms
-from trady.trading.risk.limits import require_human
-from trady.trading.risk.manager import OrderIntent, RiskContext, RiskManager
+from trady.core.money import ONE, ZERO, dec
+from trady.core.regimes import UNKNOWN, RegimeClassifier
 from trady.core.strategies.base import Strategy, TargetTracker
-from trady.core.strategies.indicators import Atr
+from trady.trading.exchange.venue import ExecutionError, VenueStatus
 from trady.trading.journal import write_journal_entry
+from trady.trading.killswitch import KillSwitch
+from trady.trading.ledger import LedgerError, book_fill, eur_rate_for
+from trady.trading.osm import OPEN, OrderSpec, OrderStateManager
+from trady.trading.portfolio import Intent, PortfolioManager, Want
+from trady.trading.risk.limits import require_human
+from trady.trading.risk.rules import Book, Exposure, RiskState, guards
 
 DAY_MS = 86_400_000
+IN_FLIGHT = ("sent", "acknowledged", "partially_filled", "unknown")
 
 
 @dataclass
@@ -60,47 +65,53 @@ class TradingEngine:
     def __init__(
         self,
         conn: Connection,
-        executor: Executor,
-        risk: RiskManager,
+        osm: OrderStateManager,
+        portfolio: PortfolioManager,
+        risk: RiskState,
         *,
+        costs: CostModel,
+        quote: str,
+        exchange: str = "paper",
         account_id: int = DEFAULT_ACCOUNT_ID,
         notify: Callable[[str, str], None] | None = None,
-        min_rebalance: Decimal | str = "0.02",
         limit_ttl_bars: int = 1,
-        limit_exit_fallback: bool = True,
-        stop_pct: dict[str, Decimal] | None = None,
+        max_data_age_candles: Decimal | str = "2",
         clock: Callable[[], float] = time.time,
+        sleep: Callable[[float], None] = time.sleep,
         read_only: bool = False,
     ) -> None:
-        self.conn = conn
-        self.executor = executor
-        self.risk = risk
+        self.conn, self.osm, self.portfolio, self.risk = conn, osm, portfolio, risk
+        self.venue = osm.venue
+        self.costs, self.quote, self.exchange = costs, quote, exchange
         self.account_id = account_id
-        self.mode = executor.mode
+        self.mode = osm.mode
         self._notify = notify or (lambda kind, text: None)
-        self.min_rebalance = dec(min_rebalance)
         self.limit_ttl_bars = limit_ttl_bars
-        self.limit_exit_fallback = limit_exit_fallback
-        self.stop_pct = {pot: dec(v) for pot, v in (stop_pct or {}).items()}
+        self.max_data_age_candles = dec(max_data_age_candles)
         self._clock = clock
         self.read_only = read_only      # nur ansehen (Status, Research): legt nichts an, handelt nicht
         self.slots: dict[str, Slot] = {}
         self.last_close: dict[str, Decimal] = {}
         self.last_return: dict[tuple[str, str], Decimal] = {}     # je (Zeitrahmen, Markt)
         self._tf_close: dict[tuple[str, str], Decimal] = {}
-        self._atr: dict[tuple[str, str], Atr] = {}
         self._regime: dict[str, RegimeClassifier] = {}
         self.phase: dict[str, str] = {}
-        self.connection_ok = True      # Verbindung zur Boerse (Orders, Kontostand)
+        self.connection_ok = True      # Verbindung zur Boerse
         self.data_ok = True            # Verbindung zur Datenquelle (Kerzen, Kurse)
         self.signal_hooks: list[Callable[[int, Slot, Signal, dict[str, Any]], None]] = []
+        self.killswitch = KillSwitch(osm, quote=quote, actor="risk", alert=lambda t: self._alert("stopp", t),
+                                     price=getattr(self.venue, "price", None), sleep=sleep)
+        self._guards: dict[str, bool] = {}
 
     # -- Einrichtung --------------------------------------------------------
 
     def add_strategy(self, strategy: Strategy, *, timeframe: str, capital: Decimal, pot: str | None = None) -> None:
-        """Meldet eine Strategie an. Beim ersten Mal bekommt sie ihr Kapital, danach gilt der gespeicherte Stand."""
+        """Meldet eine Strategie an. Beim ersten Mal bekommt sie ihren Anteil (Anzeige und Ergebnis je Strategie),
+        danach gilt der gespeicherte Stand. Die Groesse eines Trades bestimmt der Risk Manager, nicht dieser Anteil."""
         if strategy.name in self.slots:
             raise ValueError(f"Strategie {strategy.name!r} laeuft bereits")
+        if strategy.stop_distance() is None:
+            raise ValueError(f"Strategie {strategy.name!r} hat keinen Stop-Abstand und darf nicht handeln")
         pot = pot or strategy.area
         if self.read_only:
             if self._sleeve(strategy.name) is not None:     # nur Strategien zeigen, die der Handelsprozess angelegt hat
@@ -113,17 +124,14 @@ class TradingEngine:
             (self.account_id, strategy.name, self.mode, pot, timeframe, capital, capital, now_ms()),
         )
         self.conn.commit()
-        # Nach einem Neustart gilt das zuletzt verarbeitete Ziel je Markt weiter. Sonst wuerde die
-        # Strategie ihr altes Ziel als "neu" melden, offene Orders stornieren und neu stellen.
+        # Nach einem Neustart gilt das zuletzt verarbeitete Ziel je Markt weiter. Sonst meldete die Strategie ihr
+        # altes Ziel als "neu".
         done = self._last_processed(timeframe)
         for row in self.conn.execute(
                 "SELECT DISTINCT ON (market) market, target_weight FROM signals"
                 " WHERE account_id = ? AND mode = ? AND strategy = ? AND ts <= ? ORDER BY market, ts DESC, id DESC",
                 (self.account_id, self.mode, strategy.name, done)).fetchall():
             self.slots[strategy.name].tracker.targets[row["market"]] = row["target_weight"]
-        for row in self._positions(strategy.name):
-            if row["stop_price"]:
-                self.executor.set_stop(f"{strategy.name}|{row['market']}", row["market"], row["qty"], row["stop_price"])
 
     def warm_up(self, timeframe: str, history: dict[str, list[Candle]]) -> int:
         """Fuettert die Strategien mit vergangenen Kerzen, ohne zu handeln. Liefert die Anzahl Kerzen."""
@@ -140,6 +148,17 @@ class TradingEngine:
         if by_ts:
             self._put(self._key("last_close", timeframe), str(last))
         return len(by_ts)
+
+    def mark_start(self) -> int:
+        """Haelt den Beginn des neuen Order-Wegs fest (offener Punkt 11: ab hier zaehlt die Frist fuer Paper Trading).
+        Einmal gesetzt, bleibt das Datum."""
+        key = self._key("orderpath_v11_start")
+        stored = self._get(key)
+        if stored is None:
+            stored = str(int(self._clock() * 1000))
+            self._put(key, stored)
+            audit(self.conn, "orderpath_v11_start", {"ts": int(stored), "mode": self.mode}, account_id=self.account_id)
+        return int(stored)
 
     # -- kleine Helfer ------------------------------------------------------
 
@@ -172,21 +191,21 @@ class TradingEngine:
         if strategy:
             sql += " AND strategy = ?"
             args.append(strategy)
-        return self.conn.execute(sql, args).fetchall()
+        return self.conn.execute(sql + " ORDER BY id", args).fetchall()
 
     def _position(self, strategy: str, market: str) -> Row | None:
         return self.conn.execute(
             "SELECT * FROM positions WHERE account_id = ? AND mode = ? AND strategy = ? AND market = ?",
             (self.account_id, self.mode, strategy, market)).fetchone()
 
-    def _pending(self, where: str = "", args: tuple = ()) -> list[Row]:
+    def _orders(self, states: tuple[str, ...], where: str = "", args: tuple = ()) -> list[Row]:
         return self.conn.execute(
-            f"SELECT * FROM orders WHERE account_id = ? AND mode = ? AND status = 'new' {where} ORDER BY id",
-            (self.account_id, self.mode, *args)).fetchall()
+            f"SELECT * FROM osm_orders WHERE account_id = ? AND mode = ? AND state = ANY(?) {where} ORDER BY id",
+            (self.account_id, self.mode, list(states), *args)).fetchall()
 
     def sleeve_equity(self, strategy: str) -> Decimal:
         sleeve = self._sleeve(strategy)
-        value = sum(p["qty"] * self.last_close.get(p["market"], p["avg_price"]) for p in self._positions(strategy))
+        value = sum((p["qty"] * self.last_close.get(p["market"], p["avg_price"]) for p in self._positions(strategy)), ZERO)
         return sleeve["cash"] + value
 
     def pot_equity(self, pot: str) -> Decimal:
@@ -206,8 +225,18 @@ class TradingEngine:
 
     @property
     def halted(self) -> bool:
-        """Angehalten nach einer Abweichung beim Abgleich. Aufheben kann das nur ein Mensch."""
-        return self._get(self._key("halted")) is not None
+        """Angehalten: Stopp-Kennzeichen gesetzt (Abgleich, Notabschaltung) oder Stopp nach 15 % Drawdown."""
+        return self.osm.flags.level() != "none" or bool(self.risk.stopped)
+
+    def halt_reason(self) -> str:
+        row = self.conn.execute("SELECT level, reason FROM stop_flags WHERE account_id = ? ORDER BY id DESC LIMIT 1",
+                                (self.account_id,)).fetchone()
+        parts = []
+        if row is not None and row["level"] != "none":
+            parts.append(f"{row['level']}: {row['reason']}")
+        if self.risk.stopped:
+            parts.append(f"Risk Manager: {self.risk.stopped}")
+        return "; ".join(parts)
 
     def _observe(self, timeframe: str, bars: dict[str, Candle]) -> None:
         for market, bar in bars.items():
@@ -215,72 +244,17 @@ class TradingEngine:
             self.last_return[(timeframe, market)] = bar.close / prev - 1 if prev else ZERO
             self._tf_close[(timeframe, market)] = bar.close
             self.last_close[market] = bar.close
-            b = bar.bar()       # Indikatoren rechnen mit Gleitkomma, Geld nicht
-            self._atr.setdefault((timeframe, market), Atr(14)).update(b.high, b.low, b.close)
-        # Marktphase immer am selben Markt des Zeitrahmens (dem ersten, also BTC). Fehlt dessen Kerze,
-        # gibt es keine neue Aussage: die Reihe wird nie mit einem anderen Markt vermischt.
-        reference = self._regime_reference(timeframe, bars)
-        if reference in bars:
-            clf = self._regime.setdefault(timeframe, RegimeClassifier.for_timeframe(timeframe))
-            self.phase[timeframe] = clf.update(bars[reference].bar().close)
-
-    def _regime_reference(self, timeframe: str, bars: dict[str, Candle]) -> str | None:
+        # Marktphase immer am selben Markt des Zeitrahmens (dem ersten, also BTC)
         markets = sorted({m for slot in self._slots(timeframe) for m in slot.strategy.markets})
-        return markets[0] if markets else None
-
-    def _halt(self, reason: str, event: str = "halted") -> None:
-        """Unerwarteter Zustand: Handel anhalten und melden. Aufheben kann das nur ein Mensch."""
-        self._put(self._key("halted"), reason)
-        audit(self.conn, event, {"reason": reason}, account_id=self.account_id)
-        self._alert("fehler", f"Bot haelt an: {reason}")
+        if markets and markets[0] in bars:
+            clf = self._regime.setdefault(timeframe, RegimeClassifier.for_timeframe(timeframe))
+            self.phase[timeframe] = clf.update(bars[markets[0]].bar().close)
 
     def _alert(self, kind: str, text: str) -> None:
         try:
             self._notify(kind, text)
         except Exception as exc:        # eine kaputte Benachrichtigung darf den Handel nicht stoeren
             audit(self.conn, "notify_error", {"kind": kind, "error": str(exc)}, account_id=self.account_id)
-
-    # -- Orders -------------------------------------------------------------
-
-    def _to_exec(self, row: Row) -> ExecOrder:
-        return ExecOrder(row["client_order_id"], row["market"], Side(row["side"]), OrderType(row["order_type"]),
-                         row["qty"], row["notional"], row["limit_price"], row["expected_price"] or ZERO)
-
-    def _set_status(self, order_id: int, status: str, error: str | None = None) -> None:
-        self.conn.execute("UPDATE orders SET status = ?, error = ? WHERE id = ?", (status, error, order_id))
-        self.conn.commit()
-
-    def _reject(self, row: Row, error: str) -> None:
-        self._set_status(row["id"], "rejected", error)
-        audit(self.conn, "order_rejected", {"client_order_id": row["client_order_id"], "error": error},
-              account_id=self.account_id)
-        self._alert("fehler", f"Order abgelehnt ({row['strategy']} {row['market']} {row['side']}): {error}")
-
-    def _retry_later(self, row: Row, error: str) -> None:
-        """Die Order ist an der Boerse gescheitert oder ihr Zustand ist unklar. Sie bleibt offen und wird
-        mit der naechsten Kerze erneut versucht: eine Order, die Risiko abbaut, darf nicht verloren gehen.
-        Gemeldet wird einmal je Fehlerbild, nicht bei jeder Kerze."""
-        if row["error"] == error:
-            return
-        self.conn.execute("UPDATE orders SET error = ? WHERE id = ?", (error, row["id"]))
-        self.conn.commit()
-        audit(self.conn, "order_retry", {"client_order_id": row["client_order_id"], "error": error},
-              account_id=self.account_id)
-        what = "Verkauf" if row["side"] == Side.SELL.value else "Kauf"
-        self._alert("fehler", f"{what} gescheitert, wird wiederholt ({row['strategy']} {row['market']}): {error}")
-
-    def _cancel(self, row: Row, reason: str) -> bool:
-        """Storniert eine offene Order, bei Limit-Orders zuerst an der Boerse. Scheitert das, ist der
-        Zustand an der Boerse unklar: der Handel haelt an."""
-        if row["order_type"] == OrderType.LIMIT.value:
-            try:
-                self.executor.cancel(self._to_exec(row))
-            except ExecutionError as exc:
-                self.connection_ok = False
-                self._halt(f"Stornierung an der Boerse gescheitert ({row['strategy']} {row['market']}): {exc}")
-                return False
-        self._set_status(row["id"], "cancelled", reason)
-        return True
 
     def _reserve_key(self, asset: str) -> str:
         return self._key("reserve", asset)
@@ -302,153 +276,210 @@ class TradingEngine:
     def _reserves(self) -> dict[str, Decimal]:
         return reserves(self.conn, self.mode, self.account_id)
 
-    def _dust_key(self, asset: str) -> str:
-        return self._key("dust", asset)
+    def _sell_cost_rate(self) -> Decimal:
+        return self.costs.taker_fee + self.costs.half_spread + self.costs.slippage
 
-    def dust(self, asset: str) -> Decimal:
-        """Reste unterhalb der Boersen-Genauigkeit, die nach geschlossenen Positionen auf dem Konto liegen."""
-        return dec(self._get(self._dust_key(asset), "0"))
+    def _floor_qty(self, market: str, qty: Decimal) -> Decimal:
+        info = self.venue.market_info(market)
+        return dec(qty).quantize(ONE.scaleb(-info.qty_decimals), rounding=ROUND_DOWN)
 
-    def _insert_order(self, slot: Slot, market: str, side: Side, order_type: OrderType, *, ts: int, qty: Decimal,
-                      notional: Decimal = ZERO, limit_price: Decimal | None = None, expected: Decimal, reason: str,
-                      signal_id: int | None = None, kind: str = "signal", status: str = "new",
-                      error: str | None = None, ttl: int = 1) -> int | None:
-        """Schreibt eine Order. Dieselbe Order (gleicher Anlass) kann nie zweimal entstehen."""
-        cid = new_client_order_id(self.account_id, self.mode, slot.strategy.name, market, ts, side, kind)
-        row = self.conn.execute(
-            "INSERT INTO orders (account_id, client_order_id, signal_id, ts, strategy, market, side, order_type, qty,"
-            " notional, limit_price, expected_price, status, mode, pot, timeframe, ttl, reason, error)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
-            " ON CONFLICT (client_order_id) DO NOTHING RETURNING id",
-            (self.account_id, cid, signal_id, ts, slot.strategy.name, market, side.value, order_type.value, qty,
-             notional, limit_price, expected, status, self.mode, slot.pot, slot.timeframe, ttl, reason, error),
-        ).fetchone()
-        if row is None:                     # dieselbe Order gibt es schon: nichts wurde geschrieben
-            audit(self.conn, "duplicate_order_blocked", {"client_order_id": cid}, account_id=self.account_id)
-            return None
-        self.conn.commit()
-        audit(self.conn, "order_created", {"client_order_id": cid, "strategy": slot.strategy.name, "market": market,
-                                           "side": side.value, "type": order_type.value, "qty": qty,
-                                           "notional": notional, "status": status, "reason": reason},
-              account_id=self.account_id, ts=ts)
-        return int(row[0])
+    def _sellable(self, market: str, qty: Decimal, price: Decimal | None) -> bool:
+        info = self.venue.market_info(market)
+        qty = self._floor_qty(market, qty)
+        return qty > 0 and qty >= info.min_qty and (price is None or qty * price >= info.min_notional)
 
-    def _apply_fill(self, row: Row, fill: ExecFill) -> None:
-        """Verbucht eine Ausfuehrung: Trade, Cash, Position, bei Schliessung Tagebuch."""
-        strategy, market, side = row["strategy"], row["market"], Side(row["side"])
-        slot = self.slots.get(strategy)
+    # -- Buchung bestaetigter Ausfuehrungen -----------------------------------
+
+    def _sync(self) -> int:
+        """Bucht jede bestaetigte Ausfuehrung genau einmal: Trade, Kasse, Position, Tagebuch, Transaktionsbuch."""
+        rows = self.conn.execute(
+            "SELECT f.fill_id, f.ts, f.qty, f.price, f.fee, f.fee_currency, o.id AS order_id, o.strategy, o.market,"
+            " o.side, o.purpose, o.expected_price, o.stop_price, o.decision_id, o.client_order_id, o.exchange_order_id"
+            " FROM osm_fills f JOIN osm_orders o ON o.id = f.order_id WHERE o.account_id = ? AND o.mode = ?"
+            " AND NOT EXISTS (SELECT 1 FROM trades t WHERE t.account_id = o.account_id AND t.mode = o.mode"
+            " AND t.fill_id = f.fill_id) ORDER BY f.id", (self.account_id, self.mode)).fetchall()
+        for row in rows:
+            try:
+                self._book(row)
+            except BaseException:
+                self.conn.rollback()
+                raise
+        return len(rows)
+
+    def _book(self, f: Row) -> None:
+        strategy, market, side = f["strategy"], f["market"], Side(f["side"])
+        qty, price, fee = dec(f["qty"]), dec(f["price"]), dec(f["fee"])
+        expected = dec(f["expected_price"]) if f["expected_price"] is not None else price
         self.conn.execute(
-            "INSERT INTO trades (account_id, order_id, ts, strategy, market, side, qty, price, expected_price, fee,"
-            " fee_currency, mode) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (self.account_id, row["id"], fill.ts, strategy, market, side.value, fill.qty, fill.price,
-             row["expected_price"] or fill.price, fill.fee, market.split("/")[1], self.mode),
-        )
-        self.conn.execute("UPDATE orders SET status = 'filled', exchange_order_id = ? WHERE id = ?",
-                          (fill.exchange_order_id, row["id"]))
-        gross = fill.qty * fill.price
+            "INSERT INTO trades (account_id, ts, strategy, market, side, qty, price, expected_price, fee, fee_currency,"
+            " mode, osm_order_id, fill_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (self.account_id, f["ts"], strategy, market, side.value, qty, price, expected, fee, f["fee_currency"],
+             self.mode, f["order_id"], f["fill_id"]))
+        gross = qty * price
         pos = self._position(strategy, market)
-        key = f"{strategy}|{market}"
+        sleeve = self._sleeve(strategy)
+        if sleeve is None:              # z. B. Glattstellung von Coins, die keiner Strategie gehoeren
+            self.conn.execute(
+                "INSERT INTO sleeves (account_id, strategy, mode, pot, timeframe, allocated, cash, updated_ts)"
+                " VALUES (?, ?, ?, 'none', '-', 0, 0, ?)", (self.account_id, strategy, self.mode, f["ts"]))
+        reason = "Stop-Loss an der Boerse" if f["purpose"] == "stop" else (
+            "Notabschaltung" if f["purpose"] == "flatten" else self._reason(f["decision_id"]))
         if side is Side.BUY:
-            self.conn.execute("UPDATE sleeves SET cash = cash - ?, updated_ts = ? WHERE account_id = ? AND strategy = ? AND mode = ?",
-                              (gross + fill.fee, fill.ts, self.account_id, strategy, self.mode))
-            qty = (pos["qty"] if pos else ZERO) + fill.qty
-            bought = (pos["qty_bought"] if pos else ZERO) + fill.qty
-            cost = (pos["cost"] if pos else ZERO) + gross + fill.fee
-            pot = slot.pot if slot else row["pot"]
-            stop_pct = self.stop_pct.get(pot)
-            stop = cost / bought * (ONE - stop_pct) if stop_pct else None
+            self.conn.execute("UPDATE sleeves SET cash = cash - ?, updated_ts = ? WHERE account_id = ? AND strategy = ?"
+                              " AND mode = ?", (gross + fee, f["ts"], self.account_id, strategy, self.mode))
+            bought = (pos["qty_bought"] if pos else ZERO) + qty
+            cost = (pos["cost"] if pos else ZERO) + gross + fee
+            new_qty = (pos["qty"] if pos else ZERO) + qty
+            slot = self.slots.get(strategy)
+            dist = slot.strategy.stop_distance() if slot else None
+            if dist is not None:
+                stop = cost / bought * (ONE - dist)          # wie im Backtest: Stop-Abstand unter dem Einstand
+            else:
+                stop = dec(f["stop_price"]) if f["stop_price"] is not None else (pos["stop_price"] if pos else None)
             if pos:
                 self.conn.execute("UPDATE positions SET qty = ?, qty_bought = ?, cost = ?, avg_price = ?, stop_price = ?,"
-                                  " updated_ts = ? WHERE id = ?", (qty, bought, cost, cost / bought, stop, fill.ts, pos["id"]))
+                                  " updated_ts = ? WHERE id = ?", (new_qty, bought, cost, cost / bought, stop, f["ts"], pos["id"]))
             else:
+                signal_id = self._signal_of(f["decision_id"])
+                tf = slot.timeframe if slot else ""
                 self.conn.execute(
                     "INSERT INTO positions (account_id, strategy, market, qty, avg_price, mode, updated_ts, entry_ts,"
                     " qty_bought, cost, entry_reason, entry_signal_id, entry_phase, stop_price)"
                     " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    (self.account_id, strategy, market, qty, cost / bought, self.mode, fill.ts, fill.ts, bought, cost,
-                     row["reason"], row["signal_id"], self.phase.get(row["timeframe"], UNKNOWN), stop))
-            self.executor.set_stop(key, market, qty, stop)
+                    (self.account_id, strategy, market, new_qty, cost / bought, self.mode, f["ts"], f["ts"], bought, cost,
+                     reason, signal_id, self.phase.get(tf, UNKNOWN), stop))
+        elif pos is None and f["purpose"] == "flatten":
+            # Die Glattstellung verkauft den Bestand der Boerse (die Wahrheit), auch Coins, die keiner Strategie
+            # gehoeren. Der Erloes geht auf die Kasse "flatten"; gemeldet wird es als Abweichung.
+            self.conn.execute("UPDATE sleeves SET cash = cash + ?, updated_ts = ? WHERE account_id = ? AND strategy = ?"
+                              " AND mode = ?", (gross - fee, f["ts"], self.account_id, strategy, self.mode))
         else:
             if pos is None:
-                raise ExecutionError(f"Verkauf ohne Position: {strategy} {market}")
-            self.conn.execute("UPDATE sleeves SET cash = cash + ?, updated_ts = ? WHERE account_id = ? AND strategy = ? AND mode = ?",
-                              (gross - fill.fee, fill.ts, self.account_id, strategy, self.mode))
-            qty = pos["qty"] - fill.qty
-            sold, proceeds = pos["qty_sold"] + fill.qty, pos["proceeds"] + gross - fill.fee
-            dust = max(DUST * max(ONE, pos["qty_bought"]),
-                       2 * ONE.scaleb(-self.executor.market_info(market).qty_decimals))
-            if qty <= dust:       # Rest unterhalb der Boersen-Genauigkeit gilt als geschlossen
-                if qty > 0:       # der Rest liegt weiter auf dem Konto: er wird gebucht, nicht vergessen
-                    base = market.split("/")[0]
-                    self._put(self._dust_key(base), str(self.dust(base) + qty))
-                    audit(self.conn, "dust_booked", {"asset": base, "qty": qty, "strategy": strategy},
-                          account_id=self.account_id, ts=fill.ts)
+                raise ExecutionError(f"Verkauf ohne Position im Buch: {strategy} {market} ({f['fill_id']})")
+            self.conn.execute("UPDATE sleeves SET cash = cash + ?, updated_ts = ? WHERE account_id = ? AND strategy = ?"
+                              " AND mode = ?", (gross - fee, f["ts"], self.account_id, strategy, self.mode))
+            left = pos["qty"] - qty
+            sold, proceeds = pos["qty_sold"] + qty, pos["proceeds"] + gross - fee
+            if left < 0:
+                raise ExecutionError(f"Verkauf groesser als Position: {strategy} {market} ({f['fill_id']})")
+            if not self._sellable(market, left, price):    # Rest unter der Mindestgroesse: Position geschlossen
                 pnl = proceeds - pos["cost"]
                 write_journal_entry(
                     self.conn, account_id=self.account_id, mode=self.mode, strategy=strategy, market=market,
-                    entry_ts=pos["entry_ts"], exit_ts=fill.ts, entry_price=pos["cost"] / pos["qty_bought"],
+                    entry_ts=pos["entry_ts"], exit_ts=f["ts"], entry_price=pos["cost"] / pos["qty_bought"],
                     exit_price=proceeds / sold, qty=pos["qty_bought"], pnl=pnl, pnl_pct=pnl / pos["cost"],
-                    signal_reason=pos["entry_reason"], exit_reason=row["reason"], signal_id=pos["entry_signal_id"],
-                    market_phase=pos["entry_phase"],
-                )
+                    signal_reason=pos["entry_reason"], exit_reason=reason, signal_id=pos["entry_signal_id"],
+                    market_phase=pos["entry_phase"])
                 self.conn.execute("DELETE FROM positions WHERE id = ?", (pos["id"],))
-                self.executor.set_stop(key, market, ZERO, None)
             else:
                 self.conn.execute("UPDATE positions SET qty = ?, qty_sold = ?, proceeds = ?, updated_ts = ? WHERE id = ?",
-                                  (qty, sold, proceeds, fill.ts, pos["id"]))
-                self.executor.set_stop(key, market, qty, pos["stop_price"])
+                                  (left, sold, proceeds, f["ts"], pos["id"]))
+        if self.mode in ("paper", "live"):
+            rate, source = eur_rate_for(market.split("/")[1], self._usdc_eur())
+            out = book_fill(self.conn, mode=self.mode, exchange=self.exchange, market=market, side=side.value, qty=qty,
+                            price=price, fee=fee, fee_currency=f["fee_currency"], ts=f["ts"],
+                            exchange_order_id=f["exchange_order_id"], exchange_trade_id=f["fill_id"],
+                            client_order_id=f["client_order_id"], strategy=strategy, eur_rate=rate,
+                            eur_rate_source=source, account_id=self.account_id)
+            if out.unmatched > 0:
+                self._alert("fehler", f"Transaktionsbuch: Verkauf {market} ohne passenden Kauf ({out.unmatched})")
         self.conn.commit()
-        drift = fill.price / row["expected_price"] - 1 if row["expected_price"] else ZERO
-        self._alert("trade", f"{self.mode.upper()} {strategy}: {side.value} {fill.qty:.6f} {market} zu {fill.price:.6g} "
-                             f"(erwartet {row['expected_price']:.6g}, Abweichung {drift:+.2%}) – {row['reason']}")
+        if side is Side.SELL and pos is None:        # nur die Glattstellung kommt hier an (siehe oben)
+            audit(self.conn, "flatten_sold_unbooked", {"market": market, "qty": str(qty), "fill": f["fill_id"]},
+                  account_id=self.account_id)
+            self._alert("fehler", f"Glattstellung verkaufte {qty} {market}, die keiner Strategie gehoerten")
+        drift = price / expected - 1 if expected else ZERO
+        self._alert("trade", f"{self.mode.upper()} {strategy}: {side.value} {qty:.6f} {market} zu {price:.6g} "
+                             f"(erwartet {expected:.6g}, Abweichung {drift:+.2%}) - {reason}")
+        if f["purpose"] == "stop":
+            self._alert("stopp", f"Stop-Loss ausgeloest: {strategy} {market} zu {price:.6g}")
+
+    def _usdc_eur(self) -> Decimal | None:
+        return self.last_close.get("USDC/EUR")
+
+    def _reason(self, decision_id: int | None) -> str:
+        """Begruendung eines Trades: der Grund der Strategie (Signal), sonst der Grund der Entscheidung."""
+        if decision_id is None:
+            return ""
+        signal_id = self._signal_of(decision_id)
+        if signal_id is not None:
+            row = self.conn.execute("SELECT reason FROM signals WHERE id = ?", (signal_id,)).fetchone()
+            if row is not None and row[0]:
+                return row[0]
+        row = self.conn.execute("SELECT reason FROM portfolio_decisions WHERE id = ?", (decision_id,)).fetchone()
+        return row[0] if row else ""
+
+    def _signal_of(self, decision_id: int | None) -> int | None:
+        if decision_id is None:
+            return None
+        row = self.conn.execute("SELECT detail_json FROM portfolio_decisions WHERE id = ?", (decision_id,)).fetchone()
+        return json.loads(row[0]).get("signal_id") if row else None
+
+    # -- Stops an der Boerse -----------------------------------------------------
+
+    def _ensure_stops(self, ts: int) -> None:
+        """Jede Position hat ihren Stop an der Boerse, ausser waehrend ein Verkauf unterwegs ist. Das gilt nach einem
+        Einstieg, nach einem gescheiterten Verkauf und nach jedem Neustart."""
+        for pos in self._positions():
+            if not pos["stop_price"] or not self._sellable(pos["market"], pos["qty"], None):
+                continue
+            mine = self._orders(OPEN + ("created", "sent", "unknown"), "AND strategy = ? AND market = ?",
+                                (pos["strategy"], pos["market"]))
+            if any(o["purpose"] == "stop" for o in mine):
+                continue
+            if any(o["purpose"] in ("exit", "flatten") and o["state"] in IN_FLIGHT for o in mine):
+                continue
+            n = self.conn.execute("SELECT COUNT(*) FROM osm_orders WHERE account_id = ? AND mode = ? AND strategy = ?"
+                                  " AND market = ? AND purpose = 'stop'",
+                                  (self.account_id, self.mode, pos["strategy"], pos["market"])).fetchone()[0]
+            self.osm.submit(OrderSpec(pos["strategy"], pos["market"], Side.SELL, "stopLoss", "stop",
+                                      f"{pos['entry_ts']}-{n}", qty=self._floor_qty(pos["market"], pos["qty"]),
+                                      trigger_price=dec(pos["stop_price"]), expected_price=dec(pos["stop_price"])))
+
+    def _cancel_stops_for_exits(self) -> None:
+        """Ein Verkauf braucht die Coins, die der Stop an der Boerse bindet: den Stop unmittelbar vorher stornieren.
+        Nur, wenn der Verkauf jetzt auch gesendet wird (kein Stopp-Kennzeichen, Markt nicht blockiert)."""
+        if self.osm.flags.level() != "none":
+            return
+        blocked = self.osm.blocked_markets()
+        for ex in self._orders(("created",), "AND purpose = 'exit'"):
+            if ex["market"] in blocked:
+                continue
+            for stop in self._orders(OPEN, "AND purpose = 'stop' AND strategy = ? AND market = ?",
+                                     (ex["strategy"], ex["market"])):
+                self.osm.cancel(int(stop["id"]))
+
+    def _execute(self, ts: int) -> None:
+        try:
+            self._cancel_stops_for_exits()
+            self.osm.process()
+            self._sync()
+            self._ensure_stops(ts)
+            self.osm.process()
+            self._sync()
+            self.connection_ok = True
+        except ExecutionError as exc:
+            self.connection_ok = False
+            audit(self.conn, "venue_error", {"error": str(exc)}, account_id=self.account_id)
+            self._alert("fehler", f"Boersenfehler: {exc}. Stops an der Boerse bleiben; naechster Versuch folgt.")
 
     # -- Ablauf -------------------------------------------------------------
 
     def has_pending_market_orders(self, timeframe: str) -> bool:
-        return bool(self._pending("AND timeframe = ? AND order_type = 'market'", (timeframe,)))
+        return bool(self._orders(("created",)))
+
+    def _finest(self, market: str) -> str | None:
+        tfs = [s.timeframe for s in self.slots.values() if market in s.strategy.markets]
+        return min(tfs, key=timeframe_ms) if tfs else None
 
     def on_open(self, timeframe: str, ts: int, prices: dict[str, Decimal]) -> None:
-        """Fuehrt wartende Market-Orders dieses Zeitrahmens zum aktuellen Kurs aus."""
+        """Neue Kerze beginnt: aktueller Kurs an die (Paper-)Boerse, wartende Auftraege senden, buchen."""
         self._writable()
-        if self.halted:
-            return
-        orders = self._pending("AND timeframe = ? AND order_type = 'market'", (timeframe,))
-        for row in sorted(orders, key=lambda r: r["side"] == "buy"):
-            price = prices.get(row["market"])
-            if price is None:
-                continue
-            if ts <= row["ts"]:
-                raise AssertionError(f"Ausfuehrung {ts} nicht nach Signal {row['ts']}")
-            order = self._to_exec(row)
-            try:
-                if order.side is Side.BUY:
-                    order.notional = min(order.notional, self._sleeve(row["strategy"])["cash"])
-                else:
-                    pos = self._position(row["strategy"], row["market"])
-                    order.qty = min(order.qty, pos["qty"] if pos else ZERO)
-                    if order.qty <= 0:
-                        self._set_status(row["id"], "cancelled", "keine Position mehr")
-                        continue
-                validate_order(order, self.executor.market_info(order.market), price)
-                fill = self.executor.fill_market(order, price, ts)
-            except OrderInvalid as exc:
-                if order.side is Side.SELL:     # z. B. unter Mindestgroesse: bleibt offen, bis der Verkauf moeglich ist
-                    self._retry_later(row, str(exc))
-                else:
-                    self._reject(row, str(exc))
-                continue
-            except ExecutionError as exc:
-                self.connection_ok = False
-                if order.side is Side.SELL:
-                    self._retry_later(row, f"Boersenfehler: {exc}")
-                else:       # ein gescheiterter Kauf wird nicht nachgeholt: im Zweifel kein neues Risiko
-                    self._reject(row, f"Boersenfehler: {exc}")
-                continue
-            if fill is None:
-                self._reject(row, "nicht ausgefuehrt")
-                continue
-            self.connection_ok = True
-            self._apply_fill(row, fill)
+        setter = getattr(self.venue, "set_price", None)
+        if setter is not None:
+            for market, price in prices.items():
+                setter(market, price)
+        self._execute(ts)
 
     def on_close(self, timeframe: str, ts: int, bars: dict[str, Candle], now: int | None = None) -> None:
         """Verarbeitet eine geschlossene Kerze. Dieselbe Kerze wird nie zweimal verarbeitet."""
@@ -459,314 +490,272 @@ class TradingEngine:
         if ts <= self._last_processed(timeframe):
             return
         self._put(self._key("heartbeat"), str(int(self._clock() * 1000)))
-        if self.halted:
-            return
 
-        self._check_limits(timeframe, ts, bars)
-        self._check_stops(timeframe, ts, bars)
+        apply = getattr(self.venue, "apply_bar", None)
+        try:
+            if apply is not None:
+                for market, bar in bars.items():
+                    if self._finest(market) == timeframe:
+                        apply(market, bar)
+            self.osm.refresh()
+            self._sync()
+            self._ensure_stops(close_time)
+            self.osm.process(only=("stop",))           # Ein- und Ausstiege gehen erst zur naechsten Eroeffnung raus
+            self._sync()
+        except ExecutionError as exc:
+            self.connection_ok = False
+            audit(self.conn, "venue_error", {"error": str(exc)}, account_id=self.account_id)
+            self._alert("fehler", f"Boersenfehler: {exc}")
         self._observe(timeframe, bars)
-        self._roll_day(close_time)
         for slot in self._slots(timeframe):
             self.conn.execute("INSERT INTO equity_snapshots (account_id, strategy, mode, ts, equity) VALUES (?, ?, ?, ?, ?)"
                               " ON CONFLICT (account_id, strategy, mode, ts) DO UPDATE SET equity = excluded.equity",
                               (self.account_id, slot.strategy.name, self.mode, close_time, self.sleeve_equity(slot.strategy.name)))
         self.conn.commit()
+        self._expire_limits(close_time, step)
 
-        if self.risk.killed:
-            self.flatten(self.last_close, close_time)
+        wants: list[Want] = []
+        stale = max(0, now - close_time) > self.max_data_age_candles * step
         for slot in self._slots(timeframe):
             own = {m: c for m, c in bars.items() if m in slot.strategy.markets}
-            wanted = slot.strategy.handle_bar(ts, own)
-            if self.risk.killed:
-                # Strategien laufen weiter mit, handeln aber nicht. Das gemerkte Ziel bleibt das zuletzt
-                # gehandelte: aendert es sich waehrend der Notabschaltung, wird es nach der Freigabe umgesetzt.
-                continue
+            wanted = slot.strategy.handle_bar(ts, own)        # immer, auch angehalten (offener Punkt 7)
             for sig in slot.tracker.changed(wanted):
-                self._handle_signal(slot, sig, ts, step, now)
+                want = self._want(slot, sig, ts)
+                if want is not None:
+                    wants.append(want)
+            wants.extend(self._retry_exits(slot, wants))
+        refused = []
+        flag = self.osm.flags.level()
+        if wants and (stale or not self.data_ok or not self.connection_ok or flag != "none"):
+            why = (f"Stopp-Kennzeichen {flag}" if flag != "none" else "Daten veraltet" if stale
+                   else "Datenquelle gestoert" if not self.data_ok else "Boerse gestoert")
+            refused = [w for w in wants if w.action == "enter"]
+            wants = [w for w in wants if w.action != "enter"]
+            for w in refused:
+                self.portfolio.refuse(w, f"{why}: kein Einstieg", close_time)
+        book = self._book_state(close_time)
+        intents = self.portfolio.decide(wants, positions=self._exposures(), pending=self._pending_exposures(),
+                                        book=book, ts=close_time)
+        for intent in intents:
+            self._submit(intent, ts)
         for pot in {s.pot for s in self.slots.values()}:
             self._put(self._key("pot_equity", pot), str(self.pot_equity(pot)))
         self._put(self._key("last_close", timeframe), str(ts))
 
-    def _check_limits(self, timeframe: str, ts: int, bars: dict[str, Candle]) -> None:
-        orders = self._pending("AND timeframe = ? AND order_type = 'limit' AND ts < ?", (timeframe, ts))
-        for row in sorted(orders, key=lambda r: r["side"] == "buy"):
-            bar = bars.get(row["market"])
-            if bar is None:
-                continue
-            order = self._to_exec(row)
-            if order.side is Side.SELL:
-                pos = self._position(row["strategy"], row["market"])
-                order.qty = min(order.qty, pos["qty"] if pos else ZERO)
-                if order.qty <= 0:
-                    self._cancel(row, "keine Position mehr")
-                    continue
-            else:
-                # Kein Hebel: ein Kauf kostet nie mehr, als die Strategie noch in der Kasse hat
-                maker, _ = self.executor.fees(row["market"])
-                affordable = self._sleeve(row["strategy"])["cash"] / (order.limit_price * (ONE + maker))
-                order.qty = min(order.qty, affordable)
-                if order.qty * order.limit_price <= DUST:
-                    # Kasse gerade leer. Wie im Backtest: erst wenn das Limit erreicht wird, verfaellt die Order
-                    # mangels Guthaben. Vorher bleibt sie stehen und laeuft normal ab.
-                    if self.executor.limit_reached(order, bar):
-                        if self._cancel(row, "kein Guthaben mehr"):
-                            self._set_status(row["id"], "rejected", "Limit erreicht, aber kein Guthaben mehr")
-                        continue
-                    if not self._expire(row, order, bar, ts):
-                        return
-                    continue
-            try:
-                fill = self.executor.check_limit(order, bar, ts)
-            except ExecutionError as exc:
-                # Zustand der Order an der Boerse unbekannt: sie bleibt offen und wird wieder geprueft
-                self.connection_ok = False
-                self._retry_later(row, f"Boersenfehler: {exc}")
-                continue
-            if fill is not None:
-                self.connection_ok = True
-                self._apply_fill(row, fill)
-                continue
-            if not self._expire(row, order, bar, ts):
-                return
-
-    def _expire(self, row: Row, order: ExecOrder, bar: Candle, ts: int) -> bool:
-        """Eine Limit-Order wurde auf dieser Kerze nicht gefuellt: Laufzeit verkuerzen oder verfallen lassen.
-        Liefert False, wenn die Stornierung an der Boerse scheitert (der Handel haelt dann an)."""
-        if row["ttl"] > 1:
-            self.conn.execute("UPDATE orders SET ttl = ttl - 1 WHERE id = ?", (row["id"],))
-            self.conn.commit()
-            return True
-        if not self._cancel(row, "Limit nicht gefuellt"):
-            return False
-        self._set_status(row["id"], "missed", "Limit nicht gefuellt")       # zaehlt als verpasster Trade
-        if order.side is Side.SELL and self.limit_exit_fallback:
-            slot = self.slots[row["strategy"]]
-            self._insert_order(slot, row["market"], Side.SELL, OrderType.MARKET, ts=ts, qty=order.qty,
-                               expected=bar.close, reason=row["reason"] + " (Limit nicht gefuellt)",
-                               signal_id=row["signal_id"], kind="fallback")
-        return True
-
-    def _check_stops(self, timeframe: str, ts: int, bars: dict[str, Candle]) -> None:
-        for slot in self._slots(timeframe):
-            for pos in self._positions(slot.strategy.name):
-                bar = bars.get(pos["market"])
-                if bar is None or not pos["stop_price"]:
-                    continue
-                key = f"{slot.strategy.name}|{pos['market']}"
-                hit = self.executor.check_stop(key, pos["market"], bar, ts)
-                if hit is None:
-                    continue
-                price, fee_rate = hit
-                for row in self._pending("AND strategy = ? AND market = ?", (slot.strategy.name, pos["market"])):
-                    self._cancel(row, "Stop-Loss ausgeloest")
-                order_id = self._insert_order(slot, pos["market"], Side.SELL, OrderType.STOP, ts=ts, qty=pos["qty"],
-                                              limit_price=price, expected=pos["stop_price"],
-                                              reason="Stop-Loss an der Boerse", kind="stop")
-                if order_id is None:
-                    continue
-                row = self.conn.execute("SELECT * FROM orders WHERE id = ?", (order_id,)).fetchone()
-                fill = self.executor.settle_stop(self._to_exec(row), price, fee_rate, ts)
-                self._apply_fill(row, fill)
-                self._alert("stopp", f"Stop-Loss ausgeloest: {slot.strategy.name} {pos['market']} zu {price:.6g}")
-
-    def _roll_day(self, close_time: int) -> None:
-        """Merkt sich je Topf den Wert zu Tagesbeginn (UTC) fuer das Tagesverlust-Limit."""
-        day = close_time // DAY_MS
-        for pot in {s.pot for s in self.slots.values()}:
-            key = self._key("day_start", pot, day)
-            if self._get(key) is None:
-                previous = self._get(self._key("pot_equity", pot))
-                self._put(key, previous if previous is not None else str(self.pot_equity(pot)))
-
-    def _risk_context(self, slot: Slot, market: str, close_time: int, step: int, now: int) -> RiskContext:
-        day = close_time // DAY_MS
-        stored = self._get(self._key("day_start", slot.pot, day))
-        day_start = dec(stored) if stored is not None else self.pot_equity(slot.pot)
-        pos = self._position(slot.strategy.name, market)
-        trades_today = self.conn.execute(
-            "SELECT COUNT(*) FROM orders WHERE account_id = ? AND mode = ? AND pot = ? AND side = 'buy'"
-            " AND status IN ('new', 'filled') AND ts >= ?",
-            (self.account_id, self.mode, slot.pot, day * DAY_MS - step)).fetchone()[0]
-        atr = self._atr.get((slot.timeframe, market))
-        return RiskContext(
-            pot_equity=self.pot_equity(slot.pot), pot_equity_day_start=day_start, total_equity=self.total_equity(),
-            initial_capital=self.initial_capital(),
-            position_value=pos["qty"] * self.last_close[market] if pos else ZERO,
-            data_age_ms=max(0, now - close_time), candle_ms=step,
-            last_return=self.last_return.get((slot.timeframe, market), ZERO),
-            connection_ok=self.connection_ok and self.data_ok, trades_today=trades_today, atr_rel=dec(atr.relative) if atr and atr.relative is not None else None,
-        )
-
-    def _handle_signal(self, slot: Slot, sig: Signal, ts: int, step: int, now: int) -> None:
+    def _want(self, slot: Slot, sig: Signal, ts: int) -> Want | None:
         name = slot.strategy.name
-        # Wird dieselbe Kerze nach einem Absturz noch einmal verarbeitet, gibt es das Signal schon.
-        # Haengt bereits eine Order daran, ist nichts mehr zu tun: sie wird weder storniert noch verdoppelt.
+        signal_id = self._record_signal(slot, sig, ts)
+        close = self.last_close.get(sig.market)
+        if close is None:
+            return None
+        pos = self._position(name, sig.market)
+        pending = self._orders(OPEN + ("created", "sent", "unknown"), "AND purpose = 'entry' AND strategy = ? AND market = ?",
+                               (name, sig.market))
+        if sig.target_weight == ZERO:
+            for row in pending:                       # Einstieg noch nicht ausgefuehrt: zuruecknehmen
+                if row["state"] == "created":
+                    self.osm._move(row, "cancelled", "Ziel ist wieder 0")
+                elif row["state"] in OPEN:
+                    self.osm.cancel(int(row["id"]))
+            if pos is None:
+                return None
+            return Want(name, slot.pot, sig.market, "exit", close, None, ZERO, sig.reason or f"Signal {signal_id}")
+        if pos is not None or pending:
+            return None                               # schon investiert: Gewichtsaenderung ohne neuen Trade
+        dist = slot.strategy.stop_distance()
+        price = sig.limit_price if sig.order_type is OrderType.LIMIT and sig.limit_price else close
+        return Want(name, slot.pot, sig.market, "enter", price, price * (ONE - dist), 2 * self._sell_cost_rate(),
+                    sig.reason or f"Signal {signal_id}", signal_id=signal_id,
+                    limit=sig.order_type is OrderType.LIMIT)
+
+    def _retry_exits(self, slot: Slot, wants: list[Want]) -> list[Want]:
+        """Ziel 0, Position noch offen, kein Verkauf unterwegs: der letzte Verkauf ist gescheitert (abgelehnt, storniert).
+        Erneut verkaufen, bis die Position zu ist. Der neue Auftrag hat eine neue Kennung (Kerzenzeit)."""
+        out = []
+        name = slot.strategy.name
+        planned = {(w.strategy, w.market) for w in wants}
+        for pos in self._positions(name):
+            market = pos["market"]
+            if (name, market) in planned or slot.tracker.targets.get(market) != ZERO:
+                continue                              # Ziel unbekannt oder ueber 0: kein Ausstieg gewollt
+            busy = self._orders(OPEN + ("created", "sent", "unknown"),
+                                "AND purpose IN ('exit', 'flatten') AND strategy = ? AND market = ?", (name, market))
+            close = self.last_close.get(market)
+            if busy or close is None:
+                continue
+            last = self.conn.execute("SELECT state FROM osm_orders WHERE account_id = ? AND mode = ? AND strategy = ?"
+                                     " AND market = ? AND purpose = 'exit' AND created_ts >= ? ORDER BY id DESC LIMIT 1",
+                                     (self.account_id, self.mode, name, market, pos["entry_ts"])).fetchone()
+            why = last["state"] if last is not None else "nicht gesendet"
+            self._report_failed_sale(name, market, pos, why)
+            out.append(Want(name, slot.pot, market, "exit", close, None, ZERO, "Verkauf wiederholt"))
+        return out
+
+    def _report_failed_sale(self, name: str, market: str, pos: Row, why: str) -> None:
+        """Je Position einmal protokolliert und gemeldet, nicht bei jeder Kerze."""
+        key = self._key("exit_retry", name, market, pos["entry_ts"])
+        if self._get(key) is not None:
+            return
+        self._put(key, why)
+        audit(self.conn, "order_retry", {"strategy": name, "market": market, "why": why}, account_id=self.account_id)
+        self._alert("fehler", f"Verkauf gescheitert, wird wiederholt: {name} {market} ({why})")
+
+    def _record_signal(self, slot: Slot, sig: Signal, ts: int) -> int:
+        name = slot.strategy.name
         seen = self.conn.execute(
             "SELECT id FROM signals WHERE account_id = ? AND mode = ? AND strategy = ? AND market = ? AND ts = ?"
             " ORDER BY id LIMIT 1", (self.account_id, self.mode, name, sig.market, ts)).fetchone()
-        if seen is not None and self.conn.execute("SELECT 1 FROM orders WHERE signal_id = ? LIMIT 1", (seen[0],)).fetchone():
-            return
-        # Erst die alte Order an der Boerse stornieren, dann das neue Signal festhalten. Scheitert die
-        # Stornierung, haelt der Handel an und das Ziel gilt als nicht umgesetzt: nach der Freigabe durch
-        # einen Menschen (auch nach einem Neustart) wird es erneut versucht.
-        for row in self._pending("AND strategy = ? AND market = ?", (name, sig.market)):
-            if not self._cancel(row, "neues Signal"):
-                slot.tracker.targets.pop(sig.market, None)
-                return
         if seen is not None:
-            signal_id = int(seen[0])
-        else:
-            cur = self.conn.execute(
-                "INSERT INTO signals (account_id, ts, strategy, market, target_weight, order_type, limit_price, reason,"
-                " meta_json, mode) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
-                (self.account_id, ts, name, sig.market, sig.target_weight, sig.order_type.value, sig.limit_price,
-                 sig.reason, json.dumps(sig.meta, default=str), self.mode))
-            signal_id = int(cur.fetchone()[0])
-            self.conn.commit()
-            context = {"phase": self.phase.get(slot.timeframe, UNKNOWN), "price": self.last_close.get(sig.market),
-                       "last_return": self.last_return.get((slot.timeframe, sig.market), ZERO), "pot": slot.pot,
-                       "timeframe": slot.timeframe, "held": self._position(name, sig.market) is not None}
-            for hook in self.signal_hooks:
-                try:
-                    hook(signal_id, slot, sig, context)
-                except Exception as exc:    # Agenten duerfen den Handel nie stoeren (Schattenmodus)
-                    audit(self.conn, "signal_hook_error", {"signal_id": signal_id, "error": repr(exc)},
-                          account_id=self.account_id)
-
-        close = self.last_close.get(sig.market)
-        if close is None:
-            return
-        equity = self.sleeve_equity(name)
-        pos = self._position(name, sig.market)
-        held = pos["qty"] if pos else ZERO
-        delta = sig.target_weight * equity - held * close
-        if sig.target_weight == ZERO:
-            if held <= 0:
-                return
-            side, qty = Side.SELL, held
-        elif delta > self.min_rebalance * equity:
-            side, qty = Side.BUY, delta / close
-        elif delta < -self.min_rebalance * equity:
-            side, qty = Side.SELL, min(held, -delta / close)
-        else:
-            return
-
-        intent = OrderIntent(slot.pot, name, sig.market, side, qty, close, ts, sig.reason)
-        decision = self.risk.check(intent, self._risk_context(slot, sig.market, ts + step, step, now))
-        use_limit = sig.order_type is OrderType.LIMIT
-        common = dict(ts=ts, limit_price=sig.limit_price if use_limit else None, expected=close, reason=sig.reason,
-                      signal_id=signal_id, ttl=self.limit_ttl_bars if use_limit else 1)
-        order_type = OrderType.LIMIT if use_limit else OrderType.MARKET
-        if not decision.approved:
-            self._insert_order(slot, sig.market, side, order_type, qty=qty, status="rejected",
-                               error="Risk Manager: " + "; ".join(decision.reasons), **common)
-            self._alert("stopp", f"Risk Manager blockiert {name} {sig.market} {side.value}: {'; '.join(decision.reasons)}")
-            return
-        qty = decision.qty
-        notional = ZERO
-        if side is Side.BUY:
-            if use_limit:
-                maker, _ = self.executor.fees(sig.market)
-                budget = min(qty * close, self._sleeve(name)["cash"])
-                qty = budget / (sig.limit_price * (1 + maker))
-            else:
-                notional = qty * close
-        order_id = self._insert_order(slot, sig.market, side, order_type, qty=qty, notional=notional, **common)
-        if order_id is not None and use_limit:
-            row = self.conn.execute("SELECT * FROM orders WHERE id = ?", (order_id,)).fetchone()
+            return int(seen[0])
+        cur = self.conn.execute(
+            "INSERT INTO signals (account_id, ts, strategy, market, target_weight, order_type, limit_price, reason,"
+            " meta_json, mode) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
+            (self.account_id, ts, name, sig.market, sig.target_weight, sig.order_type.value, sig.limit_price,
+             sig.reason, json.dumps(sig.meta, default=str), self.mode))
+        signal_id = int(cur.fetchone()[0])
+        self.conn.commit()
+        context = {"phase": self.phase.get(slot.timeframe, UNKNOWN), "price": self.last_close.get(sig.market),
+                   "last_return": self.last_return.get((slot.timeframe, sig.market), ZERO), "pot": slot.pot,
+                   "timeframe": slot.timeframe, "held": self._position(name, sig.market) is not None}
+        for hook in self.signal_hooks:
             try:
-                order = validate_order(self._to_exec(row), self.executor.market_info(sig.market), close)
-                self.executor.place_limit(order, ts)
-            except (OrderInvalid, ExecutionError) as exc:
-                self._reject(row, str(exc))
+                hook(signal_id, slot, sig, context)
+            except Exception as exc:    # Agenten duerfen den Handel nie stoeren (Schattenmodus)
+                audit(self.conn, "signal_hook_error", {"signal_id": signal_id, "error": repr(exc)},
+                      account_id=self.account_id)
+        return signal_id
+
+    def _expire_limits(self, close_time: int, step: int) -> None:
+        for row in self._orders(OPEN, "AND purpose = 'entry' AND order_type = 'limit'"):
+            if close_time - int(row["created_ts"]) >= self.limit_ttl_bars * step:
+                try:
+                    self.osm.cancel(int(row["id"]))
+                except ExecutionError as exc:
+                    self.connection_ok = False
+                    self._alert("fehler", f"Limit-Order {row['market']} nicht storniert: {exc}")
+
+    def _book_state(self, ts: int) -> Book:
+        book = self.risk.update(self.total_equity(), ts)
+        try:
+            status = self.venue.status()
+        except ExecutionError as exc:
+            self.connection_ok = False
+            status = VenueStatus(False, False, f"nicht erreichbar: {exc}")
+        book = replace(book, venue=status, on_exchange_eur=self.total_equity(), usdc_eur=self._usdc_eur())
+        for g in guards(book, self.risk.cfg):
+            was = self._guards.get(g.guard, False)
+            if g.triggered != was:
+                self._guards[g.guard] = g.triggered
+                self.conn.execute("INSERT INTO guard_events (account_id, ts, guard, state, detail_json)"
+                                  " VALUES (?, ?, ?, ?, ?)", (self.account_id, ts, g.guard,
+                                                              "ausgeloest" if g.triggered else "ok",
+                                                              json.dumps(g.detail, sort_keys=True)))
+                self.conn.commit()
+                if g.triggered:
+                    self._alert("stopp", f"Waechter {g.guard} ausgeloest: {g.detail}")
+        return book
+
+    def _exposures(self) -> list[Exposure]:
+        out = []
+        for p in self._positions():
+            slot = self.slots.get(p["strategy"])
+            price = self.last_close.get(p["market"], p["avg_price"])
+            stop = p["stop_price"] if p["stop_price"] else ZERO
+            out.append(Exposure(p["strategy"], slot.pot if slot else "swing", p["market"], p["qty"], price,
+                                min(stop, price), self._sell_cost_rate()))
+        return out
+
+    def _pending_exposures(self) -> list[Exposure]:
+        out = []
+        for o in self._orders(OPEN + ("created", "sent", "unknown"), "AND purpose = 'entry'"):
+            slot = self.slots.get(o["strategy"])
+            price = dec(o["expected_price"] or o["limit_price"] or self.last_close.get(o["market"], ZERO))
+            qty = dec(o["qty"]) - dec(o["filled"] or 0)
+            if qty <= 0 or price <= 0:
+                continue
+            stop = dec(o["stop_price"]) if o["stop_price"] is not None else ZERO
+            out.append(Exposure(o["strategy"], slot.pot if slot else "swing", o["market"], qty, price, min(stop, price),
+                                self._sell_cost_rate()))
+        return out
+
+    def _submit(self, intent: Intent, ts: int) -> None:
+        if intent.action == "flatten":
+            # einmal glattstellen; danach nur, solange noch etwas offen ist (der Stopp bleibt bis zu deiner Freigabe)
+            if self.osm.flags.level() != "flatten" or self._positions():
+                self.flatten(intent.reason)
+            return
+        if intent.action == "entry":
+            qty = self._floor_qty(intent.market, intent.qty)
+            limit = self.conn.execute("SELECT detail_json FROM portfolio_decisions WHERE id = ?",
+                                      (intent.decision_id,)).fetchone()
+            use_limit = bool(json.loads(limit[0]).get("limit")) if limit else False
+            if qty <= 0:
+                self._alert("fehler", f"{intent.strategy} {intent.market}: Menge nach Rundung 0, kein Einstieg")
+                return
+            self.osm.submit(OrderSpec(intent.strategy, intent.market, Side.BUY, "limit" if use_limit else "market",
+                                      "entry", str(ts), qty=qty, limit_price=intent.price if use_limit else None,
+                                      decision_id=intent.decision_id, expected_price=intent.price,
+                                      stop_price=intent.stop))
+            return
+        # exit und close_day: die ganze Position, so viel die Boerse annimmt
+        pos = self._position(intent.strategy, intent.market)
+        if pos is None:
+            return
+        qty = self._floor_qty(intent.market, pos["qty"])
+        if not self._sellable(intent.market, qty, intent.price):
+            self._report_failed_sale(intent.strategy, intent.market, pos,
+                                     f"Menge {pos['qty']} unter der Mindestgroesse der Boerse")
+            return
+        self.osm.submit(OrderSpec(intent.strategy, intent.market, Side.SELL, "market", "exit", f"{ts}-{intent.action}",
+                                  qty=qty, decision_id=intent.decision_id, expected_price=intent.price))
 
     # -- Notabschaltung und Abgleich ----------------------------------------
 
-    def kill(self, reason: str, actor: str, prices: dict[str, Decimal] | None = None) -> None:
-        """Notabschaltung: alle Positionen schliessen, Bot stoppt."""
-        self.risk.activate_kill_switch(reason, actor=actor)
-        self.flatten(prices or self.last_close, int(self._clock() * 1000))
+    def kill(self, reason: str, actor: str) -> None:
+        """Notabschaltung Stufe Glattstellen. Stoppt den Handel bis ein Mensch ihn wieder freigibt."""
+        self.flatten(reason, actor=actor)
 
-    def flatten(self, prices: dict[str, Decimal], ts: int) -> int:
-        """Storniert alle offenen Orders und verkauft alle Positionen sofort. Liefert die Zahl der Verkaeufe."""
+    def flatten(self, reason: str, actor: str = "risk") -> str:
         self._writable()
-        for row in self._pending():
-            self._cancel(row, "Notabschaltung")      # scheitert das, haelt der Handel an; verkauft wird trotzdem
-        sold = 0
-        for pos in self._positions():
-            price = prices.get(pos["market"])
-            slot = self.slots.get(pos["strategy"])
-            if price is None or slot is None:
-                self._alert("fehler", f"Notabschaltung: {pos['strategy']} {pos['market']} konnte nicht geschlossen werden")
-                continue
-            intent = OrderIntent(slot.pot, pos["strategy"], pos["market"], Side.SELL, pos["qty"], price, ts, "Notabschaltung")
-            ctx = RiskContext(self.pot_equity(slot.pot), ZERO, self.total_equity(), ZERO, pos["qty"] * price, 0, 1,
-                              connection_ok=self.connection_ok)
-            decision = self.risk.check(intent, ctx, emergency=True)
-            if not decision.approved:
-                self._alert("fehler", f"Notabschaltung: Verkauf {pos['market']} abgelehnt: {'; '.join(decision.reasons)}")
-                continue
-            order_id = self._insert_order(slot, pos["market"], Side.SELL, OrderType.MARKET, ts=ts, qty=pos["qty"],
-                                          expected=price, reason="Notabschaltung", kind="kill")
-            if order_id is None:
-                continue
-            row = self.conn.execute("SELECT * FROM orders WHERE id = ?", (order_id,)).fetchone()
-            try:
-                fill = self.executor.fill_market(self._to_exec(row), price, ts)
-            except ExecutionError as exc:
-                # Die Position bleibt offen. Der naechste Durchlauf der Notabschaltung versucht es erneut.
-                self.connection_ok = False
-                self._reject(row, f"Boersenfehler: {exc}")
-                continue
-            if fill:
-                self.connection_ok = True
-                self._apply_fill(row, fill)
-                sold += 1
-        return sold
+        self.killswitch.actor = actor
+        result = self.killswitch.flatten(reason)
+        self._sync()
+        return result.status
 
-    def reconcile(self, tolerance: Decimal | str = "0.000001") -> list[str]:
-        """Vergleicht die eigene Buchfuehrung mit den Bestaenden laut Boerse.
+    def pause(self, reason: str, actor: str) -> None:
+        self._writable()
+        self.killswitch.actor = actor
+        self.killswitch.pause(reason)
 
-        Bei einer Abweichung haelt die Engine an und meldet sich.
-        """
+    def reconcile(self, tolerance: Decimal | str = "0.00000001") -> list[str]:
+        """Vergleicht Bestaende und offene Orders mit der Boerse (die Boerse ist die Wahrheit). Abweichung:
+        Stopp-Kennzeichen Pause und Alarm. Aufheben kann das nur ein Mensch."""
         tolerance = dec(tolerance)
         try:
-            actual = self.executor.balances()
+            self.osm.refresh()
+            self._sync()
+            diffs = self.osm.reconcile(tolerance, quotes={self.quote})
+            actual = self.venue.balances()
         except ExecutionError as exc:
             self.connection_ok = False
             self._alert("fehler", f"Abgleich nicht moeglich: {exc}")
             return [f"Abgleich nicht moeglich: {exc}"]
         self.connection_ok = True
-        expected: dict[str, Decimal] = {}
-        for pos in self._positions():
-            base = pos["market"].split("/")[0]
-            expected[base] = expected.get(base, ZERO) + pos["qty"]
-        prefix = self._dust_key("")
-        for row in self.conn.execute("SELECT key, value FROM kv WHERE account_id = ? AND starts_with(key, ?)",
-                                     (self.account_id, prefix)).fetchall():
-            asset = row["key"][len(prefix):]
-            expected[asset] = expected.get(asset, ZERO) + dec(row["value"])
-        for asset, amount in self._reserves().items():
-            expected[asset] = expected.get(asset, ZERO) + amount
-        quotes = self.conn.execute(
-            "SELECT strategy, cash FROM sleeves WHERE account_id = ? AND mode = ?", (self.account_id, self.mode)).fetchall()
-        for row in quotes:
-            slot = self.slots.get(row["strategy"])
-            quote = slot.strategy.markets[0].split("/")[1] if slot else None
-            if quote:
-                expected[quote] = expected.get(quote, ZERO) + row["cash"]
-        diffs = []
-        for asset in sorted(set(expected) | {a for a, v in actual.items() if abs(v) > tolerance}):
-            want, have = expected.get(asset, ZERO), actual.get(asset, ZERO)
-            if abs(want - have) > tolerance * max(ONE, abs(want)):
-                diffs.append(f"{asset}: Bot {want:.8f}, Boerse {have:.8f}")
+        cash = dec(self.conn.execute("SELECT COALESCE(SUM(cash), 0) FROM sleeves WHERE account_id = ? AND mode = ?",
+                                     (self.account_id, self.mode)).fetchone()[0])
+        want = cash + self.reserve(self.quote)
+        have = actual.get(self.quote, ZERO)
+        if abs(want - have) > tolerance * max(ONE, abs(want)):
+            text = f"{self.quote}: Bot {want:.8f}, Boerse {have:.8f}"
+            diffs.append(text)
+            self.osm.flags.set("pause", actor="reconcile", reason=f"Abgleich mit der Boerse weicht ab: {text}"[:500])
+            self._alert("fehler", f"Abgleich mit der Boerse weicht ab: {text}. Handel pausiert.")
         if diffs:
-            self._halt("Abgleich mit dem Boersenkonto weicht ab: " + "; ".join(diffs), event="reconcile_mismatch")
+            audit(self.conn, "reconcile_mismatch", {"diffs": diffs}, account_id=self.account_id)
         return diffs
 
-    def resume(self, actor: str) -> None:
-        """Hebt den Halt nach einer Abweichung auf. Nur fuer Menschen."""
+    def resume(self, actor: str, reason: str = "Freigabe nach Pruefung") -> None:
+        """Hebt Pause oder Glattstellung auf. Nur fuer Menschen."""
         require_human(actor, "den Halt aufheben")
-        self.conn.execute("DELETE FROM kv WHERE account_id = ? AND key = ?", (self.account_id, self._key("halted")))
-        self.conn.commit()
-        audit(self.conn, "halt_resumed", {}, actor=actor, account_id=self.account_id)
+        self.osm.flags.set("none", actor=actor, reason=reason)
+        audit(self.conn, "halt_resumed", {"reason": reason}, actor=actor, account_id=self.account_id)

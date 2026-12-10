@@ -177,11 +177,14 @@ class OrderStateManager:
     def blocked_markets(self) -> set[str]:
         return {r["market"] for r in self._orders(("unknown", "sent"))}
 
-    def process(self) -> int:
-        """Sendet wartende Orders der Reihe nach. Gibt die Zahl der gesendeten zurueck."""
+    def process(self, *, only: tuple[str, ...] | None = None) -> int:
+        """Sendet wartende Orders der Reihe nach. Gibt die Zahl der gesendeten zurueck. ``only``: nur diese Zwecke
+        (z. B. Stops zum Kerzenschluss; Ein- und Ausstiege warten auf die Eroeffnung der naechsten Kerze)."""
         sent = 0
         with self.queue():
             for row in self._orders(("created",)):
+                if only is not None and row["purpose"] not in only:
+                    continue
                 try:
                     level = self.flags.level()
                 except db.Error as exc:
@@ -268,11 +271,12 @@ class OrderStateManager:
                 self._move(row, "rejected", "laut Boerse nie angekommen (nach Wartezeit nachgefragt)",
                            error="nie angekommen")
 
-    def start(self) -> list[str]:
-        """Nach jedem Neustart: Unbekanntes klaeren, offene Orders nachsehen, abgleichen."""
+    def start(self, *, quotes: set[str] | frozenset[str] = frozenset()) -> list[str]:
+        """Nach jedem Neustart: Unbekanntes klaeren, offene Orders nachsehen, abgleichen. ``quotes``: Waehrungen, die der
+        Aufrufer selbst abgleicht (Euro gegen die Kassen der Strategien)."""
         self.resolve_unknown()
         self.refresh()
-        return self.reconcile()
+        return self.reconcile(quotes=quotes)
 
     def cancel(self, oid: int) -> None:
         """Storniert und liest danach den Zustand (die Antwort der Boerse nennt keinen)."""
@@ -317,14 +321,14 @@ class OrderStateManager:
         return [r[0] for r in self.conn.execute("SELECT DISTINCT market FROM osm_orders WHERE account_id = ? AND mode = ?"
                                                 " ORDER BY market", (self.account_id, self.mode))]
 
-    def reconcile(self, tolerance: Decimal | str = "0.00000001") -> list[str]:
+    def reconcile(self, tolerance: Decimal | str = "0.00000001", *, quotes: set[str] | frozenset[str] = frozenset()) -> list[str]:
         """Vergleicht Bestaende und offene Orders mit der Boerse. Abweichung: Pause und Alarm."""
         tolerance = dec(tolerance)
         self.refresh()
         diffs = []
         mine = self.holdings()
         actual = self.venue.balances()
-        quotes = {m.split("/")[1] for m in self.markets()}
+        quotes = set(quotes) | {m.split("/")[1] for m in self.markets()}      # Euro und USDC gleicht der Handelsprozess ab
         for asset in sorted((set(mine) | set(actual)) - quotes):
             want, have = mine.get(asset, ZERO), actual.get(asset, ZERO)
             if abs(want - have) > tolerance:

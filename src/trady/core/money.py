@@ -8,6 +8,7 @@ sie ueber ihre kuerzeste Dezimaldarstellung um, also ohne Binaer-Rauschen.
 from __future__ import annotations
 
 import math
+import re
 from decimal import ROUND_DOWN, Decimal
 from typing import Any
 
@@ -45,6 +46,17 @@ def canon(value: Any) -> Decimal:
     """
     text = format(dec(value).normalize(), "f")
     return Decimal("0" if text in ("-0", "") else text)
+
+
+_PLAIN_NUMBER = re.compile(r"[0-9]+(\.[0-9]+)?")
+
+
+def parse_exchange_number(value: Any) -> Decimal:
+    """Zahl aus einer Boersenantwort. Nur die schlichte Schreibweise wie in der Bitvavo-Doku ("123.45"): kein
+    Leerzeichen, kein Unterstrich, kein Exponent, kein Vorzeichen. Alles andere ist ein Fehler (offener Punkt 25)."""
+    if not isinstance(value, str) or not _PLAIN_NUMBER.fullmatch(value):
+        raise ValueError(f"Keine Zahl in der Schreibweise der Boerse: {value!r}")
+    return Decimal(value)
 
 
 def dec_or_none(value: Any) -> Decimal | None:

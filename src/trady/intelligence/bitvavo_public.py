@@ -19,6 +19,7 @@ import urllib.request
 from decimal import Decimal
 from typing import Any, Callable
 
+from trady.core.money import parse_exchange_number
 from trady.core.models import Candle, timeframe_ms
 from trady.intelligence.sources import SourceError
 
@@ -155,8 +156,8 @@ class BitvavoPublic:
             if not isinstance(row, dict) or row.get("market") != to_bitvavo(market) or "price" not in row:
                 raise SourceError(f"bitvavo: unerwartete Antwort fuer Kurs {market}: {str(row)[:200]}")
             try:
-                price = Decimal(str(row["price"]))
-            except ArithmeticError as exc:
+                price = parse_exchange_number(row["price"])
+            except ValueError as exc:
                 raise SourceError(f"bitvavo: ungueltiger Kurs fuer {market}: {row['price']!r}") from exc
             if not price.is_finite() or price <= 0:
                 raise SourceError(f"bitvavo: ungueltiger Kurs fuer {market}: {row['price']!r}")
@@ -169,7 +170,11 @@ class BitvavoPublic:
         book = self._get(f"/{to_bitvavo(market)}/book", {"depth": max(1, min(depth, 1000))})
         if not isinstance(book, dict) or "bids" not in book or "asks" not in book:
             raise SourceError(f"bitvavo: unerwartete Antwort fuer Orderbuch {market}: {str(book)[:200]}")
-        return {side: [[Decimal(str(p)), Decimal(str(q))] for p, q in book[side]] for side in ("bids", "asks")}
+        try:
+            return {side: [[parse_exchange_number(p), parse_exchange_number(q)] for p, q in book[side]]
+                    for side in ("bids", "asks")}
+        except (ValueError, TypeError) as exc:
+            raise SourceError(f"bitvavo: ungueltiger Wert im Orderbuch {market}: {exc}") from exc
 
     def server_time(self) -> int:
         return int(self._get("/time", {})["time"])

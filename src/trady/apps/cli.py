@@ -51,8 +51,7 @@ from trady.intelligence.agents.llm import AnthropicLLM, MeteredLLM, NoKeyLLM, da
 from trady.core import heartbeat
 from trady.core.notify import Notifier
 from trady.trading.risk import config as risk_config
-from trady.trading.risk.limits import GLOBAL, RiskLimitError, load_limits, seed_limits, set_limit
-from trady.trading.risk.manager import RiskManager
+from trady.trading.risk.limits import GLOBAL, RiskLimitError, load_limits, require_human, seed_limits, set_limit
 from trady.trading.journal import journal_entries, journal_stats
 from trady.trading.runner import CcxtPrices, LastClosePrices, status_text
 from trady.trading.setup import build_paper
@@ -592,24 +591,53 @@ def cmd_status(args, cfg: Config) -> int:
 
 
 def cmd_kill(args, cfg: Config) -> int:
-    """Setzt die Notabschaltung. Die laufende Schleife schliesst im naechsten Durchlauf alle Positionen."""
+    """Notabschaltung als eigenes Programm, unabhaengig vom Bot (Bauplan H).
+
+    Stufe Pause: Stopp-Kennzeichen, Einstiegs-Orders storniert, Positionen und Stops bleiben. Stufe Glattstellen: die
+    feste Reihenfolge aus H, gegen die Boerse. Laeuft der Bot, gibt er die Warteschlange zwischen zwei Durchlaeufen frei;
+    das Kennzeichen setzt er im naechsten Durchlauf ohnehin selbst um."""
+    from trady.trading.exchange.paper_venue import PaperVenue
+    from trady.trading.killswitch import KillSwitch
+    from trady.trading.osm import OrderStateManager
+
     conn = _conn(args, cfg)
-    seed_limits(conn, cfg)
-    RiskManager(conn).activate_kill_switch(args.reason, actor=f"{args.actor} (cli)")
-    Notifier.from_env(conn).send("stopp", f"Notabschaltung ausgeloest: {args.reason}")
-    print("Notabschaltung aktiv. Der Bot schliesst alle Positionen und handelt nicht mehr.")
+    notifier = Notifier.from_env(conn)
+    quote = cfg.require("paper.quote")
+    venue = PaperVenue(conn, CostModel.from_config(cfg, quote), mode="paper")
+    alert = lambda text: notifier.send("stopp", text)
+    osm = OrderStateManager(conn, venue, mode="paper", operator_id=int(cfg.require("live.operator_id")), alert=alert)
+    ks = KillSwitch(osm, quote=quote, actor=f"{args.actor} (cli)", alert=alert, price=venue.price)
+    if args.level == "pause":
+        done = ks.pause(args.reason)
+        print(f"Pause aktiv. {len(done)} Einstiegs-Orders storniert, Positionen und Stops bleiben.")
+        return 0
+    result = ks.flatten_until_done(args.reason, max_attempts=args.attempts)
+    print(f"Glattstellung: {result.status}. {result.detail}")
+    if result.status != "confirmed":
+        print("Siehe docs/NOTFALL.md.")
+        return 1
     return 0
 
 
 def cmd_resume(args, cfg: Config) -> int:
-    engine, _ = build_paper(_conn(args, cfg), cfg)
+    """Hebt Pause oder Glattstellung auf, auf Wunsch auch den Stopp nach 15 % Drawdown. Nur Menschen."""
+    from trady.trading.osm import StopFlags
+    from trady.trading.risk.rules import RiskState
+
+    conn = _conn(args, cfg)
     try:
-        if engine.risk.killed:
-            engine.risk.reset_kill_switch(args.actor)
-        engine.resume(args.actor)
+        require_human(args.actor, "den Halt aufheben")
     except RiskLimitError as exc:
         print(f"Abgelehnt: {exc}")
         return 2
+    StopFlags(conn).set("none", actor=args.actor, reason=args.reason)
+    state = RiskState(conn, risk_config.current(conn))
+    if state.stopped:
+        if not args.risk_stop:
+            print(f"Stopp-Kennzeichen aufgehoben. Der Risk Manager bleibt gestoppt ({state.stopped}). "
+                  "Aufheben mit --risk-stop.")
+            return 0
+        state.reset(actor=args.actor, reason=args.reason)
     print("Freigegeben. Der Bot handelt ab der naechsten Kerze wieder.")
     return 0
 
@@ -630,7 +658,7 @@ def cmd_risk_config(args, cfg: Config) -> int:
         print(f"Geaendert: {args.name} = {args.value} (durch {args.actor}, im Protokoll vermerkt)")
     for name, value in risk_config.current(conn).to_dict().items():
         print(f"{name:<26} {value}")
-    print("Hinweis: Diese Grenzen werden ab Phase 3 im Order-Weg durchgesetzt. Bis dahin gelten im Paper-Betrieb 'trady risk show'.")
+    print("Diese Grenzen setzt der Risk Manager im Order-Weg durch (seit Phase 3).")
     return 0
 
 
@@ -647,13 +675,11 @@ def cmd_risk(args, cfg: Config) -> int:
             return 2
         print(f"Geaendert: {args.pot}.{args.name} = {args.value} (durch {args.actor}, im Protokoll vermerkt)")
     limits = load_limits(conn)
-    print(f"{GLOBAL}: Gesamtverlust-Stopp {limits.total_loss_pct:.0%}, hoechstens {limits.max_orders_per_minute} Orders/Minute, "
-          f"Kurssprung {limits.max_price_jump:.0%}, Daten hoechstens {limits.max_data_age_candles} Kerzen alt")
+    print(f"{GLOBAL}: Daten hoechstens {limits.max_data_age_candles} Kerzen alt (sonst kein Einstieg)")
     for pot, p in limits.pots.items():
-        trades = "unbegrenzt" if p.max_trades_per_day is None else p.max_trades_per_day
-        stop = "keiner" if not p.exchange_stop_pct else f"{p.exchange_stop_pct:.0%} unter Einstand"
-        print(f"{pot}: Kapitalanteil {p.capital_share:.0%}, je Trade {p.max_position_pct:.0%}, Tagesverlust {p.daily_loss_pct:.0%}, "
-              f"Trades/Tag {trades}, Stop an der Boerse {stop}")
+        print(f"{pot}: Kapitalanteil {p.capital_share:.0%} (Buchhaltung und Anzeige je Strategie)")
+    print("Die Risikogrenzen des Order-Wegs (Bauplan V1.1 B) zeigt und aendert `trady risk-config`. Die uebrigen alten "
+          "Werte dieser Tabelle steuern den Handel nicht mehr (DECISIONS.md 236).")
     return 0
 
 
@@ -974,13 +1000,17 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("status", help="Kapital, Positionen, Stopps, Lebenszeichen").set_defaults(func=cmd_status)
 
-    p = sub.add_parser("kill", help="Notabschaltung: alles verkaufen, Bot stoppt")
+    p = sub.add_parser("kill", help="Notabschaltung: Pause oder Glattstellen (eigenes Programm, unabhaengig vom Bot)")
+    p.add_argument("level", nargs="?", choices=["pause", "flatten"], default="flatten")
     p.add_argument("--reason", default="Notabschaltung per Kommandozeile")
     p.add_argument("--actor", default="admin")
+    p.add_argument("--attempts", type=int, default=8)
     p.set_defaults(func=cmd_kill)
 
     p = sub.add_parser("resume", help="Betrieb nach Notabschaltung oder Halt wieder freigeben (nur Menschen)")
     p.add_argument("--actor", required=True)
+    p.add_argument("--reason", default="Freigabe nach Pruefung")
+    p.add_argument("--risk-stop", action="store_true", help="auch den Stopp nach 15 %% Drawdown aufheben")
     p.set_defaults(func=cmd_resume)
 
     p = sub.add_parser("risk", help="Risikogrenzen anzeigen oder aendern (Aenderung nur mit --actor)")

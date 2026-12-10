@@ -487,3 +487,54 @@ wo B nichts Genaueres sagt:
   Buch. Der CSV-Export folgt vor Phase 5 (Bauplan I).
 - Migration 0009 ergänzt `osm_orders` um erwarteten Kurs und geplanten Stop und `trades` um Verweis auf Order und
   Ausführungs-ID.
+
+## 236. Handelsprozess auf dem Order-Weg V1.1 (Phase 3, Verdrahtung Teil 2)
+
+Die Engine läuft jetzt über Strategie → Portfolio Manager → Risk Manager → Order State Manager → Paper-Börse. Der
+alte Weg (PaperExecutor, alter RiskManager, Tabelle `orders`) wird vom Handelsprozess nicht mehr benutzt.
+
+- **Größe:** Risiko je Trade ÷ Stop-Abstand (Entscheidung 208), nicht mehr Zielgewicht × Anteil. Der Anteil je
+  Strategie (`sleeves`) bleibt als Buchhaltung für Ergebnis und Anzeige.
+- **Stop:** nach der Ausführung bei Einstand × (1 − Stop-Abstand der Strategie), wie `protective_stop` im
+  Backtest. Er liegt als Stop-Order an der Börse. Vor einem Verkauf wird er unmittelbar vorher storniert;
+  scheitert der Verkauf, wird er sofort wieder gesetzt.
+- **Vergleich mit dem Backtest:** Wegen der anderen Größe vergleichen `research/compare.py` und die Tests das
+  Ergebnis je Trade (Ein- und Ausstieg, Preis, Prozent), nicht mehr den Kontostand.
+- **Gescheiterter Verkauf:** Ist das Ziel 0, die Position noch offen und kein Verkauf unterwegs, wird zur nächsten
+  Kerze neu verkauft, mit neuer Order-ID. „Abgelehnt“ setzt der Order State Manager erst nach Antwort der Börse;
+  „unbekannt“ blockiert den Markt, bis per eigener ID nachgefragt ist (offener Punkt 9). Meldung und Protokoll
+  einmal je Position, nicht je Kerze. Dasselbe gilt für einen Verkauf unter der Mindestgröße der Börse.
+- **Ein- und Ausstiege gehen zur Eröffnung der nächsten Kerze raus,** auch nach einem Absturz mitten in der
+  Verarbeitung. Zum Kerzenschluss sendet der Handelsprozess nur Stops.
+- **Kein Einstieg** bei veralteten Daten, gestörter Datenquelle, gestörter Börse oder gesetztem
+  Stopp-Kennzeichen; abgelehnt wird mit Grund in `portfolio_decisions`. **Ein abgelehnter Einstieg wird nach der
+  Freigabe nicht nachgeholt.** Er wäre so veraltet wie ein Einstieg auf alten Daten. Das ändert Nachprüfung
+  Phase 0, N6: Ein Ausstieg wird nachgeholt, ein Einstieg nicht. Das Bauplan legt das nicht fest; es ist eine
+  Entscheidung innerhalb seiner Regeln, keine Abweichung.
+- **Strategien sehen jede Kerze, auch während eines Halts** (offener Punkt 7). Nach der Freigabe ist kein Neustart
+  nötig.
+- **Alte Prüfungen des alten RiskManagers** (Kurssprung, Volatilitätsziel, Orders je Minute, Gesamtverlust 30 %)
+  sind durch die Regeln von Bauplan V1.1 B ersetzt (Risiko je Trade, offenes Risiko, gebundenes Kapital,
+  Tages- und Wochenverlust, Drawdown 10 %/15 %, Wächter). Die Tabelle `risk_limits` bleibt für Topf-Anteile und
+  Datenalter.
+- **Glattstellung verkauft den Bestand der Börse** (Bauplan H, Schritt 4), auch Coins, die keiner Strategie
+  gehören. Dieser Teil wird auf die Kasse `flatten` gebucht, protokolliert (`flatten_sold_unbooked`) und gemeldet.
+- **Notabschaltung als eigenes Programm:** `trady kill pause|flatten --reason … --actor …` baut nur Paper-Börse,
+  Order State Manager und Notabschaltung, nicht den Handelsprozess. `trady resume` hebt den Halt auf, nur für
+  Menschen. (Entscheidung 234 nannte es `trady killswitch`; der Name ist `trady kill`.)
+- **Mehrere Prozesse, eine Paper-Börse:** Die Paper-Börse lädt ihren Zustand vor jeder Anfrage aus der Datenbank
+  (beim Schreiben mit Zeilensperre) und speichert danach. So sehen Handelsprozess und Notabschaltung dieselbe Börse.
+  Behalten werden 500 abgeschlossene Orders und 2000 Ausführungen; was eine offene Order noch braucht, bleibt.
+- **Übernahme aus dem alten Weg:** Gibt es schon Paper-Bestand in `paper_balances`, aber noch keine Paper-Börse,
+  wird er einmal übernommen (`paper_balances_carried`). Das Startkapital wird also weder doppelt noch gar nicht
+  gebucht.
+- **Prozesssperre zuerst** (offener Punkt 4): `build_paper` nimmt die Sperre gegen einen zweiten Handelsprozess,
+  bevor es irgendetwas anlegt.
+- **Beginn der Paper-Frist** (offener Punkt 11): Der erste Start des neuen Order-Wegs wird einmal festgehalten
+  (`orderpath_v11_start`, Protokoll).
+- **Zahlen von der Börse** (offener Punkt 25): nur Ziffern mit höchstens einem Punkt (`parse_exchange_number`),
+  keine Leerzeichen, Unterstriche oder Exponenten.
+- **Tests:** `tests/test_trading.py` und `tests/test_runner.py` laufen auf dem neuen Weg. Die Funde des
+  Phase-0-Berichts (`tests/test_review_phase0.py`) prüfen dieselbe Eigenschaft jetzt auf dem neuen Weg. Wo sich ein
+  Fund nur auf den alten Weg bezog (Kasse je Strategie als Größengrenze, Halt nach gescheiterter Stornierung),
+  steht beim Test, was ihn ersetzt.

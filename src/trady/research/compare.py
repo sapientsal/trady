@@ -1,8 +1,12 @@
 """Taeglicher Abgleich Paper gegen Backtest (Bauplan 6).
 
 Fuer jede laufende Strategie wird der Backtest ueber genau den Zeitraum des
-Paper-Betriebs gerechnet, auf den gespeicherten Kerzen und mit denselben Kosten.
-Weicht das Paper-Ergebnis stark ab, wird die Strategie markiert und gemeldet.
+Paper-Betriebs gerechnet, auf den gespeicherten Kerzen, mit denselben Kosten und
+demselben Stop. Verglichen wird das durchschnittliche Ergebnis je abgeschlossenem
+Trade (in Prozent des Einsatzes): Im Paper-Betrieb bestimmt der Risk Manager die
+Groesse eines Trades, im Backtest das Zielgewicht. Das Ergebnis je Trade haengt
+nicht von der Groesse ab. Ablehnungen durch Portfolio und Risk Manager zaehlen als
+Eingriffe. Weicht das Paper-Ergebnis stark ab, wird die Strategie markiert und gemeldet.
 """
 
 from __future__ import annotations
@@ -18,7 +22,7 @@ from trady.intelligence.dataset import allowed_gap_bars
 from trady.intelligence.quality import fill_small_gaps
 from trady.intelligence.store import CandleStore
 from trady.core.db import audit
-from trady.trading.performance import twr
+from trady.core.money import dec
 from trady.core.models import timeframe_ms
 from trady.core.strategies.base import Strategy
 from trady.trading.engine import TradingEngine
@@ -52,7 +56,7 @@ def compare_paper_to_backtest(
     notify: Callable[[str, str], object] | None = None,
     max_no_trade_hours: float = 8.0,
 ) -> list[Deviation]:
-    """``tolerance``: erlaubte Abweichung der Rendite in Prozentpunkten (0.02 = 2 Punkte)."""
+    """``tolerance``: erlaubte Abweichung des Ergebnisses je Trade in Prozentpunkten (0.02 = 2 Punkte)."""
     conn: Connection = engine.conn
     out = []
     for name, slot in engine.slots.items():
@@ -64,8 +68,6 @@ def compare_paper_to_backtest(
         step = timeframe_ms(slot.timeframe)
         first_close, last_close = rows[0]["ts"], rows[-1]["ts"]
         allocated = engine._sleeve(name)["allocated"]
-        paper = twr(conn, engine.account_id, engine.mode, name)     # bereinigt um Kapitalverschiebungen
-
         fresh = factories[name]()
         eval_start = first_close - step
         lo = eval_start - (fresh.warmup + 50) * step
@@ -77,11 +79,16 @@ def compare_paper_to_backtest(
             continue
         result = run_backtest(fresh, Dataset(exchange, slot.timeframe, candles, "paper"), costs,
                               initial_capital=allocated, eval_start=eval_start,
-                              protective_stop=engine.stop_pct.get(slot.pot))
-        backtest = float(result.final_equity / allocated) - 1       # Renditen sind Kennzahlen
+                              protective_stop=fresh.stop_distance())
+        trades = conn.execute("SELECT pnl_pct FROM journal WHERE account_id = ? AND strategy = ? AND mode = ?"
+                              " AND entry_ts >= ?", (engine.account_id, name, engine.mode, eval_start)).fetchall()
+        if not trades or not result.trades:
+            continue
+        paper = float(sum(dec(r[0]) for r in trades) / len(trades))                 # Kennzahlen, kein Geld
+        backtest = float(sum(t.pnl_pct for t in result.trades) / len(result.trades))
         interventions = conn.execute(
-            "SELECT COUNT(*) FROM audit_log WHERE event IN ('risk_rejected', 'risk_reduced') AND ts >= ?"
-            " AND payload_json LIKE ?", (eval_start, f'%"strategy": "{name}"%')).fetchone()[0]
+            "SELECT COUNT(*) FROM portfolio_decisions WHERE account_id = ? AND mode = ? AND strategy = ?"
+            " AND NOT approved AND ts >= ?", (engine.account_id, engine.mode, name, eval_start)).fetchone()[0]
         flagged = abs(paper - backtest) > tolerance
         dev = Deviation(name, paper, backtest, interventions, flagged)
         out.append(dev)
@@ -92,6 +99,6 @@ def compare_paper_to_backtest(
             audit(conn, "paper_backtest_deviation", {"strategy": name, "paper": paper, "backtest": backtest,
                                                      "risk_interventions": interventions})
             if notify:
-                notify("fehler", f"{name}: Paper {paper:+.1%} weicht vom Backtest {backtest:+.1%} ab "
-                                 f"({interventions} Eingriffe des Risk Managers). Bitte pruefen.")
+                notify("fehler", f"{name}: Paper {paper:+.1%} je Trade weicht vom Backtest {backtest:+.1%} ab "
+                                 f"({interventions} Ablehnungen durch Portfolio und Risk Manager). Bitte pruefen.")
     return out

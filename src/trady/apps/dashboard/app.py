@@ -32,8 +32,8 @@ from trady.trading.performance import twr
 from trady.trading.evaluation import agent_scores
 from trady.core.models import iso
 from trady.core import heartbeat
+from trady.trading.risk import config as risk_config
 from trady.trading.risk.limits import RiskLimitError, load_limits
-from trady.trading.risk.manager import RiskManager
 
 COOKIE = "trady_session"
 Response = tuple[int, dict[str, str], bytes]
@@ -144,10 +144,14 @@ def render_dashboard(conn: Connection, cfg: Config, sess: auth.Session, now: int
     except RiskLimitError:          # Bot noch nie gestartet: es gibt noch keine Grenzen, also auch keinen Handel
         limits = None
     status = {"killed": False, "kill_reason": None, "day_stops": []}
-    if limits is not None:
-        risk = RiskManager(conn, account_id, clock=lambda: now / 1000)
-        status = {"killed": risk.killed, "kill_reason": risk.kill_reason,
-                  "day_stops": [pot for pot in limits.pots if risk.day_stopped(pot, now)]}
+    flag = conn.execute("SELECT level, reason FROM stop_flags WHERE account_id = ? ORDER BY id DESC LIMIT 1",
+                        (account_id,)).fetchone()
+    if flag is not None and flag["level"] != "none":
+        status = {"killed": True, "kill_reason": f"{flag['level']}: {flag['reason']}", "day_stops": []}
+    stopped = conn.execute("SELECT value FROM risk_state WHERE account_id = ? AND key = 'v11:stopped'",
+                           (account_id,)).fetchone()
+    if stopped is not None:
+        status = {"killed": True, "kill_reason": f"Risk Manager gestoppt: {stopped[0]}", "day_stops": []}
     age = heartbeat.age_seconds(conn, clock=lambda: now / 1000)
     alive = age is not None and age <= heartbeat.MAX_AGE_S
     parts = [f"<!doctype html><html lang=de><meta charset=utf-8><meta http-equiv=refresh content=60><title>trady</title><style>{STYLE}</style>",
@@ -240,20 +244,25 @@ def render_dashboard(conn: Connection, cfg: Config, sess: auth.Session, now: int
                  + "<h2 style=\"margin-top:16px\">Bestätigte Makro-Meldungen</h2>"
                  + _table(["Zeit (UTC)", "Thema", "Empfehlung", "Meldung"], warnings, "Keine.") + "</section>")
 
-    # Risiko
+    # Risiko (Regeln aus Bauplan V1.1 B, durchgesetzt vom Risk Manager im Order-Weg)
     rows = []
-    if limits is not None:
-        rows.append(f"<tr><td>Gesamt</td><td colspan=4>Stopp bei {limits.total_loss_pct:.0%} Gesamtverlust · höchstens {limits.max_orders_per_minute} Orders je Minute</td>"
-                    f"<td>{'NOTABSCHALTUNG' if status['killed'] else 'aktiv'}</td></tr>")
+    try:
+        rcfg = risk_config.current(conn, account_id) if limits is not None else None
+    except risk_config.RiskConfigError as exc:
+        rcfg = None
+        parts.append(f'<div class="warn"><b>Risikokonfiguration ungültig:</b> {escape(str(exc))}. Es wird nicht gehandelt.</div>')
+    state = "STOPP" if status["killed"] else "aktiv"
+    if rcfg is not None:
+        rows.append(f"<tr><td>Risiko je Trade</td><td>Swing {rcfg.risk_per_trade_swing:.2%} · Day Trading {rcfg.risk_per_trade_day:.2%}"
+                    f" · offenes Risiko höchstens {rcfg.max_open_risk:.2%}</td><td>{state}</td></tr>")
+        rows.append(f"<tr><td>Gebundenes Kapital</td><td>gesamt {rcfg.max_committed:.0%} · Swing {rcfg.max_committed_swing:.0%}"
+                    f" · Day Trading {rcfg.max_committed_day:.0%}</td><td></td></tr>")
+        rows.append(f"<tr><td>Verlustgrenzen</td><td>Tag {rcfg.daily_loss:.2%} · Woche {rcfg.weekly_loss:.2%} · Drawdown Pause "
+                    f"{rcfg.drawdown_pause:.0%}, Glattstellen {rcfg.drawdown_flatten:.0%}</td><td></td></tr>")
     for pot, p in (limits.pots if limits else {}).items():
-        stopped = pot in status["day_stops"]
-        trades = "–" if p.max_trades_per_day is None else str(p.max_trades_per_day)
-        stop = "–" if not p.exchange_stop_pct else f"{p.exchange_stop_pct:.0%}"
-        rows.append(f"<tr><td>{escape(pot)}</td><td>Kapitalanteil {p.capital_share:.0%}</td><td>je Trade {p.max_position_pct:.0%}</td>"
-                    f"<td>Tagesverlust {p.daily_loss_pct:.0%} · Trades/Tag {trades}</td><td>Stop an der Börse {stop}</td>"
-                    f"<td>{'Tages-Stopp' if stopped else 'aktiv'}</td></tr>")
-    parts.append("<section><h2>Risiko</h2>" + _table(["Bereich", "", "", "", "", "Status"], rows, "Noch keine Risikogrenzen gesetzt: der Bot wurde noch nicht gestartet und handelt nicht.")
-                 + '<p class="muted">Das Dashboard ist nur lesend. Stoppen: <code>trady kill</code>. Grenzen ändert nur ein Mensch: <code>trady risk set … --actor admin</code>. Jede Änderung steht im Protokoll.</p></section>')
+        rows.append(f"<tr><td>Topf {escape(pot)}</td><td>Kapitalanteil {p.capital_share:.0%}</td><td></td></tr>")
+    parts.append("<section><h2>Risiko</h2>" + _table(["Bereich", "Grenze", "Status"], rows, "Noch keine Risikogrenzen gesetzt: der Bot wurde noch nicht gestartet und handelt nicht.")
+                 + '<p class="muted">Das Dashboard ist nur lesend. Stoppen: <code>trady kill</code>. Grenzen ändert nur ein Mensch: <code>trady risk-config set … --actor admin --reason …</code>. Jede Änderung steht im Protokoll.</p></section>')
 
     # Vorschläge und Meldungen
     rows = [f"<tr><td>{iso(p['ts'])}</td><td>{escape(p['kind'])}</td><td>{escape(p['strategy'])}</td><td>{escape(p['status'])}</td>"

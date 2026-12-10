@@ -55,18 +55,22 @@ class LastClosePrices:
         return out
 
 
+def process_lock(conn, account_id: int, mode: str) -> None:
+    """Je Konto und Modus darf nur ein Handelsprozess laufen. Die Sperre haengt an der Datenbankverbindung und loest
+    sich von selbst, wenn der Prozess endet. Sie wird genommen, bevor irgendetwas angelegt wird (offener Punkt 4)."""
+    key = 724_000_000 + account_id * 2 + (1 if mode == "live" else 0)
+    if not conn.execute("SELECT pg_try_advisory_lock(?)", (key,)).fetchone()[0]:
+        raise RuntimeError(f"Fuer Konto {account_id} ({mode}) laeuft bereits ein Handelsprozess. Zweiter Start abgelehnt.")
+    conn.commit()
+
+
 def status_text(engine: TradingEngine, clock: Callable[[], float] = time.time) -> str:
     e = engine
     now = int(clock() * 1000)
-    risk = e.risk.status(now)
     lines = [f"Modus {e.mode}, Kapital {e.total_equity():.2f} (Start {e.initial_capital():.2f})",
              f"Offene Positionen: {len(e._positions())}"]
-    if risk["killed"]:
-        lines.append(f"NOTABSCHALTUNG aktiv: {risk['kill_reason']}")
-    if risk["day_stops"]:
-        lines.append(f"Tages-Stopp in: {', '.join(risk['day_stops'])}")
     if e.halted:
-        lines.append(f"ANGEHALTEN: {e._get(e._key('halted'))}")
+        lines.append(f"ANGEHALTEN: {e.halt_reason()}")
     age = heartbeat.age_seconds(e.conn, clock=clock)
     lines.append(f"Letztes Lebenszeichen: {'nie' if age is None else f'vor {age:.0f} s'} ({iso(now)} UTC)")
     return "\n".join(lines)
@@ -140,20 +144,16 @@ class LiveRunner:
                 # Kerze gehoert nicht zum Aufwaermen. Der erste Durchlauf holt und verarbeitet sie fuer alle Maerkte.
                 first = newest
             self.engine.warm_up(timeframe, {m: [c for c in cs if c.ts < first] for m, cs in history.items()})
+        self.engine.osm.start(quotes={self.engine.quote})                 # Unbekanntes klaeren, offene Orders nachsehen (nach jedem Neustart)
         diffs = self.engine.reconcile()
         self._last_reconcile = self._clock()
+        self.engine.mark_start()
         self.started = True
         state = "ANGEHALTEN wegen Abweichung im Abgleich" if diffs else "bereit"
         self.notifier.send("info", f"Bot gestartet ({self.engine.mode}), {len(self.engine.slots)} Strategien, {state}.")
 
     def _lock(self) -> None:
-        """Je Konto und Modus darf nur ein Handelsprozess laufen. Die Sperre haengt an der Datenbankverbindung
-        und loest sich von selbst, wenn der Prozess endet."""
-        e = self.engine
-        key = 724_000_000 + e.account_id * 2 + (1 if e.mode == "live" else 0)
-        if not e.conn.execute("SELECT pg_try_advisory_lock(?)", (key,)).fetchone()[0]:
-            raise RuntimeError(f"Fuer Konto {e.account_id} ({e.mode}) laeuft bereits ein Handelsprozess. Zweiter Start abgelehnt.")
-        e.conn.commit()
+        process_lock(self.engine.conn, self.engine.account_id, self.engine.mode)
 
     # -- ein Durchlauf ------------------------------------------------------
 
@@ -180,17 +180,12 @@ class LiveRunner:
         return processed
 
     def _enforce_kill(self) -> None:
-        """Notabschaltung (Knopf, Telegram, Risk Manager) wird im naechsten Durchlauf umgesetzt, nicht erst zur naechsten Kerze."""
-        if not self.engine.risk.killed or not self.engine._positions():
+        """Ein Stopp-Kennzeichen "flatten" (Knopf, CLI, Risk Manager) wird im naechsten Durchlauf umgesetzt, solange noch
+        Positionen offen sind, nicht erst zur naechsten Kerze."""
+        if self.engine.osm.flags.level() != "flatten" or not self.engine._positions():
             return
-        markets = sorted({p["market"] for p in self.engine._positions()})
-        try:
-            prices = self.prices.fetch_prices(markets)
-        except Exception as exc:
-            self.notifier.send("fehler", f"Notabschaltung: Kurse nicht abrufbar ({exc}). Der Stop an der Boerse schuetzt die Positionen.")
-            return
-        sold = self.engine.flatten(prices, self._now_ms())
-        self.notifier.send("stopp", f"Notabschaltung umgesetzt: {sold} Positionen geschlossen.")
+        status = self.engine.flatten("Stopp-Kennzeichen Glattstellen", actor="risk")
+        self.notifier.send("stopp", f"Notabschaltung: Glattstellung {status}.")
 
     def _process(self, timeframe: str, markets: list[str]) -> int:
         step = timeframe_ms(timeframe)
@@ -312,8 +307,8 @@ class LiveRunner:
     def _commands(self) -> None:
         for command in self.notifier.poll_commands():
             if command == "/stop":
-                self.engine.kill("Telegram-Befehl /stop", actor="admin (telegram)")
-                self.notifier.send("stopp", "Notabschaltung ausgefuehrt: alle Positionen geschlossen, Bot gestoppt.")
+                status = self.engine.flatten("Telegram-Befehl /stop", actor="admin (telegram)")
+                self.notifier.send("stopp", f"Notabschaltung ausgefuehrt (Glattstellung {status}), Bot gestoppt.")
             elif command == "/status":
                 self.notifier.send("info", self.status_text())
             else:

@@ -114,3 +114,19 @@ def test_modes_and_accounts_are_separate(conn):
     assert dev.balances() == {} and venue(conn, "paper").balances() == {"EUR": D(5)}
     with pytest.raises(ValueError):
         PaperVenue(conn, COSTS, mode="live")
+
+
+def test_two_processes_share_one_exchange(conn):
+    from trady.core import db
+    other = db.connect()
+    try:
+        a, b = venue(conn), PaperVenue(other, COSTS, mode="paper")
+        a.deposit("EUR", 1000)
+        a.set_price(M, 100)
+        o = b.place(M, Side.BUY, "limit", client_order_id=cid(), operator_id=1, amount=D(1), price=D(90))
+        assert [x.client_order_id for x in a.open_orders(M)] == [o.client_order_id]
+        a.cancel(M, o.client_order_id, operator_id=1)              # a sieht die Order von b und storniert sie
+        b.set_price(M, 120)                                         # b ueberschreibt die Stornierung nicht
+        assert b.open_orders(M) == [] and a.price(M) == D(120)
+    finally:
+        other.close()

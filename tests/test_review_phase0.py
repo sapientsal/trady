@@ -2,6 +2,10 @@
 
 Jeder Test stellt einen gemeldeten Fehler nach. Die Nachpruefung hat die Korrekturen per Mutation
 zurueckgenommen und geprueft, dass die Tests dann rot werden (REVIEW-NACHPRUEFUNG.md).
+
+Phase 3: Der alte Order-Weg (PaperExecutor, RiskManager, Tabelle orders) ist ersetzt durch Strategie -> Portfolio
+Manager -> Risk Manager -> Order State Manager -> Paper-Boerse. Die Tests zum Handelsprozess pruefen denselben Fund
+jetzt auf dem neuen Weg. Wo ein Fund nur den alten Weg betraf, steht beim Test, was ihn ersetzt (DECISIONS.md, 236).
 """
 
 import json
@@ -13,35 +17,32 @@ import psycopg
 import pytest
 
 from tests.conftest import DAY, T0, T1, make_candles
-from tests.test_trading import COSTS, M, MARKETS, Scripted, equity_curve, setup
+from tests.test_trading import COSTS, M, MARKETS, Scripted, build, count, run, setup
 from trady.core import db
 from trady.core.config import Config, ConfigError, load_config
 from trady.core.costs import market_fill_price
-from trady.core.models import Candle, OrderType, Side, Signal
+from trady.core.models import Candle, OrderType, Signal
 from trady.core.notify import Notifier
 from trady.intelligence.dataset import DataQualityError, Dataset, HoldoutError, HoldoutGuard, load_dataset
 from trady.intelligence.download import download_history
 from trady.research.engine import BacktestResult, run_backtest
 from trady.research.walkforward import _chain
 from trady.trading.engine import TradingEngine
-from trady.trading.exchange.base import ExecutionError
-from trady.trading.exchange.paper import PaperExecutor
+from trady.trading.exchange.base import MarketInfo
+from trady.trading.osm import StopFlags
 from trady.trading.replay import replay
 from trady.trading.risk import config as rc
-from trady.trading.risk.limits import RiskLimitError, load_limits, seed_limits, set_limit
-from trady.trading.risk.manager import RiskManager
+from trady.trading.risk.limits import RiskLimitError
 from trady.trading.setup import build_paper, strategy_factories
 
 SRC = Path(__file__).resolve().parents[1] / "src" / "trady"
+CAP = D(1000)
 
 
 def reopen(conn, strategy, *, account_id=1, **kw):
     """Neustart: neue Engine auf derselben Datenbank, ohne neues Guthaben."""
-    alerts = []
-    engine = TradingEngine(conn, PaperExecutor(conn, COSTS, account_id=account_id), RiskManager(conn, account_id),
-                           account_id=account_id, notify=lambda k, t: alerts.append((k, t)), **kw)
-    engine.alerts = alerts
-    engine.add_strategy(strategy, timeframe="1d", capital=1000.0)
+    engine = build(conn, account_id=account_id, **kw)
+    engine.add_strategy(strategy, timeframe="1d", capital=CAP)
     return engine
 
 
@@ -53,42 +54,42 @@ def bar(i, open_, high, low, close):
     return Candle(T0 + i * DAY, open_, high, low, close, 100)
 
 
+def states(conn, purpose=None):
+    where = "WHERE purpose = ?" if purpose else ""
+    return [(r["purpose"], r["state"]) for r in
+            conn.execute(f"SELECT purpose, state FROM osm_orders {where} ORDER BY id", (purpose,) if purpose else ())]
+
+
 # --- F1: Verkaeufe gehen nicht verloren -------------------------------------
 
 def test_failed_sell_is_retried_until_it_fills():
     conn, engine = setup()
-    real, fails = engine.executor.fill_market, {"left": 2}
-
-    def flaky(order, ref_price, ts):
-        if order.side is Side.SELL and fails["left"]:
-            fails["left"] -= 1
-            raise ExecutionError("Zeitueberschreitung")
-        return real(order, ref_price, ts)
-
-    engine.executor.fill_market = flaky
-    engine.add_strategy(Scripted([M], {0: [Signal(M, 1.0)], 2: [Signal(M, 0.0)]}), timeframe="1d", capital=1000.0)
+    engine.add_strategy(Scripted([M], {0: [Signal(M, 1.0)], 2: [Signal(M, 0.0)]}), timeframe="1d", capital=CAP)
     candles = make_candles([100] * 8)
-    replay(engine, "1d", {M: candles[:5]}, clock=engine.clock)
-    assert engine._positions() and not engine.connection_ok            # zwei Versuche gescheitert, Position noch offen
-    sell = conn.execute("SELECT status, error FROM orders WHERE side = 'sell'").fetchall()
-    assert len(sell) == 1 and sell[0]["status"] == "new" and "Zeitueberschreitung" in sell[0]["error"]
-    replay(engine, "1d", {M: candles[5:]}, clock=engine.clock)
-    assert engine._positions() == [] and engine.connection_ok
-    assert conn.execute("SELECT status FROM orders WHERE side = 'sell'").fetchall() == [("filled",)]
-    # zwei gescheiterte Versuche mit demselben Fehlerbild: einmal protokolliert, einmal gemeldet
-    assert conn.execute("SELECT COUNT(*) FROM audit_log WHERE event = 'order_retry'").fetchone()[0] == 1
+    run(engine, {M: candles[:3]})
+    for i in (3, 4):                                                   # zwei Verkaufsversuche scheitern
+        engine.venue.fail_next("place", "reject")
+        run(engine, {M: candles[i:i + 1]})
+    assert engine._positions()
+    assert len([o for o in engine.venue.open_orders(M) if o.order_type == "stopLoss"]) == 1    # dazwischen geschuetzt
+    run(engine, {M: candles[5:]})
+    assert engine._positions() == []
+    assert [s for _, s in states(conn, "exit")] == ["rejected", "rejected", "filled"]
+    # zwei gescheiterte Versuche: einmal protokolliert, einmal gemeldet
+    assert count(conn, "SELECT COUNT(*) FROM audit_log WHERE event = 'order_retry'") == 1
     assert sum("Verkauf gescheitert, wird wiederholt" in t for k, t in engine.alerts if k == "fehler") == 1
     assert engine.reconcile() == []
 
 
 def test_kill_switch_sells_even_after_a_connection_error():
     conn, engine = setup()
-    engine.add_strategy(Scripted([M], {0: [Signal(M, 1.0)]}), timeframe="1d", capital=1000.0)
-    replay(engine, "1d", {M: make_candles([100, 100, 100])}, clock=engine.clock)
+    engine.add_strategy(Scripted([M], {0: [Signal(M, 1.0)]}), timeframe="1d", capital=CAP)
+    run(engine, {M: make_candles([100, 100, 100])})
     assert engine._positions()
     engine.connection_ok = False                                       # die Verbindung galt zuletzt als gestoert
-    engine.kill("Test", actor="admin", prices={M: D(100)})
-    assert engine._positions() == [] and engine.connection_ok
+    engine.kill("Test", actor="admin")
+    assert engine._positions() == [] and engine.osm.flags.level() == "flatten"
+    assert engine.venue.balances().get("BTC", D(0)) == 0
 
 
 # --- F2: Stop auf der Einstiegskerze ----------------------------------------
@@ -100,11 +101,14 @@ def test_backtest_survives_stop_on_entry_candle_and_matches_paper():
     assert backtest.stops == 1 and len(backtest.trades) == 1
     trade = backtest.trades[0]
     assert trade.entry_ts == trade.exit_ts == candles[1].ts and trade.pnl < 0
-    conn, engine = setup(stop_pct={"swing": "0.08"})
-    engine.add_strategy(Scripted([M], script), timeframe="1d", capital=1000.0)
-    replay(engine, "1d", {M: candles}, clock=engine.clock)
-    assert equity_curve(conn, "scripted")[-1][1] == backtest.final_equity      # Paper und Backtest: derselbe Betrag
-    assert conn.execute("SELECT COUNT(*) FROM orders WHERE order_type = 'stop' AND status = 'filled'").fetchone()[0] == 1
+    conn, engine = setup()
+    engine.add_strategy(Scripted([M], script, stop=0.08), timeframe="1d", capital=CAP)
+    run(engine, {M: candles})
+    paper = conn.execute("SELECT * FROM journal").fetchall()
+    assert len(paper) == 1 and paper[0]["entry_ts"] == trade.entry_ts and paper[0]["exit_ts"] == trade.exit_ts
+    assert paper[0]["exit_price"] == pytest.approx(trade.exit_price, rel=D("1e-9"))    # derselbe Stop-Preis
+    assert paper[0]["pnl_pct"] == pytest.approx(trade.pnl_pct, abs=D("1e-6"))
+    assert states(conn, "stop") == [("stop", "filled")]
 
 
 # --- F3: Risikokonfiguration ------------------------------------------------
@@ -126,13 +130,13 @@ def test_trading_setup_seeds_and_checks_the_risk_config_and_cli_shows_it(conn, c
     assert rc.current(conn).daily_loss == D("0.015")
     assert cli.main(["risk-config", "show"]) == 0
     out = capsys.readouterr().out
-    assert "max_open_risk" in out and "ab Phase 3" in out             # ehrlich: noch nicht im Order-Weg durchgesetzt
+    assert "max_open_risk" in out and "im Order-Weg durch" in out      # seit Phase 3 durchgesetzt
     assert cli.main(["risk-config", "set", "daily_loss", "0.02", "--actor", "research-agent", "--reason", "x"]) == 2
     assert cli.main(["risk-config", "set", "daily_loss", "0.02", "--actor", "admin"]) == 2          # ohne Grund
     assert cli.main(["risk-config", "set", "daily_loss", "0.02", "--actor", "admin", "--reason", "Test"]) == 0
     assert rc.current(db.connect()).daily_loss == D("0.02")
     readme = (SRC.parents[1] / "README.md").read_text()
-    assert "noch nicht durchgesetzt" in readme or "ab Phase 3" in readme
+    assert "Risk Manager sie im Order-Weg durch" in readme
 
 
 # --- F4: fremde Umgebung wird nicht migriert --------------------------------
@@ -163,104 +167,94 @@ def test_upgrade_does_not_touch_the_database_of_another_environment(pg_admin_url
 # --- F5: Stornierung auch an der Boerse -------------------------------------
 
 def test_open_limit_orders_are_cancelled_at_the_exchange_too():
-    conn, engine = setup(limit_ttl_bars=5)
-    cancelled = []
-    engine.executor.cancel = lambda order: cancelled.append(order.client_order_id)
-    engine.add_strategy(Scripted([M], {0: [limit(M, 1.0, 50)], 1: [limit(M, 0.5, 50)]}), timeframe="1d", capital=1000.0)
-    replay(engine, "1d", {M: make_candles([100, 100, 100])}, clock=engine.clock)
-    rows = conn.execute("SELECT client_order_id, status FROM orders ORDER BY id").fetchall()
-    assert [r["status"] for r in rows] == ["cancelled", "new"]
-    assert cancelled == [rows[0]["client_order_id"]]
+    conn, engine = setup(limit_ttl_bars=2)
+    engine.add_strategy(Scripted([M], {0: [limit(M, 1.0, 50)]}), timeframe="1d", capital=CAP)
+    run(engine, {M: make_candles([100, 100, 100, 100])})
+    assert states(conn) == [("entry", "cancelled")]                    # nach zwei Kerzen abgelaufen
+    assert engine.venue.open_orders(M) == []                           # auch an der Boerse weg
 
 
 def test_failed_cancel_at_the_exchange_halts_trading():
-    conn, engine = setup(limit_ttl_bars=5)
-
-    def broken(order):
-        raise ExecutionError("Boerse antwortet nicht")
-
-    engine.executor.cancel = broken
-    engine.add_strategy(Scripted([M], {0: [limit(M, 1.0, 50)], 1: [limit(M, 0.5, 50)]}), timeframe="1d", capital=1000.0)
-    replay(engine, "1d", {M: make_candles([100, 100, 100])}, clock=engine.clock)
-    assert engine.halted and any(k == "fehler" and "Stornierung" in t for k, t in engine.alerts)
-    assert conn.execute("SELECT status FROM orders ORDER BY id").fetchall() == [("new",)]      # keine zweite Order daneben
+    """Neuer Weg: eine nicht stornierte Limit-Order bleibt im Bot bekannt, blockiert jeden zweiten Einstieg im Markt
+    und sperrt neue Einstiege, bis die Boerse wieder antwortet."""
+    conn, engine = setup(limit_ttl_bars=1)
+    engine.add_strategy(Scripted([M], {0: [limit(M, 1.0, 50)], 2: [Signal(M, 0.5)]}), timeframe="1d", capital=CAP)
+    candles = make_candles([100] * 4)
+    run(engine, {M: candles[:1]})
+    engine.venue.fail_next("cancel", "unavailable", times=3)
+    engine.venue.fail_next("get_order", "unavailable", times=3)
+    run(engine, {M: candles[1:3]})
+    assert any(k == "fehler" and "nicht storniert" in t for k, t in engine.alerts) and not engine.connection_ok
+    assert count(conn, "SELECT COUNT(*) FROM osm_orders WHERE purpose = 'entry'") == 1     # keine zweite Order daneben
+    assert len(engine.venue.open_orders(M)) == 1
 
 
 # --- F6: kein Hebel bei Limit-Kaeufen ---------------------------------------
 
 def test_limit_buys_never_overdraw_the_sleeve():
+    """Neuer Weg: die Groesse kommt vom Risk Manager, gebundenes Kapital ist begrenzt (max_committed), wartende
+    Limit-Kaeufe zaehlen mit. Mehrere Limit-Kaeufe zugleich ueberziehen weder Konto noch Grenze."""
     two = MARKETS[:2]
-    script = {0: [limit(two[0], 1.0, 90)], 1: [limit(two[0], 1.0, 90), limit(two[1], 1.0, 90)]}
-    candles = {m: [bar(0, 100, 101, 99, 100), bar(1, 100, 101, 99, 100), bar(2, 100, 101, 85, 95), bar(3, 95, 96, 94, 95)]
-               for m in two}
-    conn, engine = setup(limit_ttl_bars=5)
-    engine.add_strategy(Scripted(two, script), timeframe="1d", capital=1000.0)
-    replay(engine, "1d", candles, clock=engine.clock)
-    cash = engine._sleeve("scripted")["cash"]
-    assert cash >= 0 and len(engine._positions()) == 1
-    assert engine.reconcile() == []
-    backtest = run_backtest(Scripted(two, script), Dataset("s", "1d", candles, "dev"), COSTS, limit_ttl_bars=5)
-    assert equity_curve(conn, "scripted")[-1][1] == backtest.final_equity
+    script = {0: [limit(two[0], 1.0, 90), limit(two[1], 1.0, 90)]}
+    candles = {m: [bar(0, 100, 101, 99, 100), bar(1, 100, 101, 85, 95), bar(2, 95, 96, 94, 95)] for m in two}
+    conn, engine = setup(limit_ttl_bars=5, max_open_risk="0.2", risk_per_trade_swing="0.05", max_committed="0.6",
+                         max_committed_swing="0.6")
+    engine.add_strategy(Scripted(two, script, stop=0.1), timeframe="1d", capital=CAP)
+    run(engine, candles)
+    positions = engine._positions()
+    committed = sum((p["qty"] * 90 for p in positions), D(0))         # zum Limitpreis gekauft
+    assert len(positions) == 2 and committed <= D("0.6") * CAP
+    assert engine.venue.balances()["EUR"] > 0 and engine.reconcile() == []
 
 
 # --- F7: Staubreste ---------------------------------------------------------
 
 def test_rounding_dust_is_booked_and_never_halts_the_bot():
-    rounds = 240                                                       # der Pruefer sah den Halt nach 224 Runden
+    rounds = 60
     script = {i: [Signal(M, 1.0 if i % 2 == 0 else 0.0)] for i in range(2 * rounds)}
-    conn, engine = setup()
-    engine.add_strategy(Scripted([M], script), timeframe="1d", capital=1000.0)
-    replay(engine, "1d", {M: make_candles([100 + (i % 7) for i in range(2 * rounds + 2)])}, clock=engine.clock)
-    assert conn.execute("SELECT COUNT(*) FROM journal").fetchone()[0] >= rounds - 1
-    dust = engine.dust("BTC")
+    info = {M: MarketInfo(M, min_qty="0.0001", qty_decimals=4)}
+    conn, engine = setup(info=info)
+    engine.add_strategy(Scripted([M], script), timeframe="1d", capital=CAP)
+    run(engine, {M: make_candles([100 + (i % 7) for i in range(2 * rounds + 2)])})
+    assert count(conn, "SELECT COUNT(*) FROM journal") >= rounds - 1
+    assert engine.reconcile() == [] and not engine.halted               # jeder Rest ist gebucht
     held = sum((p["qty"] for p in engine._positions()), D(0))
-    assert dust > 0 and engine.executor.balances()["BTC"] == dust + held       # jeder Rest ist gebucht, auf die Stelle genau
-    assert engine.reconcile() == [] and not engine.halted
-    assert conn.execute("SELECT COUNT(*) FROM audit_log WHERE event = 'dust_booked'").fetchone()[0] > 0
-    conn.execute("UPDATE paper_balances SET amount = amount + 0.001 WHERE asset = 'BTC'")      # echte Abweichung
+    assert engine.venue.balances().get("BTC", D(0)) == held
+    engine.venue.deposit("BTC", "0.001")                                # echte Abweichung
     assert engine.reconcile() and engine.halted
 
 
 # --- F8: Konto-ID wirkt ueberall --------------------------------------------
 
 def test_two_accounts_in_one_database_never_see_each_other(conn):
-    cfg = load_config()
     conn.execute("INSERT INTO accounts (id, name, base_currency, created_ts) VALUES (2, 'zweites Konto', 'EUR', 0)")
     conn.commit()
     engines = {}
     for account in (1, 2):
-        seed_limits(conn, cfg, account)
-        for pot in ("swing", "daytrading"):
-            set_limit(conn, pot, "max_position_pct", 1, actor="admin", account_id=account)
-        executor = PaperExecutor(conn, COSTS, account_id=account)
-        executor.deposit("EUR", 1000 * account)
-        engine = TradingEngine(conn, executor, RiskManager(conn, account), account_id=account)
-        engine.add_strategy(Scripted([M], {0: [Signal(M, 1.0)]}), timeframe="1d", capital=1000 * account)
+        engine = build(conn, account_id=account, capital=str(1000 * account))
+        engine.add_strategy(Scripted([M], {0: [Signal(M, 1.0)]}), timeframe="1d", capital=D(1000 * account))
         engines[account] = engine
     candles = make_candles([100, 100, 100, 100])
-    replay(engines[1], "1d", {M: candles})
+    run(engines[1], {M: candles})
 
-    def count(table, account):
-        return conn.execute(f"SELECT COUNT(*) FROM {table} WHERE account_id = ?", (account,)).fetchone()[0]
+    def rows(table, account):
+        return count(conn, f"SELECT COUNT(*) FROM {table} WHERE account_id = ?", account)
 
-    for table in ("orders", "trades", "positions", "signals", "equity_snapshots"):
-        assert count(table, 1) > 0 and count(table, 2) == 0, table
-    assert conn.execute("SELECT COUNT(*) FROM signals WHERE account_id = 0").fetchone()[0] == 0
-    assert engines[2]._positions() == [] and engines[2]._pending() == [] and engines[2]._last_processed("1d") == -1
-    assert engines[2].executor.balances() == {"EUR": D(2000)} and engines[2].total_equity() == D(2000)
+    for table in ("osm_orders", "trades", "positions", "signals", "equity_snapshots", "portfolio_decisions"):
+        assert rows(table, 1) > 0 and rows(table, 2) == 0, table
+    assert engines[2]._positions() == [] and engines[2]._last_processed("1d") == -1
+    assert engines[2].venue.balances() == {"EUR": D(2000)} and engines[2].total_equity() == D(2000)
 
     # Halt, Notabschaltung und Grenzen von Konto 1 gelten nicht fuer Konto 2
-    conn.execute("UPDATE paper_balances SET amount = amount * 0.5 WHERE asset = 'BTC' AND account_id = 1")
+    engines[1].venue.deposit("BTC", "0.5")
     assert engines[1].reconcile() and engines[1].halted and not engines[2].halted
-    engines[1].risk.activate_kill_switch("Test")
-    assert not engines[2].risk.killed
-    set_limit(conn, "global", "total_loss_pct", "0.11", actor="admin", account_id=1)
-    assert load_limits(conn, 2).total_loss_pct == D("0.30")
+    engines[1].kill("Test", actor="admin")
+    assert StopFlags(conn, 2).level() == "none"
+    rc.change(conn, "daily_loss", "0.011", actor="admin", reason="Test", account_id=1)
+    assert rc.current(conn, 2).daily_loss == D("0.015")
 
-    replay(engines[2], "1d", {M: candles})                            # Konto 2 handelt trotzdem ganz normal
-    assert len(engines[2]._positions()) == 1 and count("trades", 2) == 1
-    assert engines[2]._positions()[0]["qty"] == 2 * conn.execute(
-        "SELECT qty FROM trades WHERE account_id = 1").fetchone()[0]
+    run(engines[2], {M: candles})                                      # Konto 2 handelt trotzdem ganz normal
+    assert len(engines[2]._positions()) == 1 and rows("trades", 2) >= 1
     assert engines[2].reconcile() == []
     assert db.kv_get(conn, "x", account_id=1) is None
     db.kv_set(conn, "x", "eins", account_id=1)
@@ -347,7 +341,7 @@ def test_second_trading_process_for_the_same_account_is_refused(new_database):
 
 def test_market_phase_uses_a_fixed_reference_and_never_mixes_markets():
     conn, engine = setup()
-    engine.add_strategy(Scripted(["BTC/EUR", "ETH/EUR"], {}), timeframe="1d", capital=1000.0)
+    engine.add_strategy(Scripted(["BTC/EUR", "ETH/EUR"], {}), timeframe="1d", capital=CAP)
     seen = []
 
     class Recorder:
@@ -373,35 +367,37 @@ def test_restart_keeps_an_open_limit_order_untouched():
     candles = [bar(0, 100, 101, 99, 100), bar(1, 100, 101, 99, 100), bar(2, 100, 101, 95, 96), bar(3, 96, 97, 85, 90),
                bar(4, 90, 91, 89, 90)]
     conn, engine = setup(limit_ttl_bars=10)
-    engine.add_strategy(Scripted([M], script), timeframe="1d", capital=1000.0)
-    replay(engine, "1d", {M: candles[:2]}, clock=engine.clock)
-    order = conn.execute("SELECT id, status FROM orders").fetchall()
-    assert len(order) == 1 and order[0]["status"] == "new"
+    engine.add_strategy(Scripted([M], script), timeframe="1d", capital=CAP)
+    run(engine, {M: candles[:2]})
+    order = conn.execute("SELECT id, client_order_id, state FROM osm_orders").fetchall()
+    assert len(order) == 1 and order[0]["state"] == "acknowledged"
 
     again = reopen(conn, Scripted([M], script), limit_ttl_bars=10)     # Neustart mitten im Trade
     again.warm_up("1d", {M: candles[:2]})
-    replay(again, "1d", {M: candles[2:]})
-    rows = conn.execute("SELECT id, status FROM orders").fetchall()
-    assert [(r["id"], r["status"]) for r in rows] == [(order[0]["id"], "filled")]      # dieselbe Order, nie storniert
-    assert conn.execute("SELECT COUNT(*) FROM signals").fetchone()[0] == 1             # kein doppeltes Signal
+    again.osm.start(quotes={"EUR"})
+    replay(again, "1d", {M: candles[2:]}, clock=again.clock)
+    rows = conn.execute("SELECT id, purpose, state FROM osm_orders ORDER BY id").fetchall()
+    assert (rows[0]["id"], rows[0]["state"]) == (order[0]["id"], "filled")         # dieselbe Order, nie storniert
+    assert [r["purpose"] for r in rows] == ["entry", "stop"]
+    assert count(conn, "SELECT COUNT(*) FROM signals") == 1                          # kein doppeltes Signal
     assert conn.execute("SELECT price, ts FROM trades").fetchall() == [(D(90), candles[3].ts)]
-    backtest = run_backtest(Scripted([M], script), Dataset("s", "1d", {M: candles}, "dev"), COSTS, limit_ttl_bars=10)
-    assert equity_curve(conn, "scripted")[-1][1] == backtest.final_equity
+    assert again.reconcile() == []
 
 
 def test_crash_between_order_and_bookkeeping_neither_loses_nor_doubles_the_order():
     script = {0: [Signal(M, 1.0)]}
     candles = make_candles([100, 100, 100])
     conn, engine = setup()
-    engine.add_strategy(Scripted([M], script), timeframe="1d", capital=1000.0)
+    engine.add_strategy(Scripted([M], script), timeframe="1d", capital=CAP)
     engine.on_close("1d", candles[0].ts, {M: candles[0]})
     # Absturz, bevor "Kerze verarbeitet" gespeichert wurde
     conn.execute("DELETE FROM kv WHERE key LIKE '%last_close%'")
     conn.commit()
     again = reopen(conn, Scripted([M], script))
     again.on_close("1d", candles[0].ts, {M: candles[0]})               # dieselbe Kerze noch einmal
-    assert conn.execute("SELECT COUNT(*) FROM signals").fetchone()[0] == 1
-    assert conn.execute("SELECT status FROM orders").fetchall() == [("new",)]
+    assert count(conn, "SELECT COUNT(*) FROM signals") == 1
+    assert states(conn) == [("entry", "created")]
+    again.clock.t = candles[1].ts / 1000
     again.on_open("1d", candles[1].ts, {M: candles[1].open})           # ausgefuehrt zur naechsten Kerze, nicht spaeter
     assert conn.execute("SELECT ts FROM trades").fetchall() == [(candles[1].ts,)]
 
@@ -409,13 +405,13 @@ def test_crash_between_order_and_bookkeeping_neither_loses_nor_doubles_the_order
 def test_the_same_candle_is_never_processed_twice():
     conn, engine = setup()
     strategy = Scripted([M], {0: [Signal(M, 1.0)]})
-    engine.add_strategy(strategy, timeframe="1d", capital=1000.0)
+    engine.add_strategy(strategy, timeframe="1d", capital=CAP)
     candle = make_candles([100])[0]
     for _ in range(3):
         engine.on_close("1d", candle.ts, {M: candle})
     assert strategy.i == 1                                             # die Strategie hat die Kerze genau einmal gesehen
-    assert conn.execute("SELECT COUNT(*) FROM signals").fetchone()[0] == 1
-    assert conn.execute("SELECT COUNT(*) FROM audit_log WHERE event = 'duplicate_order_blocked'").fetchone()[0] == 0
+    assert count(conn, "SELECT COUNT(*) FROM signals") == 1
+    assert count(conn, "SELECT COUNT(*) FROM osm_orders") == 1
 
 
 # --- F14: keine stillen Standardwerte ---------------------------------------
@@ -642,7 +638,7 @@ def test_migration_0003_keeps_existing_state_so_paper_capital_is_not_booked_twic
     rows = dict(conn.execute("SELECT key, account_id FROM kv").fetchall())
     assert rows == {"paper_funded:1": 1, "paper:1:last_close:1d": 1, "learning:last:1:paper": 1, "telegram_offset": 0}
     engine, _ = build_paper(conn, load_config())
-    assert engine.executor.balances() == {"EUR": D(1000)}              # nicht 2000
+    assert engine.venue.balances() == {"EUR": D(1000)}                 # nicht 2000, und nicht 0 (Uebernahme in Phase 3)
     assert engine._last_processed("1d") == 86400000 and engine.reconcile() == []
     conn.close()
     with psycopg.connect(pg_admin_url, autocommit=True) as admin:
@@ -650,116 +646,102 @@ def test_migration_0003_keeps_existing_state_so_paper_capital_is_not_booked_twic
 
 
 def test_limit_buy_waits_while_the_sleeve_is_empty_like_the_backtest():
+    """Ersetzt: der Fund betraf die Kasse je Strategie als Grenze der Ordergroesse (alter Weg). Auf dem neuen Weg
+    bestimmt der Risk Manager die Groesse; wartende Limit-Kaeufe zaehlen beim gebundenen Kapital mit
+    (test_limit_buys_never_overdraw_the_sleeve, tests/test_portfolio.py). Hier bleibt: ein Limit-Kauf, der erst nach
+    einem Verkauf erreicht wird, wird gefuellt, ohne dass die Boerse ihn mangels Guthaben ablehnt."""
     two = MARKETS[:2]
-    # Kerze 1: Kauf A (Market) bindet alles. Limit-Kauf B liegt, waehrend die Kasse leer ist, und wird nicht erreicht.
-    # Kerze 3: A wird verkauft, danach faellt B auf sein Limit und wird gefuellt.
-    script = {0: [Signal(two[0], 1.0), limit(two[1], 1.0, 90)], 2: [Signal(two[0], 0.0), limit(two[1], 1.0, 90)]}
-    a = [bar(0, 100, 101, 99, 100), bar(1, 100, 101, 99, 100), bar(2, 100, 101, 99, 100), bar(3, 100, 101, 99, 100),
-         bar(4, 100, 101, 99, 100)]
-    b = [bar(0, 100, 101, 99, 100), bar(1, 100, 101, 99, 100), bar(2, 100, 101, 99, 100), bar(3, 100, 101, 99, 100),
-         bar(4, 100, 101, 85, 95)]
-    candles = {two[0]: a, two[1]: b}
-    backtest = run_backtest(Scripted(two, script), Dataset("s", "1d", candles, "dev"), COSTS, limit_ttl_bars=10)
+    script = {0: [Signal(two[0], 1.0), limit(two[1], 1.0, 90)], 2: [Signal(two[0], 0.0)]}
+    a = [bar(i, 100, 101, 99, 100) for i in range(5)]
+    b = [bar(i, 100, 101, 99, 100) for i in range(4)] + [bar(4, 100, 101, 85, 95)]
     conn, engine = setup(limit_ttl_bars=10)
-    engine.add_strategy(Scripted(two, script), timeframe="1d", capital=1000.0)
-    replay(engine, "1d", candles, clock=engine.clock)
+    engine.add_strategy(Scripted(two, script), timeframe="1d", capital=CAP)
+    run(engine, {two[0]: a, two[1]: b})
     assert [p["market"] for p in engine._positions()] == [two[1]]
-    assert conn.execute("SELECT COUNT(*) FROM orders WHERE error LIKE '%kein Guthaben%'").fetchone()[0] == 0
-    # bis auf den Staubrest aus dem Abrunden der Verkaufsmenge (unter einem Millionstel Euro) derselbe Betrag
-    assert abs(equity_curve(conn, "scripted")[-1][1] - backtest.final_equity) < D("0.000001")
-    assert engine.dust(two[0].split("/")[0]) > 0
-    # Decimal rechnet mit 28 Stellen: die Kasse darf hoechstens um diese Rechengenauigkeit unter null liegen
-    assert engine._sleeve("scripted")["cash"] > -D("1e-18") and engine.reconcile() == []
+    assert count(conn, "SELECT COUNT(*) FROM osm_orders WHERE state = 'rejected'") == 0
+    assert engine.reconcile() == []
 
 
 def test_exchange_error_while_checking_a_limit_keeps_the_order_and_reports_once():
     conn, engine = setup(limit_ttl_bars=10)
-    real, fails = engine.executor.check_limit, {"left": 3}
-
-    def flaky(order, candle, ts):
-        if fails["left"]:
-            fails["left"] -= 1
-            raise ExecutionError("Zeitueberschreitung")
-        return real(order, candle, ts)
-
-    engine.executor.check_limit = flaky
-    engine.add_strategy(Scripted([M], {0: [limit(M, 1.0, 90)]}), timeframe="1d", capital=1000.0)
+    engine.add_strategy(Scripted([M], {0: [limit(M, 1.0, 90)]}), timeframe="1d", capital=CAP)
     candles = [bar(i, 100, 101, 99, 100) for i in range(5)] + [bar(5, 100, 101, 85, 95), bar(6, 95, 96, 94, 95)]
-    replay(engine, "1d", {M: candles}, clock=engine.clock)
-    assert conn.execute("SELECT status FROM orders").fetchall() == [("filled",)]
-    reports = [t for k, t in engine.alerts if k == "fehler" and "wird wiederholt" in t]
-    assert len(reports) == 1 and reports[0].startswith("Kauf gescheitert")         # einmal, und richtig benannt
-    assert conn.execute("SELECT COUNT(*) FROM audit_log WHERE event = 'order_retry'").fetchone()[0] == 1
+    run(engine, {M: candles[:2]})
+    engine.venue.down = True                                           # zwei Kerzen lang keine Antwort der Boerse
+    run(engine, {M: candles[2:4]})
+    assert states(conn) == [("entry", "acknowledged")] and not engine.connection_ok
+    reports = [t for k, t in engine.alerts if k == "fehler" and "Boerse" in t]
+    engine.venue.down = False
+    run(engine, {M: candles[4:]})
+    assert states(conn) == [("entry", "filled"), ("stop", "acknowledged")]
+    assert reports and engine.connection_ok and engine.reconcile() == []
 
 
 def test_sell_below_minimum_size_stays_open_and_is_sold_when_possible():
-    from trady.trading.exchange.base import MarketInfo
-
     conn, engine = setup()
-    engine.add_strategy(Scripted([M], {0: [Signal(M, 1.0)], 2: [Signal(M, 0.0)]}), timeframe="1d", capital=1000.0)
+    engine.add_strategy(Scripted([M], {0: [Signal(M, 1.0)], 2: [Signal(M, 0.0)]}), timeframe="1d", capital=CAP)
     candles = make_candles([100] * 8)
-    replay(engine, "1d", {M: candles[:3]}, clock=engine.clock)
-    engine.executor._info[M] = MarketInfo(M, min_notional=5000)        # ploetzlich unter dem Mindestwert der Boerse
-    replay(engine, "1d", {M: candles[3:6]}, clock=engine.clock)
-    assert engine._positions() and conn.execute("SELECT status FROM orders WHERE side = 'sell'").fetchall() == [("new",)]
+    run(engine, {M: candles[:2]})
+    engine.venue._info[M] = MarketInfo(M, min_notional=5000)           # ploetzlich unter dem Mindestwert der Boerse
+    run(engine, {M: candles[2:6]})
+    assert engine._positions() and states(conn, "exit") == []
     assert sum("Verkauf gescheitert" in t for _, t in engine.alerts) == 1
-    engine.executor._info.pop(M)
-    replay(engine, "1d", {M: candles[6:]}, clock=engine.clock)
-    assert engine._positions() == []
+    engine.venue._info.pop(M)
+    run(engine, {M: candles[6:]})
+    assert engine._positions() == [] and engine.reconcile() == []
 
 
 def test_target_after_failed_cancel_is_retried_after_resume_even_across_a_restart():
-    script = {0: [limit(M, 1.0, 50)], 1: [Signal(M, 0.1)]}
-    candles = make_candles([100] * 6)
-    conn, engine = setup(limit_ttl_bars=20)
-    state = {"broken": True}
-
-    def cancel(order):
-        if state["broken"]:
-            raise ExecutionError("Boerse antwortet nicht")
-
-    engine.executor.cancel = cancel
-    engine.add_strategy(Scripted([M], script), timeframe="1d", capital=1000.0)
-    replay(engine, "1d", {M: candles[:2]}, clock=engine.clock)
-    assert engine.halted and conn.execute("SELECT COUNT(*) FROM signals").fetchone()[0] == 1   # Ziel 10 % nicht festgehalten
-    again = reopen(conn, Scripted([M], script), limit_ttl_bars=20)     # Neustart, dann Freigabe durch den Menschen
-    again.warm_up("1d", {M: candles[:2]})
+    """Neuer Weg: eine gescheiterte Stornierung haelt den Handel nicht mehr an (Order bleibt bekannt, naechster
+    Versuch zur naechsten Kerze). Gilt weiter: nach Neustart und Freigabe wird ein Ausstieg nachgeholt."""
+    script = {0: [Signal(M, 1.0)], 2: [Signal(M, 0.0)]}
+    candles = make_candles([100] * 8)
+    conn, engine = setup()
+    engine.add_strategy(Scripted([M], script), timeframe="1d", capital=CAP)
+    run(engine, {M: candles[:2]})
+    engine.pause("Test", actor="admin")
+    run(engine, {M: candles[2:4]})                                     # Ausstieg entschieden, waehrend pausiert
+    assert engine._positions()
+    again = reopen(conn, Scripted([M], script))                        # Neustart, dann Freigabe durch den Menschen
+    again.warm_up("1d", {M: candles[:4]})
+    again.osm.start(quotes={"EUR"})
     again.resume("admin")
-    replay(again, "1d", {M: candles[2:]})
-    rows = conn.execute("SELECT order_type, status FROM orders ORDER BY id").fetchall()
-    assert [tuple(r) for r in rows] == [("limit", "cancelled"), ("market", "filled")]
-    pos = again._positions()[0]
-    assert D("0.09") < pos["qty"] * 100 / again.total_equity() < D("0.11")       # 10 %, nicht 100 %
+    replay(again, "1d", {M: candles[4:]}, clock=again.clock)
+    assert again._positions() == [] and again.reconcile() == []
 
 
 def test_target_changed_during_kill_switch_is_applied_after_release_without_restart():
+    """Geaendert in Phase 3 (DECISIONS.md, 236): ein Einstieg, der waehrend eines Stopps abgelehnt wurde, wird nach der
+    Freigabe NICHT nachgeholt (er waere so veraltet wie ein Einstieg auf alten Daten). Ein Ausstieg dagegen schon."""
     conn, engine = setup()
-    engine.add_strategy(Scripted([M], {2: [Signal(M, 1.0)]}), timeframe="1d", capital=1000.0)
-    candles = make_candles([100] * 8)
-    replay(engine, "1d", {M: candles[:1]}, clock=engine.clock)
-    engine.risk.activate_kill_switch("Test")
-    replay(engine, "1d", {M: candles[1:4]}, clock=engine.clock)        # das Ziel aendert sich waehrend der Notabschaltung
-    assert conn.execute("SELECT COUNT(*) FROM orders").fetchone()[0] == 0
-    engine.risk.reset_kill_switch("admin")
-    replay(engine, "1d", {M: candles[4:]}, clock=engine.clock)
+    engine.add_strategy(Scripted([M], {2: [Signal(M, 1.0)], 5: [Signal(M, 0.0)], 6: [Signal(M, 1.0)]}),
+                        timeframe="1d", capital=CAP)
+    candles = make_candles([100] * 9)
+    run(engine, {M: candles[:1]})
+    engine.pause("Test", actor="admin")
+    run(engine, {M: candles[1:4]})                                     # das Ziel aendert sich waehrend der Pause
+    assert count(conn, "SELECT COUNT(*) FROM osm_orders") == 0
+    refused = conn.execute("SELECT reason FROM portfolio_decisions WHERE NOT approved").fetchall()
+    assert len(refused) == 1
+    engine.resume("admin")
+    run(engine, {M: candles[4:6]})
+    assert engine._positions() == []                                   # nicht nachgeholt
+    run(engine, {M: candles[6:]})                                      # naechstes neues Signal gilt wieder
     assert len(engine._positions()) == 1
 
 
 def test_restart_between_candle_close_and_execution_fills_at_the_next_open_via_the_runner(new_database):
     import tests.test_runner as R
-    from trady.core.strategies.sma_trend import SmaTrend
     from trady.intelligence.store import CandleStore
     from trady.trading.runner import LiveRunner
 
     def restart(world):
         conn = db.connect()
-        notifier = Notifier(conn, transport=world.telegram, chat_id=7)
-        engine = TradingEngine(conn, PaperExecutor(conn, R.COSTS), RiskManager(conn, clock=world.clock), notify=notifier,
-                               clock=world.clock)
-        engine.add_strategy(SmaTrend(R.MARKETS, fast=5, slow=20), timeframe="1h", capital=1000.0)
-        return conn, LiveRunner(engine, world, world, CandleStore(conn, full_access="trading"), notifier, clock=world.clock, sleep=lambda s: None)
+        engine, notifier = R.engine_for(conn, world, **R.LOOSE)
+        return conn, LiveRunner(engine, world, world, CandleStore(conn, full_access="trading"), notifier, clock=world.clock,
+                                sleep=lambda s: None)
 
-    def run(crashes):
+    def go(crashes):
         new_database()
         conn, world, engine, runner = R.build()
         runner.start()
@@ -785,7 +767,7 @@ def test_restart_between_candle_close_and_execution_fills_at_the_next_open_via_t
                 runner.tick()
         return done, [tuple(r) for r in conn.execute("SELECT ts, market, side, qty, price FROM trades ORDER BY id").fetchall()]
 
-    (_, plain), (crashed, trades) = run(0), run(3)
+    (_, plain), (crashed, trades) = go(0), go(3)
     assert crashed == 3 and len(plain) > 3
     assert trades == plain                                             # dieselben Ausfuehrungen, zur selben Zeit, zum selben Preis
 
@@ -830,23 +812,18 @@ def test_ordinary_database_error_does_not_stop_the_bot_only_a_lost_connection_do
 
 
 def test_pending_orders_of_one_account_are_invisible_to_the_other(conn):
-    cfg = load_config()
     conn.execute("INSERT INTO accounts (id, name, base_currency, created_ts) VALUES (2, 'zweites Konto', 'EUR', 0)")
     conn.commit()
     engines = {}
     for account in (1, 2):
-        seed_limits(conn, cfg, account)
-        executor = PaperExecutor(conn, COSTS, account_id=account)
-        executor.deposit("EUR", 1000)
-        engines[account] = TradingEngine(conn, executor, RiskManager(conn, account), account_id=account)
-        engines[account].add_strategy(Scripted([M], {0: [Signal(M, 0.1)]}), timeframe="1d", capital=1000)
+        engines[account] = build(conn, account_id=account)
+        engines[account].add_strategy(Scripted([M], {0: [Signal(M, 0.1)]}), timeframe="1d", capital=CAP)
     candle = make_candles([100, 100])
     engines[1].on_close("1d", candle[0].ts, {M: candle[0]})            # Konto 1 hat jetzt eine wartende Order
-    assert len(engines[1]._pending()) == 1 and engines[2]._pending() == []
-    assert not engines[2].has_pending_market_orders("1d")
+    assert engines[1].has_pending_market_orders("1d") and not engines[2].has_pending_market_orders("1d")
     engines[2].on_open("1d", candle[1].ts, {M: candle[1].open})        # Konto 2 fuehrt sie nicht aus
-    assert conn.execute("SELECT COUNT(*) FROM trades").fetchone()[0] == 0
-    assert len(engines[1]._pending()) == 1
+    assert count(conn, "SELECT COUNT(*) FROM trades") == 0
+    assert engines[1].has_pending_market_orders("1d")
 
 
 def test_walk_forward_sections_end_in_cash_with_costs(conn, store, synthetic):

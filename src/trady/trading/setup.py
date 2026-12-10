@@ -10,19 +10,21 @@ from trady.intelligence.agents.service import build_agents
 from trady.core.costs import CostModel
 from trady.core.config import Config, ConfigError
 from trady.intelligence.store import CandleStore
-from trady.core.db import DEFAULT_ACCOUNT_ID, kv_get, kv_set
-from trady.trading.exchange.paper import PaperExecutor
+from trady.core.db import DEFAULT_ACCOUNT_ID, audit, kv_get, kv_set
+from trady.trading.exchange.paper_venue import PaperVenue
+from trady.trading.osm import OrderStateManager
+from trady.trading.portfolio import PortfolioConfig, PortfolioManager
+from trady.trading.risk.rules import RiskState
 from trady.trading.report import LearningLoop
 from trady.core import heartbeat
 from trady.core.money import dec
 from trady.core.notify import Notifier
 from trady.trading.risk import config as risk_config
 from trady.trading.risk.limits import load_limits, seed_limits
-from trady.trading.risk.manager import RiskManager
 from trady.core.strategies.base import Strategy, get_strategy
 from trady.core.retired import retired_reason
 from trady.trading.engine import TradingEngine
-from trady.trading.runner import LiveRunner
+from trady.trading.runner import LiveRunner, process_lock
 
 
 def active_params(conn: Connection, strategy: str, account_id: int = DEFAULT_ACCOUNT_ID) -> dict[str, Any]:
@@ -64,24 +66,43 @@ def build_paper(conn: Connection, cfg: Config, *, source: Any = None, prices: An
     if read_only and source is not None:
         raise ValueError("read_only und Dauerschleife schliessen sich aus")
     if not read_only:
+        process_lock(conn, account_id, "paper")          # vor allem anderen: ein Handelsprozess je Konto
         seed_limits(conn, cfg, account_id)
         risk_config.seed(conn, cfg, account_id)
-        # Ohne gueltige Risikokonfiguration (V1.1 B) startet der Handel nicht. Durchgesetzt wird sie ab Phase 3.
-        risk_config.current(conn, account_id)
-    limits = load_limits(conn, account_id)
+    limits = load_limits(conn, account_id)          # noch nie gestartet: RiskLimitError (Status, Research)
+    # Ohne gueltige Risikokonfiguration (V1.1 B) startet der Handel nicht.
+    rcfg = risk_config.current(conn, account_id)
     notifier = notifier or Notifier.from_env(conn)
     quote = cfg.require("paper.quote")
     costs = CostModel.from_config(cfg, quote)
     capital = dec(cfg.require("paper.capital_eur"))
-    executor = PaperExecutor(conn, costs, account_id=account_id)
+    mode = "paper"
+    ms = lambda: int(clock() * 1000)              # eine Uhr fuer Handelsprozess, Paper-Boerse und Warteschlange
+    venue = PaperVenue(conn, costs, mode=mode, account_id=account_id, clock=ms)
     funded = f"paper_funded:{account_id}"       # Schluesseltext wie vor Migration 0003, damit Bestand gilt
     if not read_only and kv_get(conn, funded, account_id=account_id) is None:     # virtuelles Startkapital genau einmal einbuchen
-        executor.deposit(quote, capital)
+        venue.deposit(quote, capital)
         kv_set(conn, funded, str(capital), account_id=account_id)
-    risk = RiskManager(conn, account_id, clock=clock, on_alert=lambda text: notifier.send("stopp", text))
-    stop_pct = {pot: p.exchange_stop_pct for pot, p in limits.pots.items() if p.exchange_stop_pct}
-    engine = TradingEngine(conn, executor, risk, account_id=account_id, notify=notifier, stop_pct=stop_pct, clock=clock,
-                           read_only=read_only)
+    elif not read_only and kv_get(conn, "paper_venue_carried", account_id=account_id) is None:
+        # Bestand aus dem alten Order-Weg (Tabelle paper_balances) einmal auf die Paper-Boerse uebernehmen, damit ein
+        # laufender Paper-Betrieb weder sein Kapital verliert noch es doppelt bekommt
+        old = conn.execute("SELECT asset, amount FROM paper_balances WHERE account_id = ? AND amount <> 0 ORDER BY asset",
+                           (account_id,)).fetchall()
+        if old and venue.balances() == {}:
+            for row in old:
+                venue.deposit(row["asset"], dec(row["amount"]))
+            audit(conn, "paper_balances_carried", {r["asset"]: str(r["amount"]) for r in old}, account_id=account_id)
+    if not read_only:
+        kv_set(conn, "paper_venue_carried", "1", account_id=account_id)
+    alert = lambda text: notifier.send("stopp", text)
+    osm = OrderStateManager(conn, venue, mode=mode, operator_id=int(cfg.require("live.operator_id")),
+                            account_id=account_id, alert=alert, clock=ms)
+    portfolio = PortfolioManager(conn, rcfg, PortfolioConfig.from_config(cfg), mode=mode, account_id=account_id,
+                                 min_notional=lambda market: venue.market_info(market).min_notional)
+    engine = TradingEngine(conn, osm, portfolio, RiskState(conn, rcfg, account_id), costs=costs, quote=quote,
+                           exchange="paper", account_id=account_id, notify=notifier, clock=clock, sleep=sleep,
+                           read_only=read_only,
+                           max_data_age_candles=str(cfg.require("risk.max_data_age_candles")))
 
     factories = strategy_factories(cfg, conn)
     by_pot: dict[str, list[str]] = {}

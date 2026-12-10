@@ -95,14 +95,15 @@ class KillSwitch:
         self.osm.flags.set("flatten", actor=self.actor, reason=reason)
         self._step(run_id, 1, True, "Stopp-Kennzeichen gesetzt")
         # 2. Warteschlange uebernehmen
-        deadline = self.clock() + self.takeover_ms
+        tries = max(1, -(-self.takeover_ms // self.poll_ms))       # so viele Versuche im Abstand poll_ms
         while True:
             try:
                 with self.osm.queue():
                     self._step(run_id, 2, True, "Handelsprozess gestoppt, Warteschlange uebernommen")
                     return self._flatten_locked(run_id)
             except QueueBusy:
-                if self.clock() >= deadline:
+                tries -= 1
+                if tries <= 0:
                     text = ("Glattstellung angehalten: der Handelsprozess gibt die Warteschlange nicht frei. "
                             "Handelsprozess beenden, dann erneut starten.")
                     self._step(run_id, 2, False, text)
@@ -170,19 +171,20 @@ class KillSwitch:
         return FlattenResult(run_id, "waiting_exchange", {}, text)
 
     def _cancel_until_quiet(self, run_id: int) -> None:
-        quiet_since = None
+        need = max(1, -(-self.quiet_ms // self.poll_ms))           # so viele leere Abfragen hintereinander = Ruhe
+        empty = 0
         rounds = 0
         while True:
             open_now = []
             for market in self._markets({}):
                 open_now += [o for o in self.venue.open_orders(market) if o.order_type != STOP_LOSS]
             if not open_now:
-                quiet_since = quiet_since or self.clock()
-                if self.clock() - quiet_since >= self.quiet_ms:
+                empty += 1
+                if empty > need:
                     self._step(run_id, 3, True, f"keine offene Order mehr (nach {rounds} Runden)")
                     return
             else:
-                quiet_since = None
+                empty = 0
                 rounds += 1
                 for o in open_now:
                     row = self.conn.execute("SELECT id FROM osm_orders WHERE client_order_id = ?",

@@ -9,14 +9,16 @@ from trady.core.config import load_config
 from trady.intelligence.dataset import Dataset
 from trady.intelligence.sources import SourceError, SyntheticSource
 from trady.intelligence.store import CandleStore
-from trady.trading.exchange.paper import PaperExecutor
 from trady.core import heartbeat
 from trady.core.notify import Notifier
-from trady.trading.risk.limits import seed_limits, set_limit
-from trady.trading.risk.manager import RiskManager
 from trady.core.strategies.sma_trend import SmaTrend
 from trady.research.compare import compare_paper_to_backtest
 from trady.trading.engine import TradingEngine
+from trady.trading.exchange.paper_venue import PaperVenue
+from trady.trading.osm import OrderStateManager, StopFlags
+from trady.trading.portfolio import PortfolioConfig, PortfolioManager
+from trady.trading.risk import config as risk_config
+from trady.trading.risk.rules import RiskState
 from trady.trading.runner import LiveRunner
 
 HOUR = 3_600_000
@@ -58,22 +60,36 @@ class World:
         return {"ok": True, "result": [u for u in self.updates if u["update_id"] >= params["offset"]]}
 
 
+LOOSE = {"max_open_risk": "0.5", "max_committed": "0.9", "max_committed_swing": "0.9"}
+
+
+def engine_for(conn, world, *, fund=True, **risk_changes):
+    """Handelsprozess auf dem Order-Weg V1.1 (wie build_paper), mit der Uhr der nachgebauten Welt."""
+    risk_config.seed(conn, load_config())
+    for name, value in risk_changes.items():
+        risk_config.change(conn, name, value, actor="admin", reason="Test")
+    rcfg = risk_config.current(conn)
+    ms = lambda: int(world.clock() * 1000)
+    venue = PaperVenue(conn, COSTS, mode="paper", clock=ms)
+    if fund and venue.balances() == {}:
+        venue.deposit("EUR", D(1000))
+    notifier = Notifier(conn, transport=world.telegram, chat_id=7)
+    osm = OrderStateManager(conn, venue, mode="paper", operator_id=1, clock=ms,
+                            alert=lambda t: notifier.send("fehler", t))
+    pcfg = PortfolioConfig(("sma_trend",), D("1"), D("1"), D("100"), {"swing": D("1"), "daytrading": D("1")})
+    pm = PortfolioManager(conn, rcfg, pcfg, mode="paper", min_notional=lambda m: venue.market_info(m).min_notional)
+    engine = TradingEngine(conn, osm, pm, RiskState(conn, rcfg), costs=COSTS, quote="EUR", notify=notifier,
+                           clock=world.clock, sleep=lambda s: None)
+    engine.add_strategy(SmaTrend(MARKETS, fast=5, slow=20), timeframe="1h", capital=D(1000))
+    return engine, notifier
+
+
 def build(now=T0 + 300 * HOUR, loose=True):
     conn = db.connect()
-    seed_limits(conn, load_config())
-    if loose:
-        for pot in ("swing", "daytrading"):
-            set_limit(conn, pot, "max_position_pct", 1.0, actor="admin")
-            set_limit(conn, pot, "daily_loss_pct", 1.0, actor="admin")
-        for name, value in (("total_loss_pct", 1.0), ("max_price_jump", 10.0), ("vol_target_atr", 10.0)):
-            set_limit(conn, "global", name, value, actor="admin")
     world = World(now)
-    executor = PaperExecutor(conn, COSTS)
-    executor.deposit("EUR", 1000.0)
-    notifier = Notifier(conn, transport=world.telegram, chat_id=7)
-    engine = TradingEngine(conn, executor, RiskManager(conn, clock=world.clock), notify=notifier, clock=world.clock)
-    engine.add_strategy(SmaTrend(MARKETS, fast=5, slow=20), timeframe="1h", capital=1000.0)
-    runner = LiveRunner(engine, world, world, CandleStore(conn, full_access="trading"), notifier, clock=world.clock, sleep=lambda s: None)
+    engine, notifier = engine_for(conn, world, **(LOOSE if loose else {}))
+    runner = LiveRunner(engine, world, world, CandleStore(conn, full_access="trading"), notifier, clock=world.clock,
+                        sleep=lambda s: None)
     return conn, world, engine, runner
 
 
@@ -84,7 +100,7 @@ def test_runner_must_start_before_trading():
     runner.start()
     assert any("Bot gestartet (paper)" in t and "bereit" in t for t in world.sent)
     assert engine.slots["sma_trend"].strategy.bars_seen == 70          # Aufwaermphase 20 + 50 Reserve
-    assert conn.execute("SELECT COUNT(*) FROM orders").fetchone()[0] == 0   # beim Aufwaermen wird nicht gehandelt
+    assert conn.execute("SELECT COUNT(*) FROM osm_orders").fetchone()[0] == 0   # beim Aufwaermen wird nicht gehandelt
 
 
 def test_live_loop_matches_backtest_over_the_same_period():
@@ -99,11 +115,16 @@ def test_live_loop_matches_backtest_over_the_same_period():
 
     candles = {m: world.source.fetch_candles(m, "1h", T0, 10_000) for m in MARKETS}
     cut = {m: [c for c in cs if c.ts <= world.now] for m, cs in candles.items()}
-    backtest = run_backtest(SmaTrend(MARKETS, fast=5, slow=20), Dataset("s", "1h", cut, "dev"), COSTS, eval_start=start)
-    # letzte Kerze im Backtest ist die gerade offene: sie zaehlt im Paper-Betrieb noch nicht
-    paper = conn.execute("SELECT equity FROM equity_snapshots ORDER BY ts DESC LIMIT 1").fetchone()[0]
-    assert paper == pytest.approx(backtest.equity[-2][1], rel=D("1e-5"))
-    assert conn.execute("SELECT COUNT(*) FROM trades").fetchone()[0] > 5
+    strategy = SmaTrend(MARKETS, fast=5, slow=20)
+    backtest = run_backtest(strategy, Dataset("s", "1h", cut, "dev"), COSTS, eval_start=start,
+                            protective_stop=strategy.stop_distance())
+    # Groesse nach Risiko statt Zielgewicht: verglichen werden die abgeschlossenen Trades (Zeit, Preis, Ergebnis je Trade)
+    paper = conn.execute("SELECT * FROM journal ORDER BY exit_ts, market").fetchall()
+    closed = sorted(backtest.trades, key=lambda t: (t.exit_ts, t.market))
+    assert len(paper) > 5
+    assert [(e["market"], e["entry_ts"], e["exit_ts"]) for e in paper] == [(t.market, t.entry_ts, t.exit_ts) for t in closed]
+    for e, t in zip(paper, closed):
+        assert e["pnl_pct"] == pytest.approx(t.pnl_pct, abs=D("1e-4"))
     assert engine.reconcile() == []
 
     devs = compare_paper_to_backtest(engine, CandleStore(conn, full_access="trading"), "synthetic",
@@ -116,10 +137,11 @@ def test_catch_up_after_downtime_does_not_buy_on_stale_data():
     runner.start()
     world.now += 30 * HOUR                                             # Bot war 30 Stunden weg
     assert runner.tick() == 30
-    stale = conn.execute("SELECT COUNT(*) FROM orders WHERE status = 'rejected' AND error LIKE '%veraltet%'").fetchone()[0]
-    bought_late = conn.execute("SELECT COUNT(*) FROM orders WHERE side = 'buy' AND status != 'rejected' AND ts < ?",
+    bought_late = conn.execute("SELECT COUNT(*) FROM osm_orders WHERE side = 'buy' AND created_ts < ?",
                                (world.now - 3 * HOUR,)).fetchone()[0]
-    assert bought_late == 0 and stale >= 0
+    refused = conn.execute("SELECT COUNT(*) FROM portfolio_decisions WHERE NOT approved AND reason LIKE '%veraltet%'"
+                           ).fetchone()[0]
+    assert bought_late == 0 and refused > 0
     assert engine._last_processed("1h") == world.now - HOUR
 
 
@@ -151,13 +173,13 @@ def test_telegram_stop_command_triggers_kill_switch():
     world.updates = [{"update_id": 1, "message": {"text": "/status", "chat": {"id": 7}}},
                      {"update_id": 2, "message": {"text": "/stop", "chat": {"id": 999}}}]
     runner.tick()
-    assert not engine.risk.killed                                      # fremder Chat: wirkungslos
+    assert engine.osm.flags.level() == "none"                          # fremder Chat: wirkungslos
     assert any("Offene Positionen: " in t for t in world.sent)
     world.updates = [{"update_id": 3, "message": {"text": "/stop", "chat": {"id": 7}}}]
     runner.tick()
-    assert engine.risk.killed and engine._positions() == []
+    assert engine.osm.flags.level() == "flatten" and engine._positions() == []
     assert any("Notabschaltung ausgefuehrt" in t for t in world.sent)
-    assert "NOTABSCHALTUNG aktiv" in runner.status_text()
+    assert "ANGEHALTEN" in runner.status_text()
 
 
 def test_deviation_from_backtest_is_flagged():
@@ -166,12 +188,14 @@ def test_deviation_from_backtest_is_flagged():
     for _ in range(200):
         world.now += HOUR
         runner.tick()
-    # kuenstliche Abweichung: Paper-Kapital weicht 10 % vom Backtest ab
-    conn.execute("UPDATE equity_snapshots SET equity = equity * 0.9 WHERE ts = (SELECT MAX(ts) FROM equity_snapshots)")
+    store = CandleStore(conn, full_access="trading")
+    same = compare_paper_to_backtest(engine, store, "synthetic", {"sma_trend": lambda: SmaTrend(MARKETS, fast=5, slow=20)},
+                                     COSTS)
+    assert not same[0].flagged
+    # kuenstliche Abweichung: der Backtest rechnet mit anderen Einstellungen, die Ergebnisse je Trade weichen ab
     alerts = []
-    devs = compare_paper_to_backtest(engine, CandleStore(conn, full_access="trading"), "synthetic",
-                                     {"sma_trend": lambda: SmaTrend(MARKETS, fast=5, slow=20)}, COSTS,
-                                     notify=lambda k, t: alerts.append(t))
+    devs = compare_paper_to_backtest(engine, store, "synthetic", {"sma_trend": lambda: SmaTrend(MARKETS, fast=2, slow=40)},
+                                     COSTS, tolerance=0.0001, notify=lambda k, t: alerts.append(t))
     assert devs[0].flagged and "weicht vom Backtest" in alerts[0]
     assert conn.execute("SELECT status FROM sleeves").fetchone()[0] == "active"        # Research fasst Handelstabellen nicht an
     assert db.kv_get(conn, "research:deviation:paper:sma_trend", account_id=1) == "flagged"
@@ -187,9 +211,48 @@ def test_kill_switch_set_from_outside_is_enforced_on_the_next_tick():
             break
     assert engine._positions()
     # z. B. `trady kill` oder der Knopf im Dashboard: ein anderer Prozess setzt nur den Schalter
-    RiskManager(conn).activate_kill_switch("Knopf", actor="admin")
+    StopFlags(conn).set("flatten", actor="admin", reason="Knopf")
     world.now += 60_000                                                # keine neue Kerze noetig
     runner.tick()
     assert engine._positions() == []
-    assert any("Notabschaltung umgesetzt" in t for t in world.sent)
+    assert any("Notabschaltung: Glattstellung" in t for t in world.sent)
     assert engine.reconcile() == []
+
+
+def test_end_to_end_restart_mid_trade_gives_the_same_trades_as_an_uninterrupted_run(new_database):
+    """Ende zu Ende ueber die Dauerschleife gegen die Paper-Boerse: Absturz, waehrend eine Position mit Stop an der Boerse
+    offen ist, Neustart als neuer Prozess (neue Verbindung, neue Engine, Aufwaermen, Abgleich). Danach dieselben
+    Ausfuehrungen wie ohne Absturz, kein Abgleichfehler, keine doppelte Order."""
+
+    def go(crash_at):
+        new_database()
+        conn, world, engine, runner = build()
+        runner.start()
+        crashed = False
+        for i in range(300):
+            world.now += HOUR
+            runner.tick()
+            if not crashed and i >= crash_at and runner.engine._positions():
+                stops = [o for o in runner.engine.venue.open_orders(runner.engine._positions()[0]["market"])
+                         if o.order_type == "stopLoss"]
+                assert stops                                           # mitten im Trade: Stop liegt an der Boerse
+                conn.close()                                           # Absturz
+                conn = db.connect()
+                engine, notifier = engine_for(conn, world, **LOOSE)
+                runner = LiveRunner(engine, world, world, CandleStore(conn, full_access="trading"), notifier,
+                                    clock=world.clock, sleep=lambda s: None)
+                runner.start()
+                assert engine.reconcile() == []
+                crashed = True
+        assert runner.engine.reconcile() == [] and not runner.engine.halted
+        dup = conn.execute("SELECT COUNT(*) FROM (SELECT client_order_id FROM osm_orders GROUP BY 1 HAVING COUNT(*) > 1) d"
+                           ).fetchone()[0]
+        assert dup == 0
+        trades = [tuple(r) for r in conn.execute("SELECT ts, market, side, qty, price FROM trades ORDER BY id")]
+        journal = [tuple(r) for r in conn.execute("SELECT market, entry_ts, exit_ts, pnl FROM journal ORDER BY id")]
+        return crashed, trades, journal
+
+    _, plain_trades, plain_journal = go(10**9)
+    crashed, trades, journal = go(40)
+    assert crashed and len(plain_journal) > 3
+    assert trades == plain_trades and journal == plain_journal
