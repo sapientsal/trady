@@ -63,7 +63,7 @@ class World:
 LOOSE = {"max_open_risk": "0.5", "max_committed": "0.9", "max_committed_swing": "0.9"}
 
 
-def engine_for(conn, world, *, fund=True, **risk_changes):
+def engine_for(conn, world, *, strategies=None, capital="1000", **risk_changes):
     """Handelsprozess auf dem Order-Weg V1.1 (wie build_paper), mit der Uhr der nachgebauten Welt."""
     risk_config.seed(conn, load_config())
     for name, value in risk_changes.items():
@@ -71,16 +71,18 @@ def engine_for(conn, world, *, fund=True, **risk_changes):
     rcfg = risk_config.current(conn)
     ms = lambda: int(world.clock() * 1000)
     venue = PaperVenue(conn, COSTS, mode="paper", clock=ms)
-    if fund and venue.balances() == {}:
-        venue.deposit("EUR", D(1000))
+    if venue.balances() == {}:
+        venue.deposit("EUR", D(capital))
+    strategies = strategies or [(SmaTrend(MARKETS, fast=5, slow=20), D(capital))]
     notifier = Notifier(conn, transport=world.telegram, chat_id=7)
     osm = OrderStateManager(conn, venue, mode="paper", operator_id=1, clock=ms,
                             alert=lambda t: notifier.send("fehler", t))
-    pcfg = PortfolioConfig(("sma_trend",), D("1"), D("1"), D("100"), {"swing": D("1"), "daytrading": D("1")})
+    pcfg = PortfolioConfig(tuple(s.name for s, _ in strategies), D("1"), D("1"), D("100"), {"swing": D("1"), "daytrading": D("1")})
     pm = PortfolioManager(conn, rcfg, pcfg, mode="paper", min_notional=lambda m: venue.market_info(m).min_notional)
     engine = TradingEngine(conn, osm, pm, RiskState(conn, rcfg), costs=COSTS, quote="EUR", notify=notifier,
                            clock=world.clock, sleep=lambda s: None)
-    engine.add_strategy(SmaTrend(MARKETS, fast=5, slow=20), timeframe="1h", capital=D(1000))
+    for strategy, share in strategies:
+        engine.add_strategy(strategy, timeframe="1h", capital=D(share))
     return engine, notifier
 
 

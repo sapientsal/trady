@@ -118,8 +118,6 @@ def test_p1_f05_restart_during_a_no_trade_pause_gives_strategies_the_same_candle
     from trady.core.notify import Notifier
     from trady.core.strategies.sma_trend import SmaTrend
     from trady.trading.engine import TradingEngine
-    from trady.trading.exchange.paper import PaperExecutor
-    from trady.trading.risk.manager import RiskManager
     from trady.trading.runner import LiveRunner
 
     seen: list[tuple[int, str]] = []
@@ -145,10 +143,7 @@ def test_p1_f05_restart_during_a_no_trade_pause_gives_strategies_the_same_candle
 
     seen.clear()                                       # Neustart: neue Verbindung, neue Engine, Aufwaermen
     conn = db.connect()
-    notifier = Notifier(conn, transport=world.telegram, chat_id=7)
-    engine = TradingEngine(conn, PaperExecutor(conn, R.COSTS), RiskManager(conn, clock=world.clock), notify=notifier,
-                           clock=world.clock)
-    engine.add_strategy(SmaTrend(R.MARKETS, fast=5, slow=20), timeframe="1h", capital=1000.0)
+    engine, notifier = R.engine_for(conn, world, **R.LOOSE)
     runner = LiveRunner(engine, world, world, CandleStore(conn, full_access="trading"), notifier, clock=world.clock,
                         sleep=lambda s: None)
     runner.start()

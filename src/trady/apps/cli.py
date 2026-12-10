@@ -571,10 +571,13 @@ def cmd_paper(args, cfg: Config) -> int:
     if args.ticks is None:
         runner.run_forever(interval)
         return 0
-    runner.start()
-    for _ in range(args.ticks):
-        runner.tick()
-    print(status_text(engine))
+    try:
+        runner.start()
+        for _ in range(args.ticks):
+            runner.tick()
+        print(status_text(engine))
+    finally:
+        conn.close()                    # gibt die Sperre gegen einen zweiten Handelsprozess frei
     return 0
 
 

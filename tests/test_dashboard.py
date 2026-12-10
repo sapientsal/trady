@@ -10,7 +10,8 @@ from trady.apps.dashboard import auth
 from trady.apps.dashboard.app import COOKIE, Dashboard
 from trady.core import heartbeat
 from trady.trading.risk.limits import seed_limits
-from trady.trading.risk.manager import RiskManager
+from trady.trading.osm import StopFlags
+from trady.trading.risk import config as risk_config
 
 NOW = T0 + 1000 * 3_600_000
 PASSWORD = "ein-langes-passwort"
@@ -21,6 +22,7 @@ def app():
     conn = db.connect()
     auth.create_user(conn, "sal", PASSWORD, now=NOW)
     seed_limits(conn, load_config())
+    risk_config.seed(conn, load_config())                  # wie build_paper beim ersten Start
     clock = {"t": NOW / 1000}
     dash = Dashboard(db.connect, load_config(), clock=lambda: clock["t"])
     dash.conn, dash.clock = conn, clock
@@ -55,7 +57,7 @@ HEALTH_TOKEN = "h" * 40
 def test_every_endpoint_needs_authentication(app):
     assert app.handle("GET", "/", {})[0] == 303 and app.handle("GET", "/", {})[1]["Location"] == "/login"
     assert app.handle("POST", "/kill", {}, b"confirm=ja")[0] == 303
-    assert not RiskManager(app.conn).killed
+    assert StopFlags(app.conn).level() == "none"
     # /health gibt es ohne eingerichtetes Token gar nicht, und mit Token nur fuer den, der es kennt
     assert app.handle("GET", "/health", {})[0] == 401
     assert app.handle("GET", "/health", {"Authorization": f"Bearer {HEALTH_TOKEN}"})[0] == 401
@@ -107,7 +109,7 @@ def test_login_sets_a_hardened_cookie_and_shows_the_dashboard(app):
     status, headers, body = app.handle("GET", "/", {"Cookie": f"{COOKIE}={token}"})
     html = body.decode()
     assert status == 200 and "Übersicht" in html and "Risiko" in html and "Agenten (Schattenmodus" in html
-    assert "Kein Lebenszeichen vom Bot" in html and "Stopp bei 30% Gesamtverlust" in html
+    assert "Kein Lebenszeichen vom Bot" in html and "Drawdown Pause 10%" in html
     assert "default-src 'none'" in headers["Content-Security-Policy"] and headers["X-Frame-Options"] == "DENY"
     # Sitzung laeuft ab
     app.clock["t"] += 13 * 3600
@@ -131,7 +133,7 @@ def test_dashboard_is_read_only(app):
     token = csrf_of(app, headers)
     for path in ("/kill", "/resume", "/risk", "/orders", "/settings", "/"):
         assert app.handle("POST", path, headers, f"csrf={token}&confirm=ja".encode())[0] in (404, 405)
-    assert not RiskManager(app.conn).killed
+    assert StopFlags(app.conn).level() == "none"
     html = app.handle("GET", "/", headers)[2].decode()
     assert html.count("<form") == 1 and 'action="/logout"' in html           # einziges Formular: Abmelden
 

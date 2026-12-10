@@ -3,17 +3,15 @@ import json
 import pytest
 
 from tests.conftest import T0
-from tests.test_runner import COSTS, MARKETS, World
+from tests.test_runner import COSTS, MARKETS, World, engine_for
 from trady.core import db
 from trady.core.config import load_config
 from trady.intelligence.store import CandleStore
-from trady.trading.exchange.paper import PaperExecutor
 from trady.trading.performance import twr
 from trady.trading.report import LearningLoop, weekly_report
 from trady.trading.evaluation import agent_scores, phase_factor, phase_stats
 from trady.core.notify import Notifier
 from trady.trading.risk.limits import load_limits, seed_limits
-from trady.trading.risk.manager import RiskManager
 from trady.core.strategies.breakout import Breakout
 from trady.core.strategies.buy_and_hold import BuyAndHold
 from trady.core.strategies.sma_trend import SmaTrend
@@ -27,14 +25,12 @@ def build(names=("a", "b", "c")):
     conn = db.connect()
     seed_limits(conn, load_config())
     world = World(NOW)
-    executor = PaperExecutor(conn, COSTS)
-    executor.deposit("EUR", 900.0)
-    notifier = Notifier(conn, transport=world.telegram, chat_id=7)
-    engine = TradingEngine(conn, executor, RiskManager(conn, clock=world.clock), notify=notifier, clock=world.clock)
+    strategies = []
     for i, name in enumerate(names):
         strat = SmaTrend(MARKETS, fast=5 + i, slow=20 + i)
         strat.name = name
-        engine.add_strategy(strat, timeframe="1h", capital=300.0, pot="swing")
+        strategies.append((strat, 300))
+    engine, notifier = engine_for(conn, world, strategies=strategies, capital=str(300 * len(names)))
     return conn, world, engine, notifier
 
 

@@ -114,15 +114,18 @@ def test_paper_loop_status_kill_and_resume(env, capsys):
     # zweiter Start bucht das virtuelle Startkapital nicht noch einmal ein
     assert cli.main(["--synthetic", "status"]) == 0
     assert "Kapital 1000.00" in capsys.readouterr().out
-    assert conn.execute("SELECT amount FROM paper_balances WHERE asset = 'EUR'").fetchone()[0] == pytest.approx(1000.0)
+    from trady.core.config import load_config
+    from trady.trading.setup import build_paper
+    engine, _ = build_paper(conn, load_config(), agents=False, read_only=True)
+    assert engine.reconcile() == []                                    # Paper-Boerse und Buch stimmen: nichts doppelt
 
     assert cli.main(["--synthetic", "kill", "--reason", "Test"]) == 0
     assert cli.main(["--synthetic", "status"]) == 0
-    assert "NOTABSCHALTUNG aktiv: Test" in capsys.readouterr().out
+    assert "ANGEHALTEN: flatten: Test" in capsys.readouterr().out
     assert cli.main(["--synthetic", "resume", "--actor", "bot"]) == 2       # nur Menschen duerfen freigeben
     assert cli.main(["--synthetic", "resume", "--actor", "admin"]) == 0
     assert cli.main(["--synthetic", "status"]) == 0
-    assert "NOTABSCHALTUNG" not in capsys.readouterr().out
+    assert "ANGEHALTEN" not in capsys.readouterr().out
 
 
 def test_risk_limits_only_change_with_a_human_actor(env, capsys):

@@ -150,9 +150,18 @@ def test_paper_on_a_thin_market_matches_the_backtest_on_filled_candles():
     for m in MARKETS:
         raw = [c for c in world.source.fetch_candles(m, "1h", T0, 10_000) if c.ts <= world.now and not (m == "ETH/EUR" and c.ts in gone)]
         data[m], _ = fill_small_gaps(raw, "1h", 8)
-    backtest = run_backtest(SmaTrend(MARKETS, fast=5, slow=20), Dataset("s", "1h", data, "dev"), COSTS, eval_start=start)
-    paper = conn.execute("SELECT equity FROM equity_snapshots ORDER BY ts DESC LIMIT 1").fetchone()[0]
-    assert paper == pytest.approx(backtest.equity[-2][1], rel=D("1e-5"))
+    strategy = SmaTrend(MARKETS, fast=5, slow=20)
+    backtest = run_backtest(strategy, Dataset("s", "1h", data, "dev"), COSTS, eval_start=start,
+                            protective_stop=strategy.stop_distance())
+    # Groesse nach Risiko (Phase 3): verglichen werden die abgeschlossenen Trades
+    paper = conn.execute("SELECT * FROM journal ORDER BY exit_ts, market").fetchall()
+    closed = sorted(backtest.trades, key=lambda t: (t.exit_ts, t.market))
+    # der Bot fuehrt zur Eroeffnung aus, nach einer verspaeteten Kerze eine Minute spaeter: verglichen wird die Stunde
+    hour = lambda ts: ts // HOUR * HOUR
+    assert [(e["market"], hour(e["entry_ts"]), hour(e["exit_ts"])) for e in paper] == \
+           [(t.market, t.entry_ts, t.exit_ts) for t in closed]
+    for e, t in zip(paper, closed):
+        assert e["pnl_pct"] == pytest.approx(t.pnl_pct, abs=D("1e-4"))
     devs = compare_paper_to_backtest(engine, CandleStore(conn, full_access="trading"), "synthetic",
                                      {"sma_trend": lambda: SmaTrend(MARKETS, fast=5, slow=20)}, COSTS)
     assert len(devs) == 1 and not devs[0].flagged and abs(devs[0].gap) < 1e-4
