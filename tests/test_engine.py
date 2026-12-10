@@ -268,10 +268,11 @@ def test_protective_stop_sells_at_stop_and_blocks_nothing_else():
     data = Dataset("test", "1d", {M: candles}, "dev")
     res = run_backtest(Scripted([M], {0: [Signal(M, 1.0)]}), data, costs, protective_stop=0.10)
     buy, stop = res.fills
-    entry = 1000 / buy.qty                         # Einstand je Stueck inklusive Gebuehr
+    entry = buy.price * D("1.001")                 # Einstand je Stueck inklusive Gebuehr
     assert stop.order_type is OrderType.STOP and float(stop.price) == pytest.approx(float(entry) * 0.9)
     assert res.stops == 1 and not res.open_positions and res.trades[0].exit_reason == "Stop-Loss an der Boerse"
-    assert res.final_equity == buy.qty * stop.price * D("0.999")
+    # Groesse nach Risiko (Engine-Version 2): nur ein Teil des Kapitals ist investiert, der Rest bleibt Kasse
+    assert res.final_equity == 1000 - buy.qty * buy.price - buy.fee + stop.qty * stop.price - stop.fee
 
     without = run_backtest(Scripted([M], {0: [Signal(M, 1.0)]}), data, costs)
     assert without.open_positions and without.final_equity < res.final_equity

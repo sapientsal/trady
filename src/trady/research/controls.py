@@ -27,7 +27,7 @@ from trady.core.strategies.base import Strategy, all_strategies
 from trady.core.strategies.buy_and_hold import BuyAndHold
 from trady.intelligence.dataset import Dataset
 from trady.intelligence.sources import SyntheticSource
-from trady.research.engine import run_backtest
+from trady.research.engine import default_sizing, run_backtest
 from trady.research.lookahead import LookaheadDetected, check_no_lookahead
 
 DAY = 86_400_000
@@ -270,12 +270,23 @@ def control_hand_calculation(costs: CostModel, capital: int = 1000) -> Check:
                        initial_capital=capital)
     compare("Limit nicht erreicht", res.final_equity, c0, len(res.fills), 0)
 
-    # c) Stop: Kauf wie a), Stop 5 % unter dem Einstand (mit Gebuehr). Kerze 8 faellt auf 90: Verkauf zum Stop
+    # c) Stop: Kauf wie a), aber mit Stop: Groesse nach Risiko (Engine-Version 2), hier unabhaengig von Hand
+    #    gerechnet aus den Startwerten der Konfiguration. Signal zum Schluss 101, Stop 5 % darunter, Kosten je Stueck
+    #    Kauf und Verkauf. Stop 5 % unter dem Einstand (mit Gebuehr). Kerze 8 faellt auf 90: Verkauf zum Stop
+    sz = default_sizing()
+    close, k = Decimal(101), 2 * (f + a)
+    per_unit = close - close * Decimal("0.95") + close * k
+    risk_qty = min(sz.risk.risk_per_trade_swing, sz.risk.max_open_risk) * c0 / per_unit
+    value_qty = min(sz.caps.max_per_coin, sz.caps.max_per_strategy, sz.risk.max_committed_swing,
+                    sz.risk.max_committed) * c0 / close
+    stop_qty = min(risk_qty, value_qty).quantize(Decimal(1).scaleb(-sz.market_info(MARKET).qty_decimals),
+                                                rounding="ROUND_DOWN")
+    bought = stop_qty * Decimal(101) * (ONE + a) * (ONE + f)
     res = run_backtest(Scripted([MARKET], {ts[1]: Signal(MARKET, 1, "rein")}), data, costs, initial_capital=capital,
                        protective_stop="0.05")
     stop = Decimal(101) * (ONE + a) * (ONE + f) * Decimal("0.95")
     if Decimal(97) > stop and Decimal(90) <= stop < Decimal(109):      # sonst passen die Kosten nicht zu diesen Kerzen
-        compare("Stop", res.final_equity, qty * stop * (ONE - a) * (ONE - f), len(res.fills), 2)
+        compare("Stop", res.final_equity, c0 - bought + stop_qty * stop * (ONE - a) * (ONE - f), len(res.fills), 2)
         if res.stops != 1:
             notes.append(f"Stop: {res.stops} Ausloesungen statt 1")
     else:
@@ -286,7 +297,8 @@ def control_hand_calculation(costs: CostModel, capital: int = 1000) -> Check:
     res = run_backtest(Scripted([MARKET], {ts[1]: Signal(MARKET, 1, "rein")}), Dataset("synthetic", "1d", {MARKET: gap}, "dev"),
                        costs, initial_capital=capital, protective_stop="0.05")
     if Decimal(97) > stop > Decimal(90):
-        compare("Stop mit Kursluecke", res.final_equity, qty * Decimal(90) * (ONE - a) * (ONE - f), len(res.fills), 2)
+        compare("Stop mit Kursluecke", res.final_equity, c0 - bought + stop_qty * Decimal(90) * (ONE - a) * (ONE - f),
+                len(res.fills), 2)
     else:
         notes.append("Stop mit Kursluecke: nicht pruefbar, die Kosten passen nicht zu den Kontrollkerzen")
 

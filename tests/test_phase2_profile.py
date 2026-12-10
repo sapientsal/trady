@@ -79,7 +79,7 @@ def test_evaluation_applies_the_stop_from_the_profile_and_the_benchmark_has_none
     with_stop = run_backtest(make(), d, COSTS, eval_start=start, protective_stop="0.15")
     without = run_backtest(make(), d, COSTS, eval_start=start)
     assert ev.result.final_equity == with_stop.final_equity
-    tight = evaluate_strategy(None, make, d, COSTS, protective_stop="0.01")
+    tight = evaluate_strategy(None, make, d, COSTS, protective_stop="0.05")         # enger Stop, Kostenregel noch erfuellt
     assert tight.result.stops > 0 and tight.result.final_equity != ev.result.final_equity
     assert evaluate_strategy(None, make, d, COSTS, protective_stop=None).result.final_equity == without.final_equity
     bh = evaluate_strategy(None, lambda: get_strategy("buy_and_hold")(["BTC/EUR"]), d, COSTS)
@@ -90,11 +90,11 @@ def test_stop_is_stored_and_rerun_reproduces_it(conn, monkeypatch):
     monkeypatch.setattr(runs, "_git", lambda: ("a" * 40, False))
     d = data()
     make = lambda: get_strategy("sma_trend")(["BTC/EUR"], fast=10, slow=40)       # noqa: E731
-    ev = evaluate_strategy(conn, make, d, COSTS, ctx=CTX, protective_stop="0.03")
+    ev = evaluate_strategy(conn, make, d, COSTS, ctx=CTX, protective_stop="0.05")
     assert ev.result.stops > 0
     import json
     spec = json.loads(conn.execute("SELECT spec_json FROM backtest_runs WHERE id = ?", (ev.run_id,)).fetchone()[0])
-    assert spec["engine"]["protective_stop"] == "0.03"
+    assert spec["engine"]["protective_stop"] == "0.05"
     assert rerun(conn, ev.run_id, ctx=CTX).matches
     wf = walk_forward(conn, get_strategy("sma_trend"), ["BTC/EUR"], d, COSTS, grid=[{"fast": 10, "slow": 40}],
                       train_bars=200, test_bars=100, ctx=CTX, gap_bars=7)
