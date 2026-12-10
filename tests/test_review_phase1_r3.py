@@ -325,11 +325,16 @@ def test_c1_exam_with_missing_or_gapped_rate_keeps_the_attempt_and_then_works_ex
     h_start, h_end = guard.boundary()
     btc = ingest.load("bitvavo", "BTC/USDC", "1d", h_start - 40 * DAY, h_end)
     fx = FxSeries(ingest.load("bitvavo", "USDC/EUR", "1d", None, h_end), "1d", fee=FEE)
-    own = {fee: run_backtest(cls(["BTC/USDC"], fast=10, slow=40), Dataset("bitvavo", "1d", {"BTC/USDC": btc}, "holdout"),
-                             COSTS, fx=f, eval_start=h_start)
-           for fee, f in (("fee", fx), ("free", fx.without_fee()))}
-    assert ev.result.final_equity == own["fee"].final_equity
-    assert abs(own["fee"].final_equity / own["free"].final_equity - KEEP ** 2) < D("1e-20")
+    stop = cls(["BTC/USDC"], fast=10, slow=40).stop_distance()
+    own = run_backtest(cls(["BTC/USDC"], fast=10, slow=40), Dataset("bitvavo", "1d", {"BTC/USDC": btc}, "holdout"),
+                       COSTS, fx=fx, eval_start=h_start, protective_stop=stop)
+    assert ev.result.final_equity == own.final_equity
+    # Tauschgebuehr genau einmal je Richtung: nach Zielgewicht gerechnet, denn die Abrundung der Groesse nach Risiko
+    # auf die Stellen der Boerse ist absichtlich nicht proportional
+    weight = {fee: run_backtest(cls(["BTC/USDC"], fast=10, slow=40), Dataset("bitvavo", "1d", {"BTC/USDC": btc}, "holdout"),
+                                COSTS, fx=f, eval_start=h_start)
+              for fee, f in (("fee", fx), ("free", fx.without_fee()))}
+    assert abs(weight["fee"].final_equity / weight["free"].final_equity - KEEP ** 2) < D("1e-20")
 
     # Wiederholung mit Euro-Kurs: identisch, jede protokolliert, Zaehler bleibt
     for _ in range(2):
