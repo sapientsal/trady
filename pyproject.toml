@@ -31,3 +31,8 @@ where = ["src"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
+
+[tool.uv]
+# orjson (von ccxt, optional): bekannte Schwachstellen ohne reparierte Version (PYSEC-2026-4403 bis 4406).
+# ccxt nimmt ohne orjson das json der Standardbibliothek. Wieder aufnehmen erst mit reparierter Version.
+override-dependencies = ["orjson; sys_platform == 'never'"]

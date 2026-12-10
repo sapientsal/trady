@@ -570,3 +570,14 @@ alte Weg (PaperExecutor, alter RiskManager, Tabelle `orders`) wird vom Handelspr
   am ganzen Konto, nicht an einer Strategie; ihre Eingriffe zählt der Abgleich als Ablehnungen.
 - `core/sizing.py` gehört seitdem zu den durch Prüfsumme geschützten Modulen.
 
+
+## 238. orjson aus den Abhängigkeiten genommen (10.12.2026)
+
+- Das Abhängigkeits-Audit meldet für orjson 3.13.0 vier neue Schwachstellen (PYSEC-2026-4403 bis -4406:
+  Speicherfehler beim Schreiben, Lesen freigegebenen Speichers, verwechselte Schlüssel bei Hash-Gleichheit). Eine
+  reparierte Version gibt es noch nicht (3.13.0 ist die neueste).
+- orjson kam nur über ccxt. ccxt nutzt es, wenn es installiert ist, sonst das `json` der Standardbibliothek. Gerade
+  dort liest ccxt Antworten der Börse, also fremde Daten: Weglassen ist sicherer als Behalten.
+- Umsetzung: `[tool.uv] override-dependencies = ["orjson; sys_platform == 'never'"]` in `pyproject.toml`; Lock-Dateien
+  neu erzeugt. orjson steht nur noch mit einer nie zutreffenden Bedingung im Export, das Image installiert es nicht.
+- Wieder aufnehmen, sobald eine reparierte Version erscheint (das Audit im Test zeigt neue Meldungen).
