@@ -94,8 +94,10 @@ def test_a2_fee_factor_is_exactly_once_per_direction_in_all_variants_and_in_the_
 
         W.compute_metrics, keep = spy, original
         try:
+            # Zielgewicht statt Groesse nach Risiko (ohne Stop): geprueft wird nur die Tauschgebuehr. Die Abrundung auf
+            # die Stellen der Boerse ist absichtlich nicht proportional und gehoert nicht in diesen Vergleich.
             wf = walk_forward(None, get_strategy(strategy), ["BTC/USDC"], data, COSTS, grid=grid, train_bars=100,
-                              test_bars=30, fx=FxSeries(rate, "1d", fee=fee))
+                              test_bars=30, fx=FxSeries(rate, "1d", fee=fee), protective_stop=None)
         finally:
             W.compute_metrics = keep
         # die letzten sechs Aufrufe: Haupt, nur Market, doppelte Kosten, doppelter Spread, Messlatte BTC, Mischung
