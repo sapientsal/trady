@@ -18,6 +18,7 @@ import pytest
 
 from tests.conftest import DAY, T0, T1, make_candles
 from tests.test_trading import COSTS, M, MARKETS, Scripted, build, count, run, setup
+import tests.test_trading as T
 from trady.core import db
 from trady.core.config import Config, ConfigError, load_config
 from trady.core.costs import market_fill_price
@@ -97,17 +98,16 @@ def test_kill_switch_sells_even_after_a_connection_error():
 def test_backtest_survives_stop_on_entry_candle_and_matches_paper():
     candles = [bar(0, 100, 101, 99, 100), bar(1, 100, 101, 80, 90), bar(2, 90, 91, 89, 90), bar(3, 90, 91, 89, 90)]
     script = {0: [Signal(M, 1.0)]}
-    backtest = run_backtest(Scripted([M], script), Dataset("s", "1d", {M: candles}, "dev"), COSTS, protective_stop="0.08")
-    assert backtest.stops == 1 and len(backtest.trades) == 1
-    trade = backtest.trades[0]
-    assert trade.entry_ts == trade.exit_ts == candles[1].ts and trade.pnl < 0
     conn, engine = setup()
     engine.add_strategy(Scripted([M], script, stop=0.08), timeframe="1d", capital=CAP)
     run(engine, {M: candles})
+    backtest = run_backtest(Scripted([M], script), Dataset("s", "1d", {M: candles}, "dev"), COSTS, protective_stop="0.08",
+                            sizing=T.sizing_of(engine))
+    assert backtest.stops == 1 and len(backtest.trades) == 1
+    trade = backtest.trades[0]
+    assert trade.entry_ts == trade.exit_ts == candles[1].ts and trade.pnl < 0
     paper = conn.execute("SELECT * FROM journal").fetchall()
-    assert len(paper) == 1 and paper[0]["entry_ts"] == trade.entry_ts and paper[0]["exit_ts"] == trade.exit_ts
-    assert paper[0]["exit_price"] == pytest.approx(trade.exit_price, rel=D("1e-9"))    # derselbe Stop-Preis
-    assert paper[0]["pnl_pct"] == pytest.approx(trade.pnl_pct, abs=D("1e-6"))
+    assert T.assert_same_trades(paper, backtest) == 0                   # derselbe Stop-Preis, dieselbe Menge
     assert states(conn, "stop") == [("stop", "filled")]
 
 

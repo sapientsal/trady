@@ -99,7 +99,8 @@ def build_paper(conn: Connection, cfg: Config, *, source: Any = None, prices: An
                             account_id=account_id, alert=alert, clock=ms,
                             max_orders_per_minute=int(cfg.require("orders.max_per_minute")))
     portfolio = PortfolioManager(conn, rcfg, PortfolioConfig.from_config(cfg), mode=mode, account_id=account_id,
-                                 min_notional=lambda market: venue.market_info(market).min_notional)
+                                 min_notional=lambda market: venue.market_info(market).min_notional,
+                                 qty_decimals=lambda market: venue.market_info(market).qty_decimals)
     engine = TradingEngine(conn, osm, portfolio, RiskState(conn, rcfg, account_id), costs=costs, quote=quote,
                            exchange="paper", account_id=account_id, notify=notifier, clock=clock, sleep=sleep,
                            read_only=read_only,

@@ -11,19 +11,70 @@ Grundregeln (Bauplan 5):
   gehandelt hat. Nicht ausgefuehrte Orders werden als verpasst gezaehlt.
 * Abgerechnet wird in Euro. Cash in einer anderen Quote-Waehrung traegt
   Waehrungsrisiko.
+* Engine-Version 2 (BAUPLAN-AENDERUNGEN, 10.12.2026, Punkt a): Strategien mit Stop werden nach Risiko
+  bemessen, mit derselben Funktion wie im Order-Weg (``core.sizing.size_entry``): Risiko je Trade, offenes
+  Gesamtrisiko, gebundenes Kapital, Hoechstanteile je Coin und je Strategie, Abrundung auf die Nachkommastellen
+  der Boerse, Mindestwert. Wie im Order-Weg zaehlt nur der Wechsel des Ziels von 0 auf ueber 0 (Einstieg) und
+  zurueck auf 0 (Ausstieg); eine Gewichtsaenderung bei offener Position handelt nicht.
+  Nur ohne Stop (Messlatte Kaufen und Halten, Kontrollen) gilt weiter das Zielgewicht: solche Strategien
+  handeln nie im Order-Weg.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 from decimal import Decimal
-from typing import Any, Protocol
+from functools import lru_cache
+from typing import Any, Callable, Protocol
 
 from trady.core.costs import ConstantFx, CostModel, limit_is_filled, market_fill_price, stop_fill_price
 from trady.intelligence.dataset import Dataset
 from trady.core.models import Candle, Fill, OrderType, Side, Signal, timeframe_ms
 from trady.core.money import DUST, ONE, ZERO, dec
+from trady.core.sizing import Exposure, entry_cost_rate, sell_cost_rate, size_entry
 from trady.core.strategies.base import Strategy, TargetTracker
+from trady.trading.exchange.base import MarketInfo
+from trady.trading.risk.config import RiskConfig
+from trady.trading.risk.rules import PositionCaps, capital_of, size_limits
+
+#: Stand des Rechenkerns. Wer die Rechnung aendert (Groesse, Ausfuehrung, Kosten), zaehlt hoch. Gespeicherte Laeufe
+#: tragen ihre Version; ein Lauf einer anderen Version wird nicht mit diesem Code wiederholt.
+ENGINE_VERSION = 2
+
+
+@dataclass(frozen=True)
+class Sizing:
+    """Was die Groesse nach Risiko braucht, genau wie im Order-Weg: Risikokonfiguration, Hoechstanteile des
+    Portfolio Managers und die Angaben der Boerse je Markt (Nachkommastellen, Mindestwert)."""
+
+    risk: RiskConfig
+    caps: PositionCaps
+    market_info: Callable[[str], MarketInfo] = MarketInfo     # wie die Paper-Boerse ohne eigene Angaben
+
+    def spec(self, markets: list[str]) -> dict[str, Any]:
+        info = {m: self.market_info(m) for m in markets}
+        return {"mode": "risk",
+                "risk": {f: format(getattr(self.risk, f), "f") if not isinstance(getattr(self.risk, f), tuple)
+                         else list(getattr(self.risk, f)) for f in self.risk.__dataclass_fields__},
+                "caps": {"max_per_coin": format(self.caps.max_per_coin, "f"),
+                         "max_per_strategy": format(self.caps.max_per_strategy, "f"),
+                         "strategy_amount": None if self.caps.strategy_amount is None
+                         else format(self.caps.strategy_amount, "f")},
+                "market_info": {m: {"qty_decimals": i.qty_decimals, "min_notional": format(i.min_notional, "f")}
+                                for m, i in info.items()}}
+
+    @classmethod
+    def from_config(cls, cfg: Any) -> "Sizing":
+        from trady.trading.portfolio import PortfolioConfig
+        p = PortfolioConfig.from_config(cfg)
+        return cls(RiskConfig.from_config(cfg), PositionCaps(p.max_per_coin, p.max_per_strategy))
+
+
+@lru_cache(maxsize=1)
+def default_sizing() -> Sizing:
+    """Startwerte aus der Konfiguration des Repositorys, dieselben, mit denen ein neues Konto angelegt wird."""
+    from trady.core.config import load_config
+    return Sizing.from_config(load_config())
 
 
 class LookaheadError(AssertionError):
@@ -62,6 +113,7 @@ class _Order:
     notional: Decimal = ZERO     # Kauf: Betrag in Quote-Waehrung
     limit_price: Decimal | None = None
     ttl: int = 1
+    stop: Decimal = ZERO         # Kauf nach Risiko: Stop, mit dem die Groesse gerechnet wurde
 
 
 @dataclass
@@ -99,6 +151,10 @@ class BacktestResult:
     cancelled: int = 0
     stops: int = 0                           # ausgeloeste Stop-Loss-Orders
     rejected: int = 0
+    refusals: list[tuple[int, str, str]] = field(default_factory=list)   # (Signalzeit, Markt, Grund) bei Groesse 0
+    sizing: str = "weight"                   # risk: Groesse nach Risiko wie im Order-Weg; weight: Zielgewicht
+    sizing_spec: dict[str, Any] = field(default_factory=dict)   # womit die Groesse gerechnet wurde (fuer den Lauf-Eintrag)
+    engine_version: int = ENGINE_VERSION
     open_positions: dict[str, Decimal] = field(default_factory=dict)
     order_mode: str = "as_signaled"
 
@@ -132,6 +188,7 @@ def run_backtest(
     min_rebalance: Decimal | str = "0.02",
     protective_stop: Decimal | str | None = None,
     liquidate_at_end: bool = False,
+    sizing: Sizing | None = None,
 ) -> BacktestResult:
     """Spielt eine Strategie auf dem Datensatz durch.
 
@@ -140,7 +197,8 @@ def run_backtest(
     ``order_mode='market_only'``: Worst Case, jede Order als Market-Order
     (Taker-Gebuehr plus Spread).
     ``protective_stop``: Stop-Loss an der Boerse, als Anteil unter dem
-    Einstiegspreis (z. B. 0.15). Entspricht Betriebssicherung 1 im Live-Betrieb.
+    Einstiegspreis (z. B. 0.15). Entspricht Betriebssicherung 1 im Live-Betrieb. Mit Stop wird die Groesse
+    nach Risiko gerechnet (``sizing``, ohne Angabe die Startwerte der Konfiguration), ohne Stop nach Zielgewicht.
     ``liquidate_at_end``: offene Positionen werden am Ende zum letzten Schlusskurs als Market-Order
     verkauft (Taker-Gebuehr, Spread, Slippage). Noetig, wenn mehrere Abschnitte aneinandergehaengt
     werden: sonst waere der Ausstieg am Abschnittsende kostenlos und der Trade fehlte in der Statistik.
@@ -154,7 +212,12 @@ def run_backtest(
     keep = ONE - fx.fee        # Anteil, der nach der Tauschgebuehr Euro <-> Quote-Waehrung bleibt (je Richtung)
     initial_capital, min_rebalance = dec(initial_capital), dec(min_rebalance)
     protective_stop = None if protective_stop is None else dec(protective_stop)
+    if protective_stop is not None and sizing is None:
+        sizing = default_sizing()
+    if protective_stop is None:
+        sizing = None
     step = timeframe_ms(dataset.timeframe)
+    sell_rate, entry_rate = sell_cost_rate(costs), entry_cost_rate(costs)
 
     by_ts: dict[int, dict[str, Candle]] = {}
     for market in strategy.markets:
@@ -169,6 +232,8 @@ def run_backtest(
         strategy=strategy.name, params=dict(strategy.params), variant_key=strategy.variant_key,
         markets=list(strategy.markets), timeframe=dataset.timeframe, initial_capital=initial_capital,
         start=eval_start, end=timeline[-1] + step, order_mode=order_mode,
+        sizing="risk" if sizing is not None else "weight",
+        sizing_spec=sizing.spec(strategy.markets) if sizing is not None else {"mode": "weight"},
     )
 
     cash: Decimal | None = None        # Quote-Waehrung, wird beim ersten gemessenen Balken gesetzt
@@ -198,7 +263,19 @@ def run_backtest(
         else:   # Stop an der Boerse, Preis steht schon fest
             price, fee_rate = order.limit_price, costs.taker_fee
 
-        if buy:
+        if buy and order.qty > 0:                       # Groesse nach Risiko: feste Stueckzahl wie im Order-Weg
+            amount = order.qty
+            if amount * price * (ONE + fee_rate) > cash:
+                res.rejected += 1                       # Boerse lehnt ab: nicht genug Guthaben
+                res.refusals.append((order.signal_ts, order.market, "nicht genug Guthaben"))
+                return True
+            fee = amount * price * fee_rate
+            cash -= amount * price + fee
+            qty[order.market] += amount
+            lot = lots.setdefault(order.market, _Lot(ts, order.reason))
+            lot.qty_bought += amount
+            lot.cost += amount * price + fee
+        elif buy:
             spend = min(order.notional, cash)
             amount = spend / (price * (ONE + fee_rate))
             if amount * price <= DUST:
@@ -302,15 +379,18 @@ def run_backtest(
             if sig.market not in qty:
                 raise ValueError(f"Signal fuer unbekannten Markt {sig.market!r}")
             res.signals.append((ts, sig))
+            close = last_close.get(sig.market)
+            use_limit = sig.order_type is OrderType.LIMIT and order_mode == "as_signaled"
+            if sizing is not None and sig.target_weight != ZERO:
+                # wie im Order-Weg: investiert oder Einstieg unterwegs -> kein neuer Trade, nichts storniert
+                if qty[sig.market] > 0 or any(o.market == sig.market and o.side is Side.BUY for o in pending):
+                    continue
             before = len(pending)
             pending = [o for o in pending if o.market != sig.market]
             res.cancelled += before - len(pending)
-
-            close = last_close.get(sig.market)
             if close is None:
                 res.rejected += 1
                 continue
-            use_limit = sig.order_type is OrderType.LIMIT and order_mode == "as_signaled"
             common = dict(
                 market=sig.market, signal_ts=ts, expected_price=close, reason=sig.reason,
                 order_type=OrderType.LIMIT if use_limit else OrderType.MARKET,
@@ -318,11 +398,36 @@ def run_backtest(
                 ttl=limit_ttl_bars if use_limit else 1,
             )
             held = qty[sig.market]
-            delta = sig.target_weight * equity_quote - held * close
             if sig.target_weight == ZERO:
                 if held > 0:
                     pending.append(_Order(side=Side.SELL, qty=held, **common))
-            elif delta > min_rebalance * equity_quote:
+                continue
+            if sizing is not None:
+                assert protective_stop is not None
+                price = sig.limit_price if use_limit and sig.limit_price else close
+                stop = price * (ONE - protective_stop)
+                rate = fx.rate_at(close_time)
+                base = capital_of(equity_quote * rate, sizing.risk) / rate
+                info = sizing.market_info(sig.market)
+                exposures = [Exposure(strategy.name, strategy.area, m, qty[m], last_close[m],
+                                      min(lots[m].cost / lots[m].qty_bought * (ONE - protective_stop), last_close[m]),
+                                      sell_rate) for m in qty if qty[m] > 0]
+                exposures += [Exposure(strategy.name, strategy.area, o.market, o.qty, o.expected_price,
+                                       min(o.stop, o.expected_price), sell_rate)
+                              for o in pending if o.side is Side.BUY]
+                size = size_entry(strategy=strategy.name, area=strategy.area, market=sig.market, price=price,
+                                  stop=stop, cost_rate=entry_rate, capital=base, exposures=exposures,
+                                  limits=size_limits(sizing.risk, strategy.area, base, sizing.caps),
+                                  qty_decimals=info.qty_decimals, min_notional=info.min_notional)
+                if not size.approved:
+                    res.rejected += 1
+                    res.refusals.append((ts, sig.market, size.reason))
+                    continue
+                pending.append(_Order(side=Side.BUY, qty=size.qty, stop=stop,
+                                      **{**common, "expected_price": price}))
+                continue
+            delta = sig.target_weight * equity_quote - held * close
+            if delta > min_rebalance * equity_quote:
                 pending.append(_Order(side=Side.BUY, notional=delta, **common))
             elif delta < -min_rebalance * equity_quote:
                 pending.append(_Order(side=Side.SELL, qty=min(held, -delta / close), **common))

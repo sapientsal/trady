@@ -30,7 +30,7 @@ from trady.intelligence.dataset import Dataset
 from trady.intelligence.frozen import freeze, source_level, thaw
 from trady.intelligence.spread import MIN_MEASURED_DAYS, measured_days
 from trady.intelligence.holdout import HoldoutError, HoldoutGrant, HoldoutGuard, log_access
-from trady.research.engine import BacktestResult, run_backtest
+from trady.research.engine import ENGINE_VERSION, BacktestResult, run_backtest
 
 ROOT = Path(__file__).resolve().parents[3]
 LOCKFILE = "requirements-runtime.lock"
@@ -162,6 +162,7 @@ def record_run(conn: Connection, *, kind: str, strategy: Strategy, dataset: Data
     full_spec = {
         "kind": kind, "recipe": recipe, "exchange": dataset.exchange, "timeframe": dataset.timeframe,
         "segment": dataset.segment, "datasets": {m: f.id for m, f in frozen.items()}, "fx": fx_spec, "costs": cost_json,
+        "engine_version": result.engine_version, "sizing": result.sizing_spec,
         **spec,
     }
     repeatable = recipe is not None and fx_spec is not None
@@ -251,6 +252,11 @@ def rerun(conn: Connection, run_id: int, *, guard: HoldoutGuard | None = None, c
     if row is None:
         raise KeyError(f"Lauf {run_id} gibt es nicht")
     kind, spec = row[0], json.loads(row[1])
+    version = spec.get("engine_version", 1)          # Laeufe von vor der Versionsnummer rechnete Version 1
+    if version != ENGINE_VERSION:
+        raise ValueError(f"Lauf {run_id} rechnete mit Engine-Version {version}, dieser Code rechnet Version "
+                         f"{ENGINE_VERSION}. Der Lauf bleibt gespeichert; wiederholen laesst er sich nur mit dem "
+                         f"damaligen Code (Commit {row[4]}).")
     if spec["recipe"] is None or spec["fx"] is None:
         raise ValueError(f"Lauf {run_id} ist nicht wiederholbar (Strategie oder Wechselkurs nicht rekonstruierbar)")
     grant = None

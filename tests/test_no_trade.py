@@ -9,6 +9,7 @@ from decimal import Decimal as D
 import pytest
 
 from tests.test_runner import COSTS, HOUR, MARKETS, build
+import tests.test_trading as T
 from trady.core.models import Candle
 from trady.core.strategies.sma_trend import SmaTrend
 from trady.intelligence.dataset import Dataset
@@ -152,16 +153,12 @@ def test_paper_on_a_thin_market_matches_the_backtest_on_filled_candles():
         data[m], _ = fill_small_gaps(raw, "1h", 8)
     strategy = SmaTrend(MARKETS, fast=5, slow=20)
     backtest = run_backtest(strategy, Dataset("s", "1h", data, "dev"), COSTS, eval_start=start,
-                            protective_stop=strategy.stop_distance())
-    # Groesse nach Risiko (Phase 3): verglichen werden die abgeschlossenen Trades
+                            protective_stop=strategy.stop_distance(), sizing=T.sizing_of(engine))
+    # Menge, Preis und Ergebnis exakt. Die Zeit auch, ausser nach einer verspaeteten Kerze: dann wartet der Bot die
+    # Frist ab (runner.no_trade_grace) und fuehrt beim naechsten Takt aus. Eigene Toleranz: Frist plus eine Sekunde.
     paper = conn.execute("SELECT * FROM journal ORDER BY exit_ts, market").fetchall()
-    closed = sorted(backtest.trades, key=lambda t: (t.exit_ts, t.market))
-    # der Bot fuehrt zur Eroeffnung aus, nach einer verspaeteten Kerze eine Minute spaeter: verglichen wird die Stunde
-    hour = lambda ts: ts // HOUR * HOUR
-    assert [(e["market"], hour(e["entry_ts"]), hour(e["exit_ts"])) for e in paper] == \
-           [(t.market, t.entry_ts, t.exit_ts) for t in closed]
-    for e, t in zip(paper, closed):
-        assert e["pnl_pct"] == pytest.approx(t.pnl_pct, abs=D("1e-4"))
+    late_ms = int(runner.no_trade_grace * 1000) + 1000
+    assert T.assert_same_trades(paper, backtest, late_ms=late_ms) > 0          # der Fall kommt wirklich vor
     devs = compare_paper_to_backtest(engine, CandleStore(conn, full_access="trading"), "synthetic",
                                      {"sma_trend": lambda: SmaTrend(MARKETS, fast=5, slow=20)}, COSTS)
     assert len(devs) == 1 and not devs[0].flagged and abs(devs[0].gap) < 1e-4

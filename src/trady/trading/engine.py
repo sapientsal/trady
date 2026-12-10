@@ -24,13 +24,14 @@ from __future__ import annotations
 import json
 import time
 from dataclasses import dataclass, replace
-from decimal import ROUND_DOWN, Decimal
+from decimal import Decimal
 from typing import Any, Callable
 
 from trady.core.costs import CostModel
 from trady.core.db import DEFAULT_ACCOUNT_ID, Connection, Row, audit, kv_get, kv_set, now_ms
 from trady.core.models import Candle, OrderType, Side, Signal, timeframe_ms
 from trady.core.money import ONE, ZERO, dec
+from trady.core.sizing import entry_cost_rate, floor_qty, sell_cost_rate
 from trady.core.regimes import UNKNOWN, RegimeClassifier
 from trady.core.strategies.base import Strategy, TargetTracker
 from trady.trading.exchange.venue import ExecutionError, VenueStatus
@@ -277,11 +278,10 @@ class TradingEngine:
         return reserves(self.conn, self.mode, self.account_id)
 
     def _sell_cost_rate(self) -> Decimal:
-        return self.costs.taker_fee + self.costs.half_spread + self.costs.slippage
+        return sell_cost_rate(self.costs)
 
     def _floor_qty(self, market: str, qty: Decimal) -> Decimal:
-        info = self.venue.market_info(market)
-        return dec(qty).quantize(ONE.scaleb(-info.qty_decimals), rounding=ROUND_DOWN)
+        return floor_qty(qty, self.venue.market_info(market).qty_decimals)
 
     def _sellable(self, market: str, qty: Decimal, price: Decimal | None) -> bool:
         info = self.venue.market_info(market)
@@ -564,7 +564,7 @@ class TradingEngine:
             return None                               # schon investiert: Gewichtsaenderung ohne neuen Trade
         dist = slot.strategy.stop_distance()
         price = sig.limit_price if sig.order_type is OrderType.LIMIT and sig.limit_price else close
-        return Want(name, slot.pot, sig.market, "enter", price, price * (ONE - dist), 2 * self._sell_cost_rate(),
+        return Want(name, slot.pot, sig.market, "enter", price, price * (ONE - dist), entry_cost_rate(self.costs),
                     sig.reason or f"Signal {signal_id}", signal_id=signal_id,
                     limit=sig.order_type is OrderType.LIMIT)
 

@@ -21,7 +21,7 @@ from trady.core.strategies.breakout import Breakout
 from trady.core.strategies.sma_trend import SmaTrend
 from trady.intelligence.dataset import Dataset
 from trady.intelligence.sources import SyntheticSource
-from trady.research.engine import run_backtest
+from trady.research.engine import Sizing, run_backtest
 from trady.trading.engine import TradingEngine
 from trady.trading.exchange.base import MarketInfo
 from trady.trading.exchange.paper_venue import PaperVenue
@@ -31,7 +31,7 @@ from trady.trading.portfolio import PortfolioConfig, PortfolioManager
 from trady.trading.replay import SimClock, replay
 from trady.trading.risk import config as risk_config
 from trady.trading.risk.limits import RiskLimitError
-from trady.trading.risk.rules import RiskState
+from trady.trading.risk.rules import PositionCaps, RiskState
 
 M, E = "BTC/EUR", "ETH/EUR"
 MARKETS = ["BTC/EUR", "ETH/EUR", "XRP/EUR"]
@@ -62,7 +62,7 @@ class Scripted(Strategy):
 
 
 def build(conn, *, capital="1000", ranking=("scripted", "a", "b", "loser", "swing", "sma_trend", "breakout"),
-          info=None, account_id=1, limit_ttl_bars=1, **risk_changes):
+          info=None, account_id=1, limit_ttl_bars=1, caps=(D("1"), D("1")), **risk_changes):
     cfg = load_config()
     risk_config.seed(conn, cfg, account_id)
     for name, value in risk_changes.items():
@@ -76,9 +76,10 @@ def build(conn, *, capital="1000", ranking=("scripted", "a", "b", "loser", "swin
         venue.deposit("EUR", D(capital))
     osm = OrderStateManager(conn, venue, mode="paper", operator_id=1, account_id=account_id, max_orders_per_minute=10,
                             clock=lambda: int(clock() * 1000), alert=lambda t: alerts.append(("osm", t)))
-    pcfg = PortfolioConfig(ranking, D("1"), D("1"), D("100"), {"swing": D("1"), "daytrading": D("1")})
+    pcfg = PortfolioConfig(ranking, caps[0], caps[1], D("100"), {"swing": D("1"), "daytrading": D("1")})
     pm = PortfolioManager(conn, rcfg, pcfg, mode="paper", account_id=account_id,
-                          min_notional=lambda m: venue.market_info(m).min_notional)
+                          min_notional=lambda m: venue.market_info(m).min_notional,
+                          qty_decimals=lambda m: venue.market_info(m).qty_decimals)
     engine = TradingEngine(conn, osm, pm, RiskState(conn, rcfg, account_id), costs=COSTS, quote="EUR",
                            account_id=account_id, limit_ttl_bars=limit_ttl_bars,
                            notify=lambda k, t: alerts.append((k, t)), clock=clock, sleep=lambda s: None)
@@ -110,43 +111,68 @@ def count(conn, sql, *args):
 
 # --- Gleiche Ausfuehrungsregeln wie im Backtest ------------------------------------------
 
+def sizing_of(engine):
+    """Dieselben Grenzen, mit denen der Order-Weg rechnet, fuer den Backtest."""
+    pm = engine.portfolio
+    return Sizing(pm.risk_cfg, PositionCaps(pm.cfg.max_per_coin, pm.cfg.max_per_strategy), engine.venue.market_info)
+
+
+def assert_same_trades(paper, backtest, *, late_ms=0):
+    """Menge, Preis und Ergebnis je Trade exakt gleich (Decimal, keine Toleranz). Die Zeit ebenso; nur nach einer
+    verspaeteten Kerze darf der Bot spaeter ausfuehren, hoechstens ``late_ms`` (eigene Toleranz, eigener Test).
+    Gibt die Zahl der verspaeteten Zeitpunkte zurueck."""
+    closed = sorted(backtest.trades, key=lambda t: (t.exit_ts, t.market))
+    assert len(paper) == len(closed)
+    late = 0
+    for e, t in zip(paper, closed):
+        assert (e["market"], e["qty"], e["entry_price"], e["exit_price"], e["pnl"], e["pnl_pct"]) == \
+               (t.market, t.qty, t.entry_price, t.exit_price, t.pnl, t.pnl_pct)
+        for paper_ts, backtest_ts in ((e["entry_ts"], t.entry_ts), (e["exit_ts"], t.exit_ts)):
+            if paper_ts != backtest_ts:
+                assert 0 < paper_ts - backtest_ts <= late_ms, (e["market"], paper_ts, backtest_ts)
+                late += 1
+    return late
+
+
 @pytest.mark.parametrize("factory", [
     lambda: SmaTrend(MARKETS, fast=10, slow=30),
     lambda: Breakout(MARKETS, entry_lookback=15, exit_lookback=7),
 ])
-def test_paper_trades_match_the_backtest_round_trips(factory):
-    """Groesse nach Risiko statt Zielgewicht: Einstieg, Ausstieg und Ergebnis je Trade sind dieselben."""
+def test_paper_trades_match_the_backtest_exactly(factory):
+    """Backtest und Order-Weg rechnen die Groesse mit derselben Funktion (Risiko, Grenzen, Hoechstanteile,
+    Abrundung). Bei puenktlichen Kerzen stimmen Zeit, Menge, Preis und Ergebnis jedes Trades exakt."""
     candles = synthetic()
     strategy = factory()
-    backtest = run_backtest(factory(), Dataset("s", "1d", candles, "dev"), COSTS, initial_capital=1000,
-                            protective_stop=strategy.stop_distance())
-    # Grenzen so weit, dass keine Ablehnung den Vergleich stoert (die Grenzen selbst pruefen eigene Tests)
-    conn, engine = setup(max_open_risk="0.5", max_committed="0.9", max_committed_swing="0.9")
+    # Grenzen aus der Konfiguration, Hoechstanteile 20 % wie im Betrieb; Nachkommastellen der Boerse 4
+    info = {m: MarketInfo(m, qty_decimals=4) for m in MARKETS}
+    conn, engine = setup(info=info, caps=(D("0.20"), D("0.20")))
     engine.add_strategy(strategy, timeframe="1d", capital=D(1000))
     run(engine, candles)
-    assert count(conn, "SELECT COUNT(*) FROM portfolio_decisions WHERE NOT approved") == 0
+    backtest = run_backtest(factory(), Dataset("s", "1d", candles, "dev"), COSTS, initial_capital=1000,
+                            protective_stop=strategy.stop_distance(), sizing=sizing_of(engine))
     paper = conn.execute("SELECT * FROM journal ORDER BY exit_ts, market").fetchall()
-    closed = [t for t in backtest.trades]
-    assert len(closed) > 5
-    # offene Position am Ende: im Backtest kein abgeschlossener Trade, im Paper-Betrieb auch nicht
-    assert [(e["market"], e["entry_ts"], e["exit_ts"]) for e in paper] == \
-           [(t.market, t.entry_ts, t.exit_ts) for t in sorted(closed, key=lambda t: (t.exit_ts, t.market))]
-    for e, t in zip(paper, sorted(closed, key=lambda t: (t.exit_ts, t.market))):
-        assert e["entry_price"] == pytest.approx(t.entry_price, rel=D("1e-6"))
-        assert e["exit_price"] == pytest.approx(t.exit_price, rel=D("1e-6"))
-        assert e["pnl_pct"] == pytest.approx(t.pnl_pct, abs=D("1e-4"))
+    assert len(paper) > 5
+    assert_same_trades(paper, backtest)
+    # die Grenzen haben im Order-Weg und im Backtest gleich oft eingegriffen
+    refused = count(conn, "SELECT COUNT(*) FROM portfolio_decisions WHERE action = 'entry' AND NOT approved")
+    assert refused == len(backtest.refusals)
+    limited = count(conn, "SELECT COUNT(*) FROM portfolio_decisions WHERE action = 'entry' AND approved"
+                          " AND detail_json NOT LIKE '%\"limited_by\": \"\"%'")
+    assert refused + limited > 0, "der Test soll Eingriffe der Grenzen abdecken"
+    assert all(q == q.quantize(D("0.0001")) for q in (t.qty for t in backtest.trades))
     assert engine.reconcile() == []
 
 
 def test_exchange_stop_fills_like_the_backtest():
     candles = synthetic(seed=5)
     factory = lambda: Breakout(MARKETS, entry_lookback=15, exit_lookback=7)
-    backtest = run_backtest(factory(), Dataset("s", "1d", candles, "dev"), COSTS,
-                            protective_stop=factory().stop_distance())
     conn, engine = setup(max_open_risk="0.5", max_committed="0.9", max_committed_swing="0.9")
     engine.add_strategy(factory(), timeframe="1d", capital=D(1000))
     run(engine, candles)
+    backtest = run_backtest(factory(), Dataset("s", "1d", candles, "dev"), COSTS,
+                            protective_stop=factory().stop_distance(), sizing=sizing_of(engine))
     assert backtest.stops > 0
+    assert_same_trades(conn.execute("SELECT * FROM journal ORDER BY exit_ts, market").fetchall(), backtest)
     stops = conn.execute("SELECT COUNT(*) FROM journal WHERE exit_reason = 'Stop-Loss an der Boerse'").fetchone()[0]
     assert stops == backtest.stops
     assert engine.reconcile() == []

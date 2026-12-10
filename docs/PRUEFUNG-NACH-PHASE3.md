@@ -31,7 +31,7 @@ Order-Weg) und b) (Fehlerbremse im Order State Manager). Alle stehen in `docs/BA
 | 1 | – | Keine Code-Änderung nötig: der Portfolio Manager misst schon am Positionswert, die Werte stehen in der Konfiguration | erledigt |
 | 3 | – | Keine Code-Änderung nötig: der Swing-Topf war schon 70 % (Konfiguration) | erledigt |
 | b) | `trading/osm.py` | Fehlerbremse (10 Orders je 60 s, Pause und Meldung, Stops und Glattstellung nie blockiert), höchstens ein aktiver Stop je Position, offene Verkäufe nie über der gehaltenen Menge | erledigt, Tests in `tests/test_osm.py` |
-| a) | folgt | gemeinsame Größenfunktion | offen |
+| a) | `core/sizing.py` (neu), `trading/risk/rules.py`, `trading/portfolio.py`, dazu `research/engine.py` | Eine Größenfunktion für Backtest und Order-Weg (Risiko, Grenzen, Höchstanteile, Abrundung), Engine-Version 2, exakter Vergleich Paper gegen Backtest, eigene Toleranz nur bei verspäteter Kerze. `core/sizing.py` ist seitdem ebenfalls durch die Prüfsumme geschützt | erledigt, Tests siehe `docs/BAUPLAN-AENDERUNGEN.md` (10.12.2026, Engine-Version 2) |
 
 ## Zusätzlicher Auftrag an den Prüfer (Vorgabe vom 10.12.2026)
 
@@ -49,4 +49,6 @@ Die Vollprüfung startet erst auf Anweisung des Nutzers (nach Samstag 19 Uhr, mi
 | Commit | Inhalt | Berührt den Order-Weg? |
 |---|---|---|
 | `a8e8d8b` | Sperre für den Paper-Start (`trady paper-release`), Image startet nur `db upgrade`, diese Liste | nein: nur Kommandozeile, Dockerfile, Doku |
-| (dieser Commit) | b) Fehlerbremse im Order State Manager, ein Stop je Position, Verkäufe nie über dem Bestand; c) Konto nur für Trady; Einträge 1 bis 4; Prüfsummen-Test für die geschützten Module | ja: `trading/osm.py` (erlaubte Änderung b) |
+| `fc87b12` | b) Fehlerbremse im Order State Manager, ein Stop je Position, Verkäufe nie über dem Bestand | ja: `trading/osm.py` (erlaubte Änderung b) |
+| `8888061` | c) Konto nur für Trady; Einträge zu den Entscheidungen 1 bis 4; Prüfsummen-Test für die geschützten Module; diese Liste | nein: Doku, Tests, Konfigurationskommentare |
+| (dieser Commit) | a) Gemeinsame Größenfunktion, Engine-Version 2, exakter Vergleich Paper gegen Backtest, Neurechnung der Swing-Strategien aus Phase 2 | ja: `core/sizing.py`, `trading/risk/rules.py`, `trading/portfolio.py`, `trading/engine.py`, `research/engine.py` (erlaubte Änderung a) |

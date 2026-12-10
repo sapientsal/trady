@@ -37,6 +37,54 @@ Ein Lauf über den ganzen Zeitraum der Entwicklungsdaten (bis 09.06.2026; danach
 
 Kraken-Daten sind Forschungsdaten (längere Historie). Gehandelt wird auf Bitvavo.
 
+### Neurechnung mit Engine-Version 2 (10.12.2026)
+
+Seit dem 10.12.2026 rechnen Backtest und Order-Weg die Positionsgröße mit derselben Funktion
+(`docs/BAUPLAN-AENDERUNGEN.md`, Engine-Version 2): Risiko je Trade 0,5 % des Kapitals ÷ Abstand zum Stop,
+offenes Gesamtrisiko höchstens 1,5 %, gebundenes Kapital Swing höchstens 35 %, höchstens 20 % je Coin und je
+Strategie, Abrundung auf die Stellen der Börse. Die Tabelle oben ist mit Version 1 gerechnet (Zielgewicht: bis
+zu 100 % des Kapitals in einer Position). Gleiche Daten, gleicher Zeitraum, gleiche Kosten, gleicher Stop;
+nur die Größe ist anders.
+
+Zur Kontrolle wurde Version 1 im selben Lauf noch einmal gerechnet: Sie trifft die Zahlen der Tabelle oben auf
+die Nachkommastelle. Die Unterschiede kommen also allein von der neuen Größe.
+
+| Strategie | Daten | Rendite alt → neu | bei doppeltem Spread alt → neu | max. Rückgang alt → neu | Trades alt → neu | Trade-Gruppen alt → neu | im Mittel investiert alt → neu | abgelehnte Einstiege neu |
+|---|---|---|---|---|---|---|---|---|
+| sma_trend | Bitvavo | −17,1 % → +0,1 % | −17,3 % → +0,0 % | 37,2 % → 4,0 % | 14 → 11 | 7 → 7 | 31,6 % → 3,3 % | 3 |
+| breakout | Bitvavo | +32,9 % → −0,1 % | +31,4 % → −0,3 % | 38,8 % → 5,5 % | 68 → 60 | 31 → 31 | 33,5 % → 4,2 % | 8 |
+| rsi_reversion | Bitvavo | −23,7 % → −5,1 % | −24,3 % → −5,3 % | 23,7 % → 5,2 % | 51 → 51 | 34 → 34 | 5,4 % → 1,2 % | 0 |
+| sma_trend | Kraken | +339,0 % → +47,2 % | +337,5 % → +47,0 % | 55,1 % → 23,7 % | 26 → 18 | 10 → 10 | 38,8 % → 6,8 % | 8 |
+| breakout | Kraken | +837,5 % → +40,5 % | +820,4 % → +40,1 % | 54,0 % → 7,8 % | 117 → 98 | 52 → 53 | 33,7 % → 4,1 % | 19 |
+| rsi_reversion | Kraken | −18,2 % → −2,0 % | −19,2 % → −2,3 % | 39,7 % → 9,4 % | 93 → 93 | 68 → 68 | 4,5 % → 1,0 % | 0 |
+
+Kaufen und Halten (Messlatte, ohne Stop) bleibt unverändert: Bitvavo +137,1 % / +6,5 % / −4,2 %, Kraken
++403,3 % / +269,1 % / +174,2 % (je nach Zeitraum der Strategie).
+
+Was das heißt:
+
+- Mit den Risikogrenzen aus Bauplan V1.1 ist im Mittel nur 1 bis 7 % des Kapitals investiert. Gewinne und
+  Verluste schrumpfen entsprechend; der größte Rückgang fällt von 24 bis 55 % auf 4 bis 24 %.
+- Abgelehnte Einstiege: Bei sma_trend und breakout ist das offene Gesamtrisiko (1,5 %) oft schon durch zwei bis
+  drei Positionen belegt; ein drittes oder viertes Signal wird dann abgelehnt, genau wie im Order-Weg.
+- Die Sharpe Ratio ändert sich weniger als die Rendite (breakout Kraken 0,91 → 0,75, sma_trend Kraken 0,66 → 0,47):
+  Die Rangfolge der Strategien bleibt ungefähr, die Beträge sind klein.
+- Der Vergleich mit Kaufen und Halten bei voller Investition ist jetzt noch ungleicher; Punkt 6 des
+  Prüfprogramms vergleicht ohnehin mit gleicher durchschnittlicher Exposition.
+
+Rahmen der Neurechnung (Vorgabe vom 10.12.2026):
+
+- Nur die drei Swing-Strategien sma_trend, breakout und rsi_reversion. momentum_rotation und die vier
+  Day-Trading-Strategien sind Retired und wurden nicht neu gerechnet.
+- Skript: `scripts/phase2_engine2_vergleich.py` (alte Engine aus Commit `8888061`). Gerechnet in einer eigenen Wegwerf-Datenbank, in die nur Tageskerzen **vor** dem unberührten Datensatz
+  (vor dem 09.06.2026) kopiert wurden. Der unberührte Datensatz wurde nicht gelesen.
+- Nichts davon zählt im Versuchszähler: Die Läufe wurden nicht gespeichert (kein Eintrag in `experiments` oder
+  `backtest_runs` der Arbeitsdatenbank).
+- Das Freigabe-Prüfprogramm (zehn Punkte) wurde **nicht** neu gerechnet. Kein Status hat sich geändert; ein
+  Statuswechsel geht nur über eine reguläre Validation mit allen zehn Kriterien.
+- Die Läufe der Tabelle oben (Version 1) bleiben gespeichert. `trady rerun` wiederholt sie nicht mit dem neuen
+  Code, sondern verweist auf den damaligen Commit.
+
 ### Freigabe-Prüfprogramm (nur ungesehene Abschnitte, Walk-Forward)
 
 Die zehn Punkte: 1 Kontrolltests, 2 Trade-Gruppen, 3 Bootstrap, 4 Deflated Sharpe Ratio, 5 besser als Zufall,

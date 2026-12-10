@@ -26,7 +26,7 @@ from trady.core.config import Config
 from trady.core.db import DEFAULT_ACCOUNT_ID, Connection
 from trady.core.money import ZERO, dec
 from trady.trading.risk.config import RiskConfig
-from trady.trading.risk.rules import AREAS, Book, Entry, Exposure, assess_entry, assess_exit, capital, mode
+from trady.trading.risk.rules import AREAS, Book, Entry, Exposure, PositionCaps, assess_entry, assess_exit, capital, mode
 
 LIVE_STATUSES = ("approved", "champion")
 
@@ -92,13 +92,13 @@ class Intent:
 class PortfolioManager:
     def __init__(self, conn: Connection, risk_cfg: RiskConfig, cfg: PortfolioConfig, *, mode: str,
                  statuses: Mapping[str, str] | None = None, account_id: int = DEFAULT_ACCOUNT_ID,
-                 min_notional: Callable[[str], Decimal] = lambda market: ZERO) -> None:
+                 min_notional: Callable[[str], Decimal], qty_decimals: Callable[[str], int]) -> None:
         if mode not in ("dev", "paper", "live"):
             raise ValueError(f"Unbekannter Modus {mode!r}")
         self.conn, self.risk_cfg, self.cfg, self.mode = conn, risk_cfg, cfg, mode
         self.statuses = dict(statuses or {})
         self.account_id = account_id
-        self.min_notional = min_notional
+        self.min_notional, self.qty_decimals = min_notional, qty_decimals
 
     def day_pot_eur(self, book: Book) -> Decimal:
         return self.cfg.pot_share["daytrading"] * self.risk_cfg.max_committed_day * capital(book, self.risk_cfg)
@@ -196,27 +196,14 @@ class PortfolioManager:
         if w.stop is None:
             return refuse("Einstieg ohne Stop")
         current = replace(book, exposures=book.exposures + tuple(planned))
+        caps = PositionCaps(self.cfg.max_per_coin, self.cfg.max_per_strategy,
+                            self.cfg.approved_amount_eur if self.mode == "live" and status == "approved" else None)
         d = assess_entry(Entry(w.strategy, w.area, w.market, w.price, w.stop, w.cost_rate), current, self.risk_cfg,
-                         min_notional=self.min_notional(w.market))
+                         min_notional=self.min_notional(w.market), caps=caps, qty_decimals=self.qty_decimals(w.market))
         if not d.approved:
             return refuse(f"Risk Manager: {d.reason}")
-        base = capital(book, self.risk_cfg)
         qty, limited = d.qty, d.limited_by
-        all_exp = current.exposures
-        coin_room = self.cfg.max_per_coin * base - sum((e.value for e in all_exp if e.market.split("/")[0] == coin), ZERO)
-        strat_cap = (self.cfg.approved_amount_eur if self.mode == "live" and status == "approved"
-                     else self.cfg.max_per_strategy * base)
-        strat_room = strat_cap - sum((e.value for e in all_exp if e.strategy == w.strategy), ZERO)
-        for room, name in ((coin_room, f"Obergrenze je Coin ({self.cfg.max_per_coin:.0%})"),
-                           (strat_room, f"Obergrenze je Strategie ({strat_cap:.2f} EUR)")):
-            if room <= 0:
-                return refuse(f"{name} ausgeschoepft")
-            if room / w.price < qty:
-                qty, limited = room / w.price, name
-        if qty * w.price < self.min_notional(w.market):
-            return refuse(f"Nach {limited} bleibt {qty * w.price:.2f}, unter dem Mindestwert")
-        reason = d.reason if qty == d.qty else f"{d.reason}; verkleinert: {limited}"
-        did = self._log(ts, w.strategy, w.market, "entry", True, qty, reason,
-                        {"limited_by": limited, "risk_qty": str(d.qty), "status": status or self.mode,
+        did = self._log(ts, w.strategy, w.market, "entry", True, qty, d.reason,
+                        {"limited_by": limited, "risk": str(d.risk), "status": status or self.mode,
                          "signal_id": w.signal_id, "limit": w.limit})
         return Intent(w.strategy, w.market, "entry", qty, w.price, w.stop, w.reason, did)

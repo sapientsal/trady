@@ -5,6 +5,7 @@ from decimal import Decimal as D
 
 import pytest
 
+from trady.core.sizing import floor_qty
 from trady.core.config import load_config
 from trady.trading import portfolio as pm
 from trady.trading.portfolio import PortfolioConfig, PortfolioManager, Want
@@ -27,7 +28,7 @@ def pcfg(**kw):
 
 def manager(conn, mode="paper", statuses=None, **kw):
     return PortfolioManager(conn, risk_cfg(), pcfg(**kw), mode=mode, statuses=statuses or {},
-                            min_notional=lambda market: D("5"))
+                            min_notional=lambda market: D("5"), qty_decimals=lambda market: 8)
 
 
 def book(exposures=(), **kw):
@@ -62,7 +63,7 @@ def test_config_comes_from_the_portfolio_section():
 
 def test_entry_goes_through_the_risk_manager_and_is_journaled(conn):
     out = manager(conn).decide([enter()], positions=[], pending=[], book=book(), ts=TS)
-    assert len(out) == 1 and out[0].action == "entry" and out[0].qty == D("5") / D("10.5")
+    assert len(out) == 1 and out[0].action == "entry" and out[0].qty == floor_qty(D("5") / D("10.5"), 8)
     r = rows(conn)[0]
     assert (r["strategy"], r["action"], r["approved"]) == ("sma_trend", "entry", True) and "Risiko" in r["reason"]
     assert out[0].decision_id is not None and out[0].stop == D("90")
@@ -145,7 +146,7 @@ def test_live_only_approved_and_champions_trade_approved_with_small_fixed_amount
     out = m.decide([enter("sma_trend", "BTC/EUR")], positions=[mine], pending=[], book=book((mine,)), ts=TS)
     assert out[0].qty == D("0.1")
     out = m.decide([enter("breakout", "XRP/EUR")], positions=[], pending=[], book=book(), ts=TS)
-    assert out[0].qty == D("5") / D("10.5")                             # Champion: gleiches Risiko je Trade
+    assert out[0].qty == floor_qty(D("5") / D("10.5"), 8)                             # Champion: gleiches Risiko je Trade
 
 
 def test_no_capital_shift_after_short_term_performance():

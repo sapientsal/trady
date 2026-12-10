@@ -24,6 +24,7 @@ from typing import Any
 
 from trady.core.db import DEFAULT_ACCOUNT_ID, Connection, audit, now_ms
 from trady.core.money import ONE, ZERO, dec
+from trady.core.sizing import Exposure, SizeLimits, size_entry
 from trady.trading.exchange.venue import VenueStatus
 from trady.trading.risk.config import HUMAN_ACTORS, RiskConfig
 
@@ -53,31 +54,6 @@ class Entry:
     @property
     def quote(self) -> str:
         return self.market.split("/")[1]
-
-
-@dataclass(frozen=True)
-class Exposure:
-    """Offene Position oder offene Einstiegs-Order. ``cost_rate``: Kosten des Verkaufs als Anteil des Werts."""
-
-    strategy: str
-    area: str
-    market: str
-    qty: Decimal
-    price: Decimal
-    stop: Decimal
-    cost_rate: Decimal = ZERO
-
-    def __post_init__(self) -> None:
-        for name in ("qty", "price", "stop", "cost_rate"):
-            object.__setattr__(self, name, dec(getattr(self, name)))
-
-    @property
-    def value(self) -> Decimal:
-        return self.qty * self.price
-
-    @property
-    def risk(self) -> Decimal:
-        return max(ZERO, self.qty * (self.price - self.stop)) + self.value * self.cost_rate
 
 
 @dataclass(frozen=True)
@@ -127,9 +103,48 @@ class GuardState:
     detail: dict[str, Any] = field(default_factory=dict)
 
 
+@dataclass(frozen=True)
+class PositionCaps:
+    """Hoechstanteile des Portfolio Managers, gemessen am Positionswert. ``strategy_amount``: fester Betrag je
+    Strategie (Approved im Live-Betrieb), ersetzt dann den Anteil."""
+
+    max_per_coin: Decimal
+    max_per_strategy: Decimal
+    strategy_amount: Decimal | None = None
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "max_per_coin", dec(self.max_per_coin))
+        object.__setattr__(self, "max_per_strategy", dec(self.max_per_strategy))
+        if self.strategy_amount is not None:
+            object.__setattr__(self, "strategy_amount", dec(self.strategy_amount))
+
+
+def size_limits(cfg: RiskConfig, area: str, base: Decimal, caps: PositionCaps | None) -> SizeLimits:
+    """Die Grenzen fuer ``size_entry`` aus Risikokonfiguration und Hoechstanteilen. Backtest und Order-Weg nutzen
+    beide diese Zuordnung."""
+    if area not in AREAS:
+        raise ValueError(f"Unbekannter Bereich {area!r}")
+    swing = area == "swing"
+    strategy_cap = None
+    if caps is not None:
+        strategy_cap = caps.strategy_amount if caps.strategy_amount is not None else caps.max_per_strategy * base
+    return SizeLimits(
+        risk_per_trade=cfg.risk_per_trade_swing if swing else cfg.risk_per_trade_day,
+        max_cost_share_of_risk=cfg.max_cost_share_of_risk, max_open_risk=cfg.max_open_risk,
+        risk_block=cfg.risk_block,
+        max_committed_pot=cfg.max_committed_swing if swing else cfg.max_committed_day,
+        pot_name="Swing" if swing else "Day Trading", max_committed=cfg.max_committed,
+        max_per_coin=None if caps is None else caps.max_per_coin, strategy_cap=strategy_cap)
+
+
+def capital_of(equity: Decimal, cfg: RiskConfig) -> Decimal:
+    """Kapital, mit dem gerechnet wird: hoechstens das Boersenlimit."""
+    return min(dec(equity), cfg.trading_capital_eur)
+
+
 def capital(book: Book, cfg: RiskConfig) -> Decimal:
     """Kapital, mit dem gerechnet wird: hoechstens das Boersenlimit."""
-    return min(book.equity, cfg.trading_capital_eur)
+    return capital_of(book.equity, cfg)
 
 
 def _loss(start: Decimal, now: Decimal) -> Decimal:
@@ -187,7 +202,11 @@ def assess_exit(book: Book) -> Decision:
     return Decision(True, ZERO, "Ausstieg: immer erlaubt")
 
 
-def assess_entry(entry: Entry, book: Book, cfg: RiskConfig, *, min_notional: Decimal | str | int = 0) -> Decision:
+def assess_entry(entry: Entry, book: Book, cfg: RiskConfig, *, min_notional: Decimal | str | int = 0,
+                 caps: PositionCaps | None = None, qty_decimals: int | None = None) -> Decision:
+    """Entscheidet ueber einen Einstieg. Die Groesse rechnet ``core.sizing.size_entry``, dieselbe Funktion wie im
+    Backtest. Der Portfolio Manager gibt seine Hoechstanteile (``caps``) und die Nachkommastellen der Boerse mit;
+    ohne sie (Risk Manager allein) gelten nur die Risikogrenzen, ungerundet."""
     m = mode(book, cfg)
     if not m.entries:
         return _refuse(m.reason)
@@ -201,41 +220,14 @@ def assess_entry(entry: Entry, book: Book, cfg: RiskConfig, *, min_notional: Dec
         if abs(book.usdc_eur - ONE) > cfg.usdc_peg_tolerance:
             return _refuse(f"Stablecoin-Waechter: USDC bei {book.usdc_eur} EUR, mehr als {cfg.usdc_peg_tolerance:.0%} "
                            "vom Sollwert. Keine Einstiege auf USDC-Maerkten")
-    if not ZERO < entry.stop < entry.price:
-        return _refuse(f"Stop {entry.stop} muss ueber 0 und unter dem Einstieg {entry.price} liegen")
     base = capital(book, cfg)
-    per_trade = cfg.risk_per_trade_swing if entry.area == "swing" else cfg.risk_per_trade_day
-    budget = per_trade * base
-    cost = entry.price * entry.cost_rate
-    per_unit = entry.price - entry.stop + cost
-    if cost > cfg.max_cost_share_of_risk * per_unit:
-        return _refuse(f"Kostenregel: erwartete Kosten {cost / per_unit:.1%} des Trade-Risikos, erlaubt "
-                       f"{cfg.max_cost_share_of_risk:.0%}")
-    qty = budget / per_unit
-    limited = ""
-    # Offenes Gesamtrisiko (BTC, ETH, XRP ein Block: Risiken werden addiert)
-    room = cfg.max_open_risk * base - sum((e.risk for e in book.exposures), ZERO)
-    if room <= 0:
-        return _refuse(f"offenes Gesamtrisiko erreicht ({cfg.max_open_risk:.1%} des Kapitals, Risikoblock "
-                       f"{', '.join(cfg.risk_block)})")
-    if room / per_unit < qty:
-        qty, limited = room / per_unit, f"offenes Gesamtrisiko ({cfg.max_open_risk:.1%}, Risikoblock {', '.join(cfg.risk_block)})"
-    # Gebundenes Kapital: je Topf und insgesamt
-    pot_limit, pot_name = ((cfg.max_committed_swing, "Swing") if entry.area == "swing" else
-                           (cfg.max_committed_day, "Day Trading"))
-    in_pot = sum((e.value for e in book.exposures if e.area == entry.area), ZERO)
-    total = sum((e.value for e in book.exposures), ZERO)
-    for room_value, name in ((pot_limit * base - in_pot, f"gebundenes Kapital {pot_name} ({pot_limit:.0%})"),
-                             (cfg.max_committed * base - total, f"gebundenes Kapital insgesamt ({cfg.max_committed:.0%})")):
-        if room_value <= 0:
-            return _refuse(f"{name} ausgeschoepft")
-        if room_value / entry.price < qty:
-            qty, limited = room_value / entry.price, name
-    if qty * entry.price < dec(min_notional):
-        return _refuse(f"Nach den Grenzen ({limited or 'Risiko je Trade'}) bleibt ein Wert von {qty * entry.price:.2f}, "
-                       f"unter dem Mindestwert {dec(min_notional)}")
-    why = f"Risiko {qty * per_unit:.2f} EUR ({per_trade:.2%} von {base:.2f})" + (f", verkleinert: {limited}" if limited else "")
-    return Decision(True, qty, why, qty * per_unit, limited)
+    size = size_entry(strategy=entry.strategy, area=entry.area, market=entry.market, price=entry.price,
+                      stop=entry.stop, cost_rate=entry.cost_rate, capital=base, exposures=book.exposures,
+                      limits=size_limits(cfg, entry.area, base, caps), qty_decimals=qty_decimals,
+                      min_notional=min_notional)
+    if not size.approved:
+        return _refuse(size.reason)
+    return Decision(True, size.qty, size.reason, size.risk, size.limited_by)
 
 
 class RiskState:

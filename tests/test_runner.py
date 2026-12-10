@@ -5,6 +5,7 @@ from tests.conftest import T0
 from trady.core import db
 from trady.core.costs import CostModel
 from trady.research.engine import run_backtest
+import tests.test_trading as T
 from trady.core.config import load_config
 from trady.intelligence.dataset import Dataset
 from trady.intelligence.sources import SourceError, SyntheticSource
@@ -78,7 +79,8 @@ def engine_for(conn, world, *, strategies=None, capital="1000", **risk_changes):
     osm = OrderStateManager(conn, venue, mode="paper", operator_id=1, clock=ms, max_orders_per_minute=10,
                             alert=lambda t: notifier.send("fehler", t))
     pcfg = PortfolioConfig(tuple(s.name for s, _ in strategies), D("1"), D("1"), D("100"), {"swing": D("1"), "daytrading": D("1")})
-    pm = PortfolioManager(conn, rcfg, pcfg, mode="paper", min_notional=lambda m: venue.market_info(m).min_notional)
+    pm = PortfolioManager(conn, rcfg, pcfg, mode="paper", min_notional=lambda m: venue.market_info(m).min_notional,
+                          qty_decimals=lambda m: venue.market_info(m).qty_decimals)
     engine = TradingEngine(conn, osm, pm, RiskState(conn, rcfg), costs=COSTS, quote="EUR", notify=notifier,
                            clock=world.clock, sleep=lambda s: None)
     for strategy, share in strategies:
@@ -119,14 +121,11 @@ def test_live_loop_matches_backtest_over_the_same_period():
     cut = {m: [c for c in cs if c.ts <= world.now] for m, cs in candles.items()}
     strategy = SmaTrend(MARKETS, fast=5, slow=20)
     backtest = run_backtest(strategy, Dataset("s", "1h", cut, "dev"), COSTS, eval_start=start,
-                            protective_stop=strategy.stop_distance())
-    # Groesse nach Risiko statt Zielgewicht: verglichen werden die abgeschlossenen Trades (Zeit, Preis, Ergebnis je Trade)
+                            protective_stop=strategy.stop_distance(), sizing=T.sizing_of(engine))
+    # dieselbe Groessenfunktion: Zeit, Menge, Preis und Ergebnis je Trade exakt
     paper = conn.execute("SELECT * FROM journal ORDER BY exit_ts, market").fetchall()
-    closed = sorted(backtest.trades, key=lambda t: (t.exit_ts, t.market))
     assert len(paper) > 5
-    assert [(e["market"], e["entry_ts"], e["exit_ts"]) for e in paper] == [(t.market, t.entry_ts, t.exit_ts) for t in closed]
-    for e, t in zip(paper, closed):
-        assert e["pnl_pct"] == pytest.approx(t.pnl_pct, abs=D("1e-4"))
+    assert T.assert_same_trades(paper, backtest) == 0
     assert engine.reconcile() == []
 
     devs = compare_paper_to_backtest(engine, CandleStore(conn, full_access="trading"), "synthetic",
@@ -229,6 +228,7 @@ def test_end_to_end_restart_mid_trade_gives_the_same_trades_as_an_uninterrupted_
     def go(crash_at):
         new_database()
         conn, world, engine, runner = build()
+        start = world.now
         runner.start()
         crashed = False
         for i in range(300):
@@ -252,6 +252,11 @@ def test_end_to_end_restart_mid_trade_gives_the_same_trades_as_an_uninterrupted_
         assert dup == 0
         trades = [tuple(r) for r in conn.execute("SELECT ts, market, side, qty, price FROM trades ORDER BY id")]
         journal = [tuple(r) for r in conn.execute("SELECT market, entry_ts, exit_ts, pnl FROM journal ORDER BY id")]
+        # derselbe Zeitraum im Backtest, mit derselben Groessenfunktion: exakt dieselben Trades
+        cut = {m: [c for c in world.source.fetch_candles(m, "1h", T0, 10_000) if c.ts <= world.now] for m in MARKETS}
+        backtest = run_backtest(SmaTrend(MARKETS, fast=5, slow=20), Dataset("s", "1h", cut, "dev"), COSTS,
+                                eval_start=start, protective_stop=D("0.15"), sizing=T.sizing_of(runner.engine))
+        T.assert_same_trades(conn.execute("SELECT * FROM journal ORDER BY exit_ts, market").fetchall(), backtest)
         return crashed, trades, journal
 
     _, plain_trades, plain_journal = go(10**9)

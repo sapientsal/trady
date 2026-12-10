@@ -538,3 +538,35 @@ alte Weg (PaperExecutor, alter RiskManager, Tabelle `orders`) wird vom Handelspr
   Phase-0-Berichts (`tests/test_review_phase0.py`) prüfen dieselbe Eigenschaft jetzt auf dem neuen Weg. Wo sich ein
   Fund nur auf den alten Weg bezog (Kasse je Strategie als Größengrenze, Halt nach gescheiterter Stornierung),
   steht beim Test, was ihn ersetzt.
+
+## 237. Gemeinsame Größenfunktion, Engine-Version 2 (Vorgabe a vom 10.12.2026, „Weg A“)
+
+- **Eine Funktion:** `core/sizing.py` `size_entry` rechnet Kostenregel, Größe nach Risiko, alle Grenzen
+  (offenes Risiko, gebundenes Kapital, Höchstanteile je Coin und Strategie), Abrundung und Mindestwert. Der Risk
+  Manager ruft sie in `assess_entry`; der Portfolio Manager gibt seine Höchstanteile und die Nachkommastellen der
+  Börse mit (vorher rechnete er die Höchstanteile selbst nach dem Risk Manager, gerundet wurde erst in der Engine).
+  Der Backtest ruft dieselbe Funktion, die Zuordnung Bereich → Grenzen (`rules.size_limits`) und das Kapital
+  (`rules.capital_of`) ebenfalls. Die Kosten je Stück (`entry_cost_rate`, `sell_cost_rate`) und die Abrundung
+  (`floor_qty`) stehen auch dort; die Engine des Handels nutzt sie.
+- **Reihenfolge der Grenzen** wie bisher: offenes Risiko, gebundenes Kapital Topf, gebundenes Kapital gesamt,
+  je Coin, je Strategie; danach Abrundung, dann Mindestwert. Gemeldet wird die letzte Grenze, die verkleinert hat.
+- **Backtest wie Order-Weg:** Mit Stop wird nach Risiko bemessen; ein Einstieg nur beim Wechsel des Ziels von 0
+  auf über 0, wenn keine Position und kein Einstieg unterwegs ist; eine Gewichtsänderung bei offener Position
+  handelt nicht und storniert nichts. Offene Positionen gehen mit Kurs zum Schluss und Stop (Einstand × (1 −
+  Abstand)) in die Grenzen ein, wartende Einstiege mit Erwartungspreis und Stop, wie im Order-Weg.
+  Ein Kauf mit fester Menge, für den das Guthaben nicht reicht, wird wie an der Börse abgelehnt.
+- **Ohne Stop gilt das Zielgewicht** (Messlatte Kaufen und Halten, Kontrollen der Kosten). Solche Strategien kann
+  der Order-Weg nicht handeln (er braucht einen Stop), es gibt also nichts zu vergleichen.
+- **Grenzen im Backtest:** ohne Angabe die Startwerte aus der Konfiguration (`[risk_limits]`, `[portfolio]`),
+  dieselben, mit denen ein neues Konto angelegt wird, und die Börsenangaben der Paper-Börse ohne eigene Werte.
+  Der Abgleich Paper gegen Backtest (`research/compare.py`) nimmt die Grenzen des laufenden Kontos. Jeder Lauf
+  speichert Engine-Version und Grenzen (`spec_json`: `engine_version`, `sizing`).
+- **Alte Läufe:** bleiben unverändert gespeichert. `rerun` lehnt einen Lauf einer anderen Engine-Version mit
+  Hinweis auf den damaligen Commit ab, statt ein abweichendes Ergebnis als „weicht ab“ zu melden.
+- **Vergleich Paper gegen Backtest in den Tests:** Zeit, Menge, Einstands- und Ausstiegspreis, Ergebnis und
+  Ergebnis in Prozent je Trade exakt (Decimal). Nur nach einer verspäteten Kerze darf die Zeit später liegen,
+  höchstens Wartefrist (`no_trade_grace`) plus eine Sekunde; Preis, Menge und Ergebnis auch dann exakt.
+- **Nicht im Backtest:** die Kontobremsen (Tages-, Wochenverlust, Drawdown 10/15 %) und die Wächter. Sie hängen
+  am ganzen Konto, nicht an einer Strategie; ihre Eingriffe zählt der Abgleich als Ablehnungen.
+- `core/sizing.py` gehört seitdem zu den durch Prüfsumme geschützten Modulen.
+

@@ -3,9 +3,9 @@
 Fuer jede laufende Strategie wird der Backtest ueber genau den Zeitraum des
 Paper-Betriebs gerechnet, auf den gespeicherten Kerzen, mit denselben Kosten und
 demselben Stop. Verglichen wird das durchschnittliche Ergebnis je abgeschlossenem
-Trade (in Prozent des Einsatzes): Im Paper-Betrieb bestimmt der Risk Manager die
-Groesse eines Trades, im Backtest das Zielgewicht. Das Ergebnis je Trade haengt
-nicht von der Groesse ab. Ablehnungen durch Portfolio und Risk Manager zaehlen als
+Trade (in Prozent des Einsatzes). Beide rechnen die Groesse mit derselben Funktion
+und denselben Grenzen (Engine-Version 2); im Betrieb teilen sich aber mehrere
+Strategien Kapital und Grenzen, darum wird das Ergebnis je Trade verglichen. Ablehnungen durch Portfolio und Risk Manager zaehlen als
 Eingriffe. Weicht das Paper-Ergebnis stark ab, wird die Strategie markiert und gemeldet.
 """
 
@@ -16,7 +16,8 @@ from dataclasses import dataclass
 from typing import Callable
 
 from trady.core.costs import CostModel
-from trady.research.engine import run_backtest
+from trady.research.engine import Sizing, run_backtest
+from trady.trading.risk.rules import PositionCaps
 from trady.intelligence.dataset import Dataset
 from trady.intelligence.dataset import allowed_gap_bars
 from trady.intelligence.quality import fill_small_gaps
@@ -77,9 +78,11 @@ def compare_paper_to_backtest(
                    for m in fresh.markets}
         if not all(candles.values()):
             continue
+        pm = engine.portfolio
+        sizing = Sizing(pm.risk_cfg, PositionCaps(pm.cfg.max_per_coin, pm.cfg.max_per_strategy), engine.venue.market_info)
         result = run_backtest(fresh, Dataset(exchange, slot.timeframe, candles, "paper"), costs,
                               initial_capital=allocated, eval_start=eval_start,
-                              protective_stop=fresh.stop_distance())
+                              protective_stop=fresh.stop_distance(), sizing=sizing)
         trades = conn.execute("SELECT pnl_pct FROM journal WHERE account_id = ? AND strategy = ? AND mode = ?"
                               " AND entry_ts >= ?", (engine.account_id, name, engine.mode, eval_start)).fetchall()
         if not trades or not result.trades:
