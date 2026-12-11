@@ -62,13 +62,13 @@ class AnthropicLLM:
     """Claude ueber das offizielle SDK (``pip install trady[agents]``)."""
 
     def __init__(self, model: str, *, effort: str, input_price: Decimal | str, output_price: Decimal | str,
-                 timeout: float, max_retries: int, client: Any = None) -> None:
+                 timeout: int, max_retries: int, client: Any = None) -> None:
         if client is None:
             import anthropic  # spaet importiert: nur noetig, wenn die Agenten wirklich laufen
 
             # liest den Schluessel aus der Umgebung. Zeitgrenze und Wiederholungen fest: ohne sie wartet das SDK
             # bis zu zehn Minuten je Versuch
-            client = anthropic.Anthropic(timeout=float(timeout), max_retries=int(max_retries))
+            client = anthropic.Anthropic(timeout=timeout, max_retries=int(max_retries))
         self._client = client
         self.model, self.effort = model, effort
         self._in, self._out = dec(input_price), dec(output_price)    # USD je Million Token

@@ -218,4 +218,4 @@ def test_config_sets_budget_timeout_and_switches(conn, monkeypatch):
 
     monkeypatch.setitem(sys.modules, "anthropic", SimpleNamespace(Anthropic=FakeAnthropic))
     AnthropicLLM("m", effort="low", input_price=1, output_price=1, timeout=60, max_retries=1)
-    assert seen == {"timeout": 60.0, "max_retries": 1}        # nie die zehn Minuten Standard des SDK
+    assert seen == {"timeout": 60, "max_retries": 1}        # nie die zehn Minuten Standard des SDK
