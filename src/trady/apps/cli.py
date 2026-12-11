@@ -48,7 +48,8 @@ from trady.intelligence.store import CandleStore
 from trady.core.models import MS_PER_YEAR, iso, timeframe_ms
 from trady.core.strategies.base import all_strategies, get_strategy
 from trady.core.strategies.vol_filter import VolatilityFilter
-from trady.intelligence.agents.llm import AnthropicLLM, MeteredLLM, NoKeyLLM, daily_costs
+from trady.intelligence.agents.llm import NoKeyLLM, daily_costs
+from trady.intelligence.agents.service import anthropic_from_config, metered_from_config
 from trady.core import backup, heartbeat
 from trady.core.notify import Notifier
 from trady.trading.risk import config as risk_config
@@ -255,10 +256,7 @@ def _critic_llm(conn, cfg: Config):
     """Sprachmodell fuer den Critic. Der Schluessel kommt nur aus der Umgebung; ohne ihn laeuft der Critic nicht."""
     if not os.environ.get("ANTHROPIC_API_KEY"):
         return NoKeyLLM()
-    llm = AnthropicLLM(cfg.require("agents.model"), effort=cfg.require("agents.effort"),
-                       input_price=cfg.require("agents.prices.input_per_mtok"),
-                       output_price=cfg.require("agents.prices.output_per_mtok"))
-    return MeteredLLM(conn, llm, "critic", max_cost_per_day=cfg.require("agents.max_cost_usd_per_day"))
+    return metered_from_config(conn, cfg, anthropic_from_config(cfg), "critic")
 
 
 def _venue_market(cfg: Config, version: registry.Version) -> tuple[str, str]:

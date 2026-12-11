@@ -162,7 +162,7 @@ def test_anthropic_adapter_builds_the_request_and_computes_cost():
                                         SimpleNamespace(type="text", text='{"verdict": "ablehnen"}')],
                                usage=SimpleNamespace(input_tokens=1000, output_tokens=500))
     client = SimpleNamespace(beta=SimpleNamespace(messages=SimpleNamespace(create=create)))
-    llm = AnthropicLLM("claude-opus-5-5", effort="low", input_price=4, output_price=20, client=client)
+    llm = AnthropicLLM("claude-opus-5-5", effort="low", input_price=4, output_price=20, timeout=60, max_retries=1, client=client)
     result = llm.ask("sys", "frage", {"type": "object"})
     assert result.data == {"verdict": "ablehnen"}
     assert result.cost_usd == D("0.014")           # 1000 * 4 / 1e6 + 500 * 20 / 1e6, exakt in Decimal

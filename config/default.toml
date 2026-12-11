@@ -181,7 +181,16 @@ enabled = true
 model = "claude-opus-5-5"
 effort = "low"
 max_cost_usd_per_day = 2.0       # darueber gibt es fuer den Rest des Tages kein Urteil mehr
+max_cost_usd_per_month = 10.0    # alle KI-Kosten zusammen (Agenten und Critic); Bauplan V1.1 K: Startwert 10 EUR im Monat
 refresh_minutes = 30
+timeout_seconds = 60             # je Modellaufruf; die Agenten laufen in einem eigenen Faden, der Handel wartet nie
+max_retries = 1
+
+[agents.active]                  # jeder Agent einzeln schaltbar (Bauplan V1.1 K)
+news = true
+sentiment = true
+makro = true
+analyse = true
 
 [agents.prices]                  # USD je Million Token, fuer das Kostenprotokoll
 input_per_mtok = 4.0

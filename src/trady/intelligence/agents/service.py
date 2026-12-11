@@ -175,21 +175,34 @@ def build_agents(conn: Connection, cfg: Config, *, llm: LLM | None = None, env: 
     """Baut die Agenten aus der Konfiguration. Ohne Schluessel gibt es von den Modell-Agenten ``kein_urteil``."""
     env = os.environ if env is None else env
     if llm is None:
-        if env.get("ANTHROPIC_API_KEY"):
-            llm = AnthropicLLM(cfg.require("agents.model"), effort=cfg.require("agents.effort"),
-                               input_price=cfg.require("agents.prices.input_per_mtok"),
-                               output_price=cfg.require("agents.prices.output_per_mtok"))
-        else:
-            llm = NoKeyLLM()
-    budget = cfg.require("agents.max_cost_usd_per_day")
+        llm = anthropic_from_config(cfg) if env.get("ANTHROPIC_API_KEY") else NoKeyLLM()
 
     def metered(name: str) -> MeteredLLM:
-        return MeteredLLM(conn, llm, name, max_cost_per_day=budget, clock=clock)
+        return metered_from_config(conn, cfg, llm, name, clock=clock)
 
     def feeds(key: str) -> list[RssSource]:
         return [RssSource(name, url, clock=clock) for name, url in cfg.require(f"agents.{key}").items()]
 
+    active = {str(k): v for k, v in cfg.require("agents.active").items()}
+    if set(active) != {"news", "sentiment", "makro", "analyse"} or not all(isinstance(v, bool) for v in active.values()):
+        raise ValueError("[agents.active] braucht news, sentiment, makro und analyse, jeweils true oder false")
     return AgentService(
-        conn, news=NewsAgent(conn, metered("news"), feeds("news_feeds")), sentiment=SentimentAgent(FearGreedSource()),
-        macro=MacroAgent(conn, metered("makro"), feeds("macro_feeds")), analyse=AnalyseAgent(metered("analyse")),
+        conn, news=NewsAgent(conn, metered("news"), feeds("news_feeds")) if active["news"] else None,
+        sentiment=SentimentAgent(FearGreedSource()) if active["sentiment"] else None,
+        macro=MacroAgent(conn, metered("makro"), feeds("macro_feeds")) if active["makro"] else None,
+        analyse=AnalyseAgent(metered("analyse")) if active["analyse"] else None,
         refresh_every=float(cfg.require("agents.refresh_minutes")) * 60, clock=clock, notify=notify)
+
+
+def anthropic_from_config(cfg: Config) -> AnthropicLLM:
+    return AnthropicLLM(cfg.require("agents.model"), effort=cfg.require("agents.effort"),
+                        input_price=cfg.require("agents.prices.input_per_mtok"),
+                        output_price=cfg.require("agents.prices.output_per_mtok"),
+                        timeout=cfg.require("agents.timeout_seconds"), max_retries=cfg.require("agents.max_retries"))
+
+
+def metered_from_config(conn: Connection, cfg: Config, llm: LLM, name: str, *,
+                        clock: Callable[[], float] = time.time) -> MeteredLLM:
+    """Tages- und Monatsbudget aus der Konfiguration (Bauplan V1.1 K: KI-Limit technisch erzwungen)."""
+    return MeteredLLM(conn, llm, name, max_cost_per_day=cfg.require("agents.max_cost_usd_per_day"),
+                      max_cost_per_month=cfg.require("agents.max_cost_usd_per_month"), clock=clock)

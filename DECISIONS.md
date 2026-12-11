@@ -649,3 +649,24 @@ alte Weg (PaperExecutor, alter RiskManager, Tabelle `orders`) wird vom Handelspr
   abgeglichen werden.
 - Seiten in `apps/dashboard/pages.py`, Anfragen und Sicherheit bleiben in `app.py`.
 
+## 243. Agenten im Schattenmodus geprüft und abgesichert (P4-5, 11.12.2026)
+
+- **Eigener Faden.** Bisher liefen Quellenabruf und Modellaufrufe der Agenten im Durchlauf des Handelsprozesses.
+  Das SDK wartet ohne Einstellung bis zu zehn Minuten je Versuch, mit zwei Wiederholungen: ein hängender Aufruf
+  hätte Kerzen und Lebenszeichen bis zu einer halben Stunde aufgehalten. Damit hätten die Agenten den Handel über
+  die Zeit beeinflusst. Jetzt: `AgentWorker` (eigener Faden, eigene Datenbankverbindung). Der Haken im
+  Handelsprozess legt nur in die Warteschlange. `build_paper` lehnt Agenten auf der Verbindung des Handels ab.
+  Zeitgrenze je Aufruf 60 Sekunden, eine Wiederholung (`[agents] timeout_seconds`, `max_retries`).
+- **Jeder Aufruf protokolliert** (Bauplan V1.1 K), Migration 0010: Eingabe (gekürzt auf 4000 Zeichen),
+  Prompt-Version (Prüfsumme der Anweisung, ändert sich mit jedem Text), Modell, Antwort, Antwortzeit, Kosten und
+  bei Fehlern der Grund, auch ohne Kosten. Ohne Schlüssel findet kein Aufruf statt und es gibt keinen Eintrag.
+- **Monatsbudget technisch erzwungen** (Bauplan V1.1 K und I): `max_cost_usd_per_month = 10.0` für alle KI-Kosten
+  zusammen, Agenten und Critic. 10 USD liegt etwas unter 10 EUR, also auf der sicheren Seite. Das Tagesbudget
+  (2 USD, Eintrag 92) bleibt zusätzlich.
+- **Jeder Agent einzeln schaltbar:** `[agents.active]` news, sentiment, makro, analyse.
+- **Statische Prüfung im Test:** Der Agenten-Code importiert nichts aus Handel, Research oder Oberfläche, nennt
+  keine Börsen- oder Telegram-Schlüssel und schreibt in keine Order-, Positions-, Risiko- oder Einstellungstabelle.
+- **Offen, Entscheidung des Nutzers (Geld):** Eintrag 91 nennt das große Modell (`claude-opus-5-5`), der Bauplan
+  V1.1 ein kleines. Ohne `ANTHROPIC_API_KEY` entstehen keine Kosten. Vorschlag: kleines Modell
+  (`claude-haiku-5-5`) mit Preisen aus der offiziellen Preisliste, sobald der Schlüssel kommt.
+
