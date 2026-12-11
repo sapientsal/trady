@@ -9,9 +9,8 @@ import pytest
 
 from trady.core import db
 from trady.core.models import Candle
-from trady.intelligence.holdout import HoldoutError
 from trady.intelligence.sources import SourceError
-from trady.apps.rehearsal import (DAY, HOUR, Plan, Rehearsal, ReplayWorld, crash, load_candles,
+from trady.apps.rehearsal import (DAY, HOUR, Plan, Rehearsal, RehearsalError, ReplayWorld, crash, load_candles,
                                       report_markdown)
 
 T = 1_700_006_400_000 // DAY * DAY          # Mitternacht UTC
@@ -66,7 +65,7 @@ def source(database):
 def test_the_holdout_is_never_loaded(source):
     end_ok = T + (WARM_DAYS + RUN_DAYS + 1) * DAY
     assert load_candles(source, "bitvavo", ["BTC/EUR"], ["1d"], T, end_ok)
-    with pytest.raises(HoldoutError, match="unberuehrten"):
+    with pytest.raises(RehearsalError, match="unberuehrten"):
         load_candles(source, "bitvavo", ["BTC/EUR"], ["1d"], T, end_ok + HOUR)
 
 

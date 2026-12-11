@@ -46,7 +46,6 @@ from trady.intelligence.agents.sources import FearGreedSource
 from trady.intelligence.dataset import Dataset, allowed_gap_bars
 from trady.intelligence.quality import fill_small_gaps
 from trady.intelligence.sources import SourceError
-from trady.intelligence.store import CandleStore
 from trady.research.engine import Sizing, run_backtest
 from trady.trading.osm import StopFlags
 from trady.trading.risk.rules import PositionCaps
@@ -129,22 +128,27 @@ class ReplayWorld:
 
 def load_candles(source_url: str, exchange: str, markets: list[str], timeframes: list[str], start: int,
                  end: int) -> dict[tuple[str, str], list[Candle]]:
-    """Kerzen aus einer Datenbank mit gespeicherten Kerzen, ueber den Kerzenspeicher mit der Sperre fuer Research:
-    reicht der Zeitraum in den unberuehrten Datensatz, lehnt der Speicher ab (und protokolliert den Versuch)."""
-    src = db.connect(source_url)
-    try:
-        store = CandleStore(src)
+    """Kerzen aus einer Datenbank mit gespeicherten Kerzen, nur lesend (``default_transaction_read_only``).
+
+    Die Quelle darf einen aelteren Schema-Stand haben (die Kerzen aus Phase 2 bleiben unveraendert), darum direkt
+    und nicht ueber den Kerzenspeicher. Die Grenze ist streng: der frueheste Beginn aller Generationen des
+    unberuehrten Datensatzes. Reicht der Zeitraum dorthin, bricht die Probe ab, bevor eine Kerze gelesen wird."""
+    with psycopg.connect(source_url, options="-c default_transaction_read_only=on") as src:
+        holdout = src.execute("SELECT MIN(ts_from) FROM holdout_sets").fetchone()[0]
+        if holdout is None:
+            raise RehearsalError("Die Quelle kennt keinen unberuehrten Datensatz: Grenze unbekannt, Probe abgebrochen.")
+        if end > int(holdout):
+            raise RehearsalError(f"Zeitraum bis {iso(end)} reicht in den unberuehrten Datensatz (ab {iso(int(holdout))}).")
         out = {}
         for market in markets:
             for tf in timeframes:
-                step = timeframe_ms(tf)
-                series = [c for c in store.load(exchange, market, tf, start, end) if c.ts + step <= end]
-                if not series:
+                rows = src.execute("SELECT ts, open, high, low, close, volume FROM candles WHERE exchange = %s AND market = %s"
+                                   " AND timeframe = %s AND ts >= %s AND ts + %s <= %s ORDER BY ts",
+                                   (exchange, market, tf, start, timeframe_ms(tf), end)).fetchall()
+                if not rows:
                     raise RehearsalError(f"Keine Kerzen fuer {exchange} {market} {tf}.")
-                out[(market, tf)] = series
-        return out
-    finally:
-        src.close()
+                out[(market, tf)] = [Candle(*r) for r in rows]
+    return out
 
 
 def crash(candles: dict[tuple[str, str], list[Candle]], market: str, at: int, drop: Decimal) -> None:
