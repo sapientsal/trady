@@ -670,3 +670,21 @@ alte Weg (PaperExecutor, alter RiskManager, Tabelle `orders`) wird vom Handelspr
   V1.1 ein kleines. Ohne `ANTHROPIC_API_KEY` entstehen keine Kosten. Vorschlag: kleines Modell
   (`claude-haiku-5-5`) mit Preisen aus der offiziellen Preisliste, sobald der Schlüssel kommt.
 
+
+## 244. Generalprobe (11.12.2026)
+
+- **Was:** Der ganze Paper-Betrieb läuft im Zeitraffer über ein Jahr echter Kerzen (9.6.2025 bis 4.6.2026, vor
+  dem unberührten Datensatz) mit Störfällen. Danach wird jeder Trade mit dem Backtest verglichen.
+  Werkzeug: `apps/rehearsal.py` und `scripts/generalprobe.py`. Bericht: `docs/GENERALPROBE.md`.
+- **Wo:** in `apps`, nicht in `research`. Die Probe braucht Kommandozeile und Dashboard, und Research darf
+  `apps` nicht importieren.
+- **Quelle:** Die Kerzen kommen aus der Phase-2-Datenbank (Schema 0006). Sie wird nur lesend geöffnet und
+  nicht migriert. Die Holdout-Grenze ist der früheste Beginn aller Generationen.
+- **Order-Weg:** nicht verändert. Die vier Befunde, die ihn oder die Risikogrenzen betreffen, sind Vorschläge
+  und warten auf Prüfung und Entscheidung:
+  1. Stop-Füllung vor dem Kauf, Neustart-Schleife;
+  2. Aufwärmen nach Neustart;
+  3. Drawdown-Pause ohne Meldung und ohne Ende;
+  4. Börsenlimit gleich Startkapital.
+- **Vergleich:** „Gleich“ heißt Preise und Ergebnis exakt gleich, die Zeit in derselben Kerze. Abweichungen in
+  der letzten der 28 Stellen werden eigens gezählt, nicht als gleich.
