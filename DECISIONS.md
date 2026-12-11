@@ -581,3 +581,10 @@ alte Weg (PaperExecutor, alter RiskManager, Tabelle `orders`) wird vom Handelspr
 - Umsetzung: `[tool.uv] override-dependencies = ["orjson; sys_platform == 'never'"]` in `pyproject.toml`; Lock-Dateien
   neu erzeugt. orjson steht nur noch mit einer nie zutreffenden Bedingung im Export, das Image installiert es nicht.
 - Wieder aufnehmen, sobald eine reparierte Version erscheint (das Audit im Test zeigt neue Meldungen).
+
+## 239. Richtung nach der Neurechnung (Entscheidung des Nutzers vom 11.12.2026)
+
+- Erst das Grundgerüst stabilisieren (Phase 4 ohne Order-Weg, Vollprüfung, Paper Trading), die Research-Funktion
+  sucht im Rahmen ihres Budgets weiter nach besseren Strategien (alle durch dasselbe Prüfprogramm).
+- Die Risikogrenzen bleiben unverändert. Später, wenn alles läuft, kann eine riskantere Einstellung als Option
+  geprüft werden; das entscheidet nur der Nutzer, vorbereitet mit Zahlen, nicht vorgeschlagen.
