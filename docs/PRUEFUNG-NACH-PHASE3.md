@@ -62,4 +62,5 @@ Die Vollprüfung startet erst auf Anweisung des Nutzers (nach Samstag 19 Uhr, mi
 | `07fb7f4` | P4-5: Agenten im Schattenmodus abgesichert: eigener Faden mit eigener Verbindung, Zeitgrenze 60 s, jeder Aufruf vollständig protokolliert (Migration 0010), Monatsbudget 10 USD für alle KI-Kosten, jeder Agent einzeln schaltbar (DECISIONS.md 243) | nein: Agenten, Kommandozeile (Critic-Budget), Schema `agent_costs` |
 | `e6034e4` | Zeitgrenze der Agenten ohne float (Regel: keine Gleitkommazahlen in Geld-Modulen) | nein |
 | `e56be7b` | Generalprobe, Werkzeug: ganzer Paper-Betrieb im Zeitraffer auf gespeicherten Kerzen mit Störfällen, Vergleich jedes Trades mit dem Backtest (`apps/rehearsal.py`, `scripts/generalprobe.py`, Test) | nein: benutzt `build_paper` unverändert, liest Kerzen über die Research-Sperre |
-| (dieser Commit) | Generalprobe: Kerzen nur lesend aus der Quelle (älterer Schema-Stand der Phase-2-Daten), strengste Holdout-Grenze | nein |
+| `965951b` | Generalprobe: Kerzen nur lesend aus der Quelle (älterer Schema-Stand der Phase-2-Daten), strengste Holdout-Grenze | nein |
+| (dieser Commit) | Generalprobe: abgebrochener Durchlauf wird Befund, Neustart wie Docker, nach drei Abbrüchen in Folge geordnetes Ende mit Teilbericht | nein |

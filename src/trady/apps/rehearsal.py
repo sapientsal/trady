@@ -248,6 +248,7 @@ class Rehearsal:
         self.markets = [f"{c}/{self.cfg.require('paper.quote')}" for c in self.cfg.require("general.coins")]
         self.result = Result(self.start, self.end)
         self._conns: list[Any] = []
+        self.broken = False
         self.windows: list[tuple[int, int, str]] = []      # Zeitraeume, in denen der Betrieb gestoert war
         self.worker = None
 
@@ -342,12 +343,38 @@ class Rehearsal:
             self.world.now = t
             self._scenarios(t, done, dog)
             t = self.world.now              # nach einer Ausfallzeit geht die Uhr von dort weiter, nie zurueck
-            self._tick(dog)
+            if not self._tick_or_restart(dog):
+                break
+            t = self.world.now
             dense = late_ts <= t < late_ts + 2 * HOUR
             t += 5 * 60_000 if dense else HOUR
         self._finish(dog)
         self.result.seconds = time.monotonic() - began
         return self.result
+
+    def _tick_or_restart(self, dog: heartbeat.Watchdog, attempts: int = 3) -> bool:
+        """Ein Durchlauf. Bricht er unerwartet ab, ist das ein Befund; die Probe startet den Bot dann neu wie Docker
+        (5 Minuten spaeter) und versucht es erneut. Scheitert er ``attempts``-mal in Folge, endet die Probe
+        geordnet (Neustart-Schleife) und liefert, was bis dahin gemessen wurde."""
+        for attempt in range(1, attempts + 1):
+            try:
+                self._tick(dog)
+                return True
+            except Exception as exc:      # der Betrieb wuerde hier abstuerzen: festhalten, neu starten, nicht verschweigen
+                first = str(exc).splitlines()[0][:300]
+                self.finding(f"Durchlauf bricht ab ({type(exc).__name__}: {first}), Versuch {attempt} von {attempts}")
+                self._crash(f"Abbruch des Durchlaufs, Neustart in 5 Minuten (Versuch {attempt})")
+                down = self.world.now
+                self.world.now += 5 * 60_000
+                dog.check()
+                try:
+                    self._boot()
+                except Exception as boot_exc:
+                    self.finding(f"Neustart scheitert ({type(boot_exc).__name__}: {str(boot_exc).splitlines()[0][:300]})")
+                self.windows.append((down, self.world.now, "Absturz durch Fehler im Durchlauf"))
+        self.broken = True
+        self.event("abbruch", f"Neustart-Schleife: {attempts} Durchlaeufe in Folge abgebrochen, Probe endet hier")
+        return False
 
     def _heartbeat_age(self) -> float | None:
         c = db.connect(self.url)
@@ -493,6 +520,13 @@ class Rehearsal:
             " AND o.state IN ('sent', 'confirmed', 'partial')) AS n FROM positions p WHERE p.qty > 0").fetchall()
         r.checks["open_positions_before_stop"] = [(s[0], s[1], int(s[2])) for s in stops]
         self._compare()
+        r.notifications = list(self.world.sent)
+        if self.broken:                    # in der Neustart-Schleife kommt auch /stop nicht mehr an
+            r.checks["after_stop"] = "nicht moeglich: Neustart-Schleife"
+            self._stats()
+            if self.worker is not None:
+                self.worker.stop(timeout=self.hang_seconds + 10)
+            return
         # Ende: /stop aus dem eigenen Chat, alles wird verkauft
         self.world.command("/stop")
         self.world.now += HOUR
