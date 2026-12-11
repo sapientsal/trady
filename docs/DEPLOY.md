@@ -12,7 +12,7 @@ Stand: Paper Trading. Es wird kein echtes Geld bewegt, es braucht keinen Börsen
 | Dienst | Befehl | Zweck |
 |---|---|---|
 | Bot | `trady paper` | Dauerschleife: Kerzen holen, Strategien rechnen, virtuell handeln, Lebenszeichen schreiben |
-| Dashboard | `trady dashboard --host 0.0.0.0 --port 8080` | Übersicht (nur lesend). `/health` für den Wächter gibt es nur mit `TRADY_HEALTH_TOKEN` (mindestens 32 Zeichen, als Bearer-Token) |
+| Dashboard | `trady dashboard --host 0.0.0.0 --port 8080` | Nur lesend: Übersicht, Strategien, Risiko-Zentrum, Journal, Infrastruktur. `/health` für den Wächter gibt es nur mit `TRADY_HEALTH_TOKEN` (mindestens 32 Zeichen, als Bearer-Token) |
 | Research | `trady research-jobs` | Eigener Prozess: Abgleich Paper gegen Backtest, Vorwärtstests, Neu-Optimierung als Vorschlag. Sendet nie Orders |
 | Wächter | `trady watchdog` | Alarm per Telegram, wenn ein Dienst kein Lebenszeichen mehr schreibt (Bot, Spread-Messung, Kerzen, Research, Sicherung; Höchstalter in `[monitoring.services]`). Den Bot erst nach `trady paper-release` |
 | Spread-Messung | `trady record-spread --forever` | Dauerdienst: Spread und Orderbuchtiefe aller Märkte aufzeichnen (Bauplan J). Auswertung mit `trady spread-report` |

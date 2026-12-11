@@ -630,3 +630,22 @@ alte Weg (PaperExecutor, alter RiskManager, Tabelle `orders`) wird vom Handelspr
 - Image: `postgresql-client-16` aus dem offiziellen PostgreSQL-Archiv, Schlüssel gegen den Fingerabdruck
   B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8 geprüft (gleich dem Schlüssel im Ubuntu-Paket postgresql-common).
 
+## 242. Dashboard V1 (P4-4, 11.12.2026)
+
+- Fünf Seiten nach Bauplan V1.1 J: Übersicht (`/`), Strategien (`/strategies`, Paper-Strategien und Register mit
+  Version, Status, Prüfprogramm, Abschlussprüfung, letztem Grund), Risiko-Zentrum (`/risk`, Grenzen, Stand gegen
+  die Grenzen, offene Positionen, Notabschaltung mit Verlauf, Wächter), Journal (`/journal`, Trades, Tagebuch,
+  Agenten im Schattenmodus, Vorschläge), Infrastruktur (`/infrastructure`, Lebenszeichen aller Dienste,
+  Sicherungen, Spread-Messung der letzten 24 Stunden, jüngste Kerze je Reihe, KI-Kosten, Meldungen).
+  Research, Berichte, Einstellungen und Konten stehen nur grau in der Navigation; ihre Adressen gibt es nicht.
+- Nur lesend wie bisher: einziges Formular ist Abmelden, jede Seite verlangt die Anmeldung, jeder Text aus der
+  Datenbank wird maskiert. Ein Test zählt alle Tabellen vor und nach dem Anzeigen aller fünf Seiten.
+- Warnungen (Notabschaltung, kein Lebenszeichen vom Bot, Bot hält an) stehen auf jeder Seite.
+- Stand gegen die Grenzen: gelesen aus dem Zustand, den der Risk Manager führt (Höchststand, Tages- und
+  Wochenbeginn), gerechnet mit dem jüngsten Kurs. Ohne Zustand steht „–“, nie eine Annahme.
+- Ergebnis vor und nach Betriebskosten (Bauplan I): KI-Kosten wie gemessen (USD), umgerechnet mit dem jüngsten
+  USDC-Kurs; ohne Kurs kein Ergebnis nach Kosten. Feste Kosten aus `[operations] fixed_costs_per_month`, anteilig
+  je Tag. Der eingetragene Wert 11 ist eine Schätzung (Server und Storage Box) und muss mit der Rechnung
+  abgeglichen werden.
+- Seiten in `apps/dashboard/pages.py`, Anfragen und Sicherheit bleiben in `app.py`.
+
