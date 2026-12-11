@@ -17,10 +17,11 @@ Stand: Paper Trading. Es wird kein echtes Geld bewegt, es braucht keinen Börsen
 | Wächter | `trady watchdog` | Alarm per Telegram, wenn ein Dienst kein Lebenszeichen mehr schreibt (Bot, Spread-Messung, Kerzen, Research, Sicherung; Höchstalter in `[monitoring.services]`). Den Bot erst nach `trady paper-release` |
 | Spread-Messung | `trady record-spread --forever` | Dauerdienst: Spread und Orderbuchtiefe aller Märkte aufzeichnen (Bauplan J). Auswertung mit `trady spread-report` |
 | Daten | `trady download` (täglich) | Neue Kerzen laden, die letzten 3 Tage nachtragen |
+| Sicherung | `trady backup` (täglich) | Verschlüsselte Sicherung außerhalb des Servers, Wiederherstellung bei jedem Lauf geprüft (siehe unten) |
 
 Alle Dienste nutzen dieselbe PostgreSQL-Datenbank der Umgebung `paper` (`TRADY_DATABASE_URL`).
 Damit Backtest-Läufe für Freigaben zählen, bekommt das Image den Commit als `TRADY_COMMIT` und seine Kennung als `TRADY_IMAGE`.
-Notabschaltung als eigenes Programm, tägliche Sicherung außerhalb des Servers und Monitoring kommen in Phase 4 dazu.
+Notabschaltung als eigenes Programm kommt in Phase 4 dazu.
 
 ## Stufe 0: Server nur für Daten (vor Phase 4)
 
@@ -79,6 +80,33 @@ Nach 7 Tagen: `trady spread-report`. Erst dann kann ein Lauf als Handelsplatz-Va
 7. Spread-Messung und Kerzen laufen schon seit Stufe 0 (siehe oben).
 
 Der Server braucht ausgehenden Zugriff auf `api.bitvavo.com`, `api.telegram.org`, `api.anthropic.com`, `api.alternative.me` und die Nachrichten-Feeds aus `config/default.toml`.
+
+## Tägliche Sicherung
+
+`trady backup` als geplante Aufgabe, täglich (z. B. 02:30 UTC), mit denselben Secrets wie die anderen Dienste und zusätzlich:
+
+- `TRADY_BACKUP_KEY`: Schlüssel, einmal erzeugen mit `trady backup-key`. **Zweimal aufbewahren** (Coolify-Secret und
+  ein Ort außerhalb des Servers, z. B. Passwort-Manager): ohne ihn ist keine Sicherung lesbar.
+- `TRADY_BACKUP_DIR`: Ordner auf einem Speicher **außerhalb des Servers**, als Laufwerk in den Container eingebunden
+  (z. B. eine Hetzner Storage Box über SMB/CIFS oder SSHFS). Ein Ordner auf derselben Platte zählt nicht.
+
+Was ein Lauf tut: Zeilen zählen und sichern aus demselben Schnappschuss, verschlüsseln (AES-256-GCM), in den
+Zielordner schreiben, von dort zurücklesen, in die leere Prüfdatenbank `trady_backup_verify` wiederherstellen und
+jede Tabelle mit dem Manifest vergleichen. Erst danach werden Sicherungen über 14 Stück gelöscht und das
+Lebenszeichen `backup` geschrieben. Jeder Fehler: Alarm per Telegram und Eintrag `backup_failed`. Bleibt die
+Sicherung länger als 26 Stunden aus, meldet sich der Wächter.
+
+Der Datenbank-Benutzer braucht dafür das Recht `CREATEDB` (für die Prüfdatenbank). Das Image bringt `pg_dump`
+und `pg_restore` 16 mit; passen sie nicht zur Hauptversion des Servers, bricht die Sicherung mit Meldung ab.
+
+**Wiederherstellen** (Server verloren oder Datenbank kaputt):
+
+1. Alle Dienste anhalten. Neue, **leere** Datenbank anlegen (PostgreSQL 16).
+2. `TRADY_RESTORE_URL=postgresql://…/neue_db trady backup-restore /pfad/trady-paper-<zeit>.dump.enc`
+   (mit `TRADY_BACKUP_KEY`). Eine Datenbank mit Tabellen wird nie überschrieben.
+3. Der Befehl prüft Prüfsumme, Entschlüsselung und jede Zeilenzahl gegen das Manifest.
+4. `TRADY_DATABASE_URL` aller Dienste auf die neue Datenbank stellen, `trady db upgrade`, dann die Dienste starten.
+   Der Bot gleicht beim Start seine Buchführung mit dem Konto ab (die Börse ist die Wahrheit).
 
 ## Bedienung
 

@@ -24,6 +24,7 @@ import argparse
 import os
 import sys
 import time
+from pathlib import Path
 from datetime import datetime, timezone
 from typing import Any
 
@@ -48,7 +49,7 @@ from trady.core.models import MS_PER_YEAR, iso, timeframe_ms
 from trady.core.strategies.base import all_strategies, get_strategy
 from trady.core.strategies.vol_filter import VolatilityFilter
 from trady.intelligence.agents.llm import AnthropicLLM, MeteredLLM, NoKeyLLM, daily_costs
-from trady.core import heartbeat
+from trady.core import backup, heartbeat
 from trady.core.notify import Notifier
 from trady.trading.risk import config as risk_config
 from trady.trading.risk.limits import GLOBAL, RiskLimitError, load_limits, require_human, seed_limits, set_limit
@@ -919,6 +920,62 @@ def cmd_research_jobs(args, cfg: Config) -> int:
     return 0
 
 
+def _backup_dest(args) -> Path:
+    dest = args.dest or os.environ.get("TRADY_BACKUP_DIR")
+    if not dest:
+        raise ConfigError("Zielordner fehlt: --dest oder TRADY_BACKUP_DIR (Speicher ausserhalb des Servers).")
+    return Path(dest)
+
+
+def cmd_backup(args, cfg: Config) -> int:
+    """Taegliche Sicherung: verschluesselt sichern, in eine leere Pruefdatenbank wiederherstellen, vergleichen."""
+    conn = _conn(args, cfg)
+    notifier = Notifier.from_env(conn)
+    environment = cfg.require("general.environment")
+    try:
+        key = backup.load_key()
+        dest = _backup_dest(args)
+        url = db.database_url()
+        verify_url = backup.reset_verify_db(url, cfg.require("backup.verify_database"))
+        res = backup.backup(url, dest, environment, key, now=datetime.now(timezone.utc), verify_url=verify_url,
+                            keep=int(cfg.require("backup.keep")))
+    except (backup.BackupError, ConfigError, OSError) as exc:
+        db.audit(conn, "backup_failed", {"error": str(exc)})
+        notifier.send("alarm", f"Sicherung fehlgeschlagen: {exc}")
+        print(f"FEHLER: Sicherung fehlgeschlagen: {exc}", file=sys.stderr)
+        return 1
+    db.audit(conn, "backup_done", {"file": res.file.name, "size": res.size, "sha256": res.sha256,
+                                   "tables": len(res.rows), "removed": [p.name for p in res.removed]})
+    heartbeat.beat_service(conn, "backup")
+    print(f"Sicherung {res.file.name}: {res.size} Byte, {len(res.rows)} Tabellen, "
+          f"Wiederherstellung geprueft. Entfernt: {len(res.removed) // 2} alte Sicherung(en).")
+    return 0
+
+
+def cmd_backup_restore(args, cfg: Config) -> int:
+    """Sicherung in eine LEERE Datenbank wiederherstellen (Ziel: TRADY_RESTORE_URL). Ueberschreibt nie."""
+    target = os.environ.get("TRADY_RESTORE_URL")
+    if not target:
+        raise ConfigError("TRADY_RESTORE_URL fehlt: Adresse einer neuen, leeren Datenbank.")
+    file = Path(args.file)
+    try:
+        rows = backup.restore(file, file.with_name(file.name + ".json"), target, backup.load_key())
+    except backup.BackupError as exc:
+        print(f"FEHLER: {exc}", file=sys.stderr)
+        return 1
+    print(f"Wiederhergestellt: {len(rows)} Tabellen, Zeilenzahlen wie im Manifest. Danach die Dienste auf die neue "
+          "Datenbank umstellen (TRADY_DATABASE_URL).")
+    return 0
+
+
+def cmd_backup_key(args, cfg: Config) -> int:
+    """Neuen Schluessel ausgeben, einmal, zum Eintragen als Secret TRADY_BACKUP_KEY. Wird nirgends gespeichert."""
+    print(backup.new_key())
+    print("Als Secret TRADY_BACKUP_KEY eintragen UND an einem zweiten Ort sicher aufbewahren: "
+          "ohne ihn ist keine Sicherung lesbar.", file=sys.stderr)
+    return 0
+
+
 def cmd_db(args, cfg: Config) -> int:
     """Schema anlegen oder auf den neuesten Stand bringen (Alembic)."""
     if args.action == "upgrade":
@@ -1155,6 +1212,17 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("research-jobs", help="Research-Prozess (eigener Dienst neben dem Bot)")
     p.add_argument("--once", action="store_true")
     p.set_defaults(func=cmd_research_jobs)
+
+    p = sub.add_parser("backup", help="Taegliche Sicherung: verschluesseln, wiederherstellen pruefen, alte aufraeumen")
+    p.add_argument("--dest", help="Zielordner ausserhalb des Servers (sonst TRADY_BACKUP_DIR)")
+    p.set_defaults(func=cmd_backup)
+
+    p = sub.add_parser("backup-restore", help="Sicherung in eine leere Datenbank (TRADY_RESTORE_URL) wiederherstellen")
+    p.add_argument("file", help="Datei trady-<umgebung>-<zeit>.dump.enc (Manifest daneben)")
+    p.set_defaults(func=cmd_backup_restore)
+
+    p = sub.add_parser("backup-key", help="Neuen Schluessel fuer TRADY_BACKUP_KEY erzeugen")
+    p.set_defaults(func=cmd_backup_key)
 
     p = sub.add_parser("watchdog", help="Waechter: Alarm, wenn sich ein Dienst nicht mehr meldet")
     p.add_argument("--url", help="/health-Adresse des Dashboards (fuer einen Waechter auf einem anderen Rechner)")

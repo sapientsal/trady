@@ -29,6 +29,16 @@ download = 93600                 # taeglicher Lauf: 26 Stunden
 research-jobs = 3600             # Runde alle 10 Minuten
 backup = 93600                   # taegliche Sicherung
 
+[operations]
+# Feste Betriebskosten je Monat in der Quote-Waehrung (Server und Speicher fuer Sicherungen), fuer
+# "Ergebnis nach Betriebskosten" im Dashboard. SCHAETZUNG (Hetzner CX32 und Storage Box BX11, Stand 12/2026):
+# mit der tatsaechlichen Rechnung abgleichen. KI-Kosten werden je Aufruf gemessen und kommen dazu.
+fixed_costs_per_month = 11
+
+[backup]
+keep = 14                        # so viele taegliche Sicherungen je Umgebung bleiben im Zielordner
+verify_database = "trady_backup_verify"   # leere Pruefdatenbank, wird bei jeder Sicherung neu angelegt
+
 [data]
 max_no_trade_hours = 8           # Bitvavo liefert fuer Intervalle ohne Handel keine Kerze. Bis zu dieser Dauer gilt
                                  # eine Pause als "kein Handel" und wird flach aufgefuellt. Laengere Pausen: kein Backtest.

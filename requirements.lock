@@ -51,7 +51,9 @@ coincurve==21.0.0 ; python_full_version < '3.14' and implementation_name == 'cpy
 colorama==0.4.6 ; sys_platform == 'win32'
     # via pytest
 cryptography==50.0.2
-    # via ccxt
+    # via
+    #   ccxt
+    #   trady
 cyclonedx-python-lib==11.14.0
     # via pip-audit
 defusedxml==0.7.1

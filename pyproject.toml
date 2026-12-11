@@ -13,6 +13,7 @@ dependencies = [
     "psycopg[binary]==3.3.10",
     "alembic==1.20.1",
     "sqlalchemy==2.1.10",
+    "cryptography==50.0.2",           # Verschluesselung der Sicherungen (kam schon ueber ccxt)
 ]
 
 [project.optional-dependencies]

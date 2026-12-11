@@ -609,3 +609,24 @@ alte Weg (PaperExecutor, alter RiskManager, Tabelle `orders`) wird vom Handelspr
   des Bots: ein gemeinsamer Prüfpunkt würde einen Ausfall des Bots verdecken. So fällt auch ein Ausfall des
   Wächters oder des ganzen Servers auf, schon in Stufe 0, in der noch kein Bot läuft.
 
+## 241. Tägliche Sicherung mit Wiederherstellungsprobe (P4-3, 11.12.2026)
+
+- `trady backup` (`core/backup.py`): `pg_dump` im Format custom aus einem exportierten Schnappschuss; in genau
+  diesem Schnappschuss werden die Zeilen jeder Tabelle gezählt. Zählung und Sicherung passen damit exakt
+  zusammen, auch wenn die Dienste weiterschreiben.
+- Verschlüsselung immer, ohne Ersatzweg: AES-256-GCM aus `cryptography` (kam schon über ccxt, jetzt direkt und fest
+  gepinnt), stückweise zu 8 MB. Nummer und Ende-Kennzeichen jedes Stücks sind geprüfter Zusatz: vertauschte,
+  fehlende oder abgeschnittene Stücke fallen auf. Schlüssel nur aus `TRADY_BACKUP_KEY`, nie in Datei, Manifest,
+  Log oder Befehlszeile.
+- Ziel: ein eingebundener Ordner außerhalb des Servers (`TRADY_BACKUP_DIR`). Kein eigener Upload-Client und keine
+  neue Abhängigkeit; die Wahl des Speichers (Storage Box o. ä.) trifft der Nutzer.
+- Probe bei jedem Lauf, nicht nur im Test: die Datei wird aus dem Ziel zurückgelesen, Prüfsumme geprüft,
+  entschlüsselt und in eine leere Prüfdatenbank wiederhergestellt; jede Zeilenzahl und der Schema-Stand müssen
+  dem Manifest entsprechen. Erst dann wird aufgeräumt (14 Stück) und das Lebenszeichen geschrieben.
+- Wiederherstellen nur in eine leere Datenbank, nie über eine bestehende. Die Prüfdatenbank muss „verify“ im Namen
+  tragen und darf nicht die Betriebsdatenbank sein, damit ein Konfigurationsfehler nie echte Daten löscht.
+- Das Passwort der Datenbank geht über die Umgebung an `pg_dump`/`pg_restore`, nicht über die Befehlszeile, und
+  wird aus Fehlermeldungen entfernt. Werkzeuge und Server müssen dieselbe Hauptversion haben, sonst Abbruch.
+- Image: `postgresql-client-16` aus dem offiziellen PostgreSQL-Archiv, Schlüssel gegen den Fingerabdruck
+  B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8 geprüft (gleich dem Schlüssel im Ubuntu-Paket postgresql-common).
+
