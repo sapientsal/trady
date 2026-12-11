@@ -27,6 +27,7 @@ def main() -> int:
     ap.add_argument("--days", type=int, required=True)
     ap.add_argument("--report", required=True)
     ap.add_argument("--short", action="store_true")
+    ap.add_argument("--tick-offset", type=int, default=30, help="Sekunden nach Kerzenschluss bis zum Durchlauf")
     ap.add_argument("--name", default="trady_generalprobe", help="Name der Wegwerf-Datenbanken")
     ap.add_argument("--plan", default="", help="Tage der Stoerfaelle, z. B. outage_day=10,crash_day=110")
     args = ap.parse_args()
@@ -41,7 +42,7 @@ def main() -> int:
             raise SystemExit(f"Unbekannter Eintrag im Plan: {key}")
         setattr(plan, key, float(value) if key.endswith("_day") else int(value))
     rehearsal = Rehearsal(admin_url=args.admin, source_url=args.source, start=start, end=start + args.days * DAY,
-                          plan=plan, name=args.name, log=lambda line: print(line, flush=True))
+                          plan=plan, name=args.name, tick_offset_ms=args.tick_offset * 1000, log=lambda line: print(line, flush=True))
     result = rehearsal.run()
     Path(args.report).write_text(report_markdown(result))
     print(f"Bericht: {args.report}. Befunde: {len(result.findings)}")

@@ -64,4 +64,5 @@ Die Vollprüfung startet erst auf Anweisung des Nutzers (nach Samstag 19 Uhr, mi
 | `e56be7b` | Generalprobe, Werkzeug: ganzer Paper-Betrieb im Zeitraffer auf gespeicherten Kerzen mit Störfällen, Vergleich jedes Trades mit dem Backtest (`apps/rehearsal.py`, `scripts/generalprobe.py`, Test) | nein: benutzt `build_paper` unverändert, liest Kerzen über die Research-Sperre |
 | `965951b` | Generalprobe: Kerzen nur lesend aus der Quelle (älterer Schema-Stand der Phase-2-Daten), strengste Holdout-Grenze | nein |
 | `104a7e0` | Generalprobe: abgebrochener Durchlauf wird Befund, Neustart wie Docker, nach drei Abbrüchen in Folge geordnetes Ende mit Teilbericht | nein |
-| (dieser Commit) | Generalprobe: Auswertung auch nach Neustart-Schleife (Nur-Lese-Sicht), Stops je Position, Rundung in der letzten Stelle eigens gezählt, Ende der Probe im Vergleich, Plan und Name im Skript | nein |
+| `954c870` | Generalprobe: Auswertung auch nach Neustart-Schleife (Nur-Lese-Sicht), Stops je Position, Rundung in der letzten Stelle eigens gezählt, Ende der Probe im Vergleich, Plan und Name im Skript | nein |
+| (dieser Commit) | Generalprobe: Abstand des Durchlaufs zum Kerzenschluss einstellbar (`--tick-offset`) | nein |

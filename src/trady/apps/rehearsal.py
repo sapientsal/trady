@@ -238,13 +238,14 @@ class Result:
 class Rehearsal:
     def __init__(self, *, admin_url: str, source_url: str, start: int, end: int, plan: Plan | None = None,
                  cfg: Config | None = None, exchange: str = "bitvavo", hang_seconds: float = 2.0,
-                 name: str = "trady_generalprobe", agent_wait: float = 30.0, warm_days: int = 420, log: Callable[[str], None] = print) -> None:
+                 name: str = "trady_generalprobe", agent_wait: float = 30.0, warm_days: int = 420, tick_offset_ms: int = 30_000, log: Callable[[str], None] = print) -> None:
         self.admin_url, self.source_url = admin_url, source_url
         self.start, self.end = (start // HOUR) * HOUR, (end // HOUR) * HOUR
         self.plan = plan or Plan()
         self.cfg = cfg or load_config()
         self.exchange, self.hang_seconds, self.name, self.log = exchange, hang_seconds, name, log
         self.agent_wait, self.warm_days = agent_wait, warm_days
+        self.tick_offset_ms = tick_offset_ms      # Durchlauf so lange nach Kerzenschluss (im Betrieb einige Sekunden)
         self.created: list[str] = []
         self.markets = [f"{c}/{self.cfg.require('paper.quote')}" for c in self.cfg.require("general.coins")]
         self.result = Result(self.start, self.end)
@@ -323,7 +324,7 @@ class Rehearsal:
         crash_at = self._at(p.crash_day) + 13 * HOUR
         crash(candles, p.crash_market, crash_at, p.crash_drop)
         self.candles = candles
-        self.world = ReplayWorld(self.exchange, candles, self.start + 30_000)
+        self.world = ReplayWorld(self.exchange, candles, self.start + self.tick_offset_ms)
         self.world.outages.append((self._at(p.outage_day), self._at(p.outage_day) + p.outage_hours * HOUR))
         late_ts = self._at(p.late_day) + 10 * HOUR
         self.world.delays[(self.markets[0], "1h", late_ts)] = p.late_minutes * 60_000
@@ -339,7 +340,7 @@ class Rehearsal:
         self.windows.append((self.world.outages[0][0], self.world.outages[0][1], f"Boerse {p.outage_hours} Stunden weg"))
         self.windows.append((late_ts + HOUR, late_ts + HOUR + p.late_minutes * 60_000, "verspaetete Kerze"))
         done = set()
-        t = self.start + 30_000
+        t = self.start + self.tick_offset_ms
         while t <= self.end:
             self.world.now = t
             self._scenarios(t, done, dog)
