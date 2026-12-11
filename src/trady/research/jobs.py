@@ -14,6 +14,7 @@ from typing import Callable
 
 from trady.core.config import Config
 from trady.core.costs import CostModel
+from trady.core import heartbeat
 from trady.core.db import audit, kv_get, kv_set
 from trady.core.models import timeframe_ms
 from trady.core.notify import Notifier
@@ -111,4 +112,5 @@ class ResearchJobs:
     def run_forever(self, interval: float = 600.0, sleep: Callable[[float], None] = time.sleep) -> None:
         while True:
             self.tick()
+            heartbeat.beat_service(self.conn, "research-jobs")
             sleep(interval)

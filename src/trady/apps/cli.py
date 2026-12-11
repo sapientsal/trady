@@ -132,6 +132,7 @@ def cmd_download(args, cfg: Config) -> int:
     if refresh_days < 0:
         raise SystemExit("--refresh-days darf nicht negativ sein.")
     ok = True
+    loaded = True
     for timeframe in timeframes:
         step = timeframe_ms(timeframe)
         end = (_now_ms() // step) * step          # nur abgeschlossene Kerzen
@@ -148,11 +149,13 @@ def cmd_download(args, cfg: Config) -> int:
                                        refresh_bars=int(refresh_days * 86_400_000 // step))
             except Exception as exc:               # Fehler sichtbar machen, nicht verschlucken
                 print(f"{market} {timeframe}: FEHLER beim Laden: {exc}")
-                ok = False
+                ok = loaded = False
                 continue
             print(f"[{res.pages} Seiten, {res.fetched} neue Kerzen] {res.report.summary()}")
             ok = ok and res.report.ok
     print("\nAlle Daten geladen und geprueft." if ok else "\nACHTUNG: Mindestens eine Reihe hat die Pruefung nicht bestanden.")
+    if loaded:          # Lebenszeichen nur, wenn jede Reihe geladen werden konnte (Pruefbefunde meldet der Bericht)
+        heartbeat.beat_service(conn, "download")
     return 0 if ok else 1
 
 
@@ -507,9 +510,11 @@ def cmd_record_spread(args, cfg: Config) -> int:
     deadline = time.time() + args.minutes * 60
     failing: set[str] = set()
     while True:
+        recorded = 0
         for market in markets:
             try:
                 good = record_sample(conn, source, market, depth=args.depth)
+                recorded += bool(good)
                 if not good:
                     print(f"{market}: leeres oder ungueltiges Orderbuch, uebersprungen")
                 if market in failing:
@@ -520,6 +525,8 @@ def cmd_record_spread(args, cfg: Config) -> int:
                 if market not in failing:
                     failing.add(market)
                     db.audit(conn, "spread_recording_failed", {"market": market, "error": str(exc)})
+        if recorded:            # Lebenszeichen nur, wenn in dieser Runde mindestens eine gueltige Messung gespeichert wurde
+            heartbeat.beat_service(conn, "record-spread")
         if not args.forever and time.time() >= deadline:
             break
         time.sleep(args.interval)
@@ -728,17 +735,55 @@ def cmd_journal(args, cfg: Config) -> int:
     return 0
 
 
+def watched_services(conn, cfg: Config, only: list[str] | None = None) -> dict[str, float]:
+    """Dienste, die der Waechter prueft, mit ihrem erlaubten Hoechstalter in Sekunden.
+
+    Den Handelsprozess ("bot") ausserhalb von dev erst nach der Freigabe des Paper-Betriebs: vorher laeuft er
+    nicht, ein Alarm waere Dauerlaerm. ``only`` beschraenkt auf benannte Dienste; ein unbekannter Name ist ein Fehler.
+    """
+    services = {str(k): float(v) for k, v in cfg.require("monitoring.services").items()}
+    if "bot" not in services:
+        raise ConfigError("monitoring.services.bot fehlt")
+    if any(v <= 0 for v in services.values()):
+        raise ConfigError("monitoring.services: Hoechstalter muss positiv sein")
+    if cfg.require("general.environment") != "dev" and paper_released(conn) is None:
+        services.pop("bot")
+    if only:
+        unknown = [n for n in only if n not in cfg.require("monitoring.services")]
+        if unknown:
+            raise ConfigError(f"Unbekannte Dienste: {', '.join(unknown)}")
+        services = {n: a for n, a in services.items() if n in only}
+    return services
+
+
 def cmd_watchdog(args, cfg: Config) -> int:
-    """Waechter: schlaegt per Telegram Alarm, wenn das Lebenszeichen des Bots ausbleibt."""
+    """Waechter: schlaegt per Telegram Alarm, wenn das Lebenszeichen eines Dienstes ausbleibt."""
     conn = _conn(args, cfg)
     notifier = Notifier.from_env(conn)
-    read = heartbeat.http_age_reader(args.url, os.environ.get("TRADY_HEALTH_TOKEN", "")) if args.url else (lambda: heartbeat.age_seconds(conn))
-    dog = heartbeat.Watchdog(read, notifier.send)
+    token = os.environ.get("TRADY_HEALTH_TOKEN", "")
+    # Eigener Ping-Dienst fuer den Waechter (nicht HEALTHCHECK_URL des Bots: sonst verdeckte er einen Bot-Ausfall).
+    # Bleibt der Ping aus, ist der Waechter oder der ganze Server weg.
+    ping_url = os.environ.get("WATCHDOG_HEALTHCHECK_URL")
+    dogs: dict[str, heartbeat.Watchdog] = {}
     while True:
-        alive = dog.check()
+        services = watched_services(conn, cfg, args.service)
+        for name, max_age in services.items():
+            if name not in dogs:
+                if args.url:
+                    read = heartbeat.http_age_reader(args.url, token, name)
+                elif name == "bot":
+                    read = lambda: heartbeat.age_seconds(conn)
+                else:
+                    read = lambda n=name: heartbeat.service_age(conn, n)
+                label = "Der Bot" if name == "bot" else f"Dienst {name}"
+                dogs[name] = heartbeat.Watchdog(read, notifier.send, max_age=max_age, name=label)
+        results = {name: dogs[name].check() for name in services}
+        if ping_url:
+            heartbeat.external_ping(conn, heartbeat.url_ping(ping_url), "watchdog_ping_error", "watchdog")
         if args.once:
-            print("Bot lebt." if alive else "KEIN LEBENSZEICHEN.")
-            return 0 if alive else 1
+            for name, alive in results.items():
+                print(f"{name}: {'lebt' if alive else 'KEIN LEBENSZEICHEN'}")
+            return 0 if all(results.values()) else 1
         time.sleep(args.interval)
 
 
@@ -1111,8 +1156,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--once", action="store_true")
     p.set_defaults(func=cmd_research_jobs)
 
-    p = sub.add_parser("watchdog", help="Waechter: Alarm, wenn der Bot sich nicht mehr meldet")
+    p = sub.add_parser("watchdog", help="Waechter: Alarm, wenn sich ein Dienst nicht mehr meldet")
     p.add_argument("--url", help="/health-Adresse des Dashboards (fuer einen Waechter auf einem anderen Rechner)")
+    p.add_argument("--service", action="append", help="nur diesen Dienst pruefen (mehrfach moeglich); ohne: alle")
     p.add_argument("--interval", type=float, default=60)
     p.add_argument("--once", action="store_true")
     p.set_defaults(func=cmd_watchdog)

@@ -141,10 +141,10 @@ def test_risk_limits_only_change_with_a_human_actor(env, capsys):
 
 
 def test_watchdog_and_journal_commands(env, capsys):
-    assert cli.main(["--synthetic", "watchdog", "--once"]) == 1             # noch nie ein Lebenszeichen
+    assert cli.main(["--synthetic", "watchdog", "--once", "--service", "bot"]) == 1   # noch nie ein Lebenszeichen
     assert "KEIN LEBENSZEICHEN" in capsys.readouterr().out
     assert cli.main(["--synthetic", "paper", "--ticks", "1"]) == 0
-    assert cli.main(["--synthetic", "watchdog", "--once"]) == 0
+    assert cli.main(["--synthetic", "watchdog", "--once", "--service", "bot"]) == 0
     assert cli.main(["--synthetic", "journal"]) == 0
 
 

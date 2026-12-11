@@ -27,18 +27,55 @@ def beat(conn: Connection, *, clock: Callable[[], float] = time.time,
          ping: Callable[[], None] | None = None) -> None:
     kv_set(conn, KEY, str(int(clock() * 1000)))
     if ping:
-        failed = kv_get(conn, PING_ERROR)
-        try:
-            ping()
-        except Exception as exc:        # der Handel laeuft weiter, aber der Ausfall wird festgehalten (einmal, nicht je Durchlauf)
-            if failed is None:
-                kv_set(conn, PING_ERROR, f"{type(exc).__name__}: {exc}")
-                audit(conn, "heartbeat_ping_failed", {"error": f"{type(exc).__name__}: {exc}"})
-        else:
-            if failed is not None:
-                conn.execute("DELETE FROM kv WHERE key = ?", (PING_ERROR,))
-                conn.commit()
-                audit(conn, "heartbeat_ping_recovered", {})
+        external_ping(conn, ping, PING_ERROR, "heartbeat")
+
+
+def external_ping(conn: Connection, ping: Callable[[], None], error_key: str, event: str) -> bool:
+    """Pingt einen externen Dienst (z. B. healthchecks.io). Ein Fehler haelt den Aufrufer nicht an, wird aber
+    festgehalten: einmal beim Ausfall (``<event>_ping_failed``) und einmal bei der Rueckkehr, nicht je Durchlauf."""
+    failed = kv_get(conn, error_key)
+    try:
+        ping()
+    except Exception as exc:
+        if failed is None:
+            kv_set(conn, error_key, f"{type(exc).__name__}: {exc}")
+            audit(conn, f"{event}_ping_failed", {"error": f"{type(exc).__name__}: {exc}"})
+        return False
+    if failed is not None:
+        conn.execute("DELETE FROM kv WHERE key = ?", (error_key,))
+        conn.commit()
+        audit(conn, f"{event}_ping_recovered", {})
+    return True
+
+
+def service_key(name: str) -> str:
+    """Lebenszeichen je Dienst. Der Handelsprozess ("bot") behaelt seinen bisherigen Schluessel."""
+    if not name or ":" in name:
+        raise ValueError(f"Ungueltiger Dienstname {name!r}")
+    return KEY if name == "bot" else f"{KEY}:{name}"
+
+
+def beat_service(conn: Connection, name: str, *, clock: Callable[[], float] = time.time) -> None:
+    """Lebenszeichen eines Dienstes ausser dem Handelsprozess (Spread-Messung, Download, Research, Sicherung)."""
+    if name == "bot":
+        raise ValueError("Das Lebenszeichen des Handelsprozesses schreibt nur beat()")
+    kv_set(conn, service_key(name), str(int(clock() * 1000)))
+
+
+def service_age(conn: Connection, name: str, *, clock: Callable[[], float] = time.time) -> float | None:
+    last = kv_get(conn, service_key(name))
+    return None if last is None else clock() - int(last) / 1000
+
+
+def service_report(conn: Connection, services: dict[str, float], *,
+                   clock: Callable[[], float] = time.time) -> dict[str, dict[str, float | bool | None]]:
+    """Je Dienst: Alter des Lebenszeichens, erlaubtes Hoechstalter, lebt er."""
+    out = {}
+    for name, max_age in services.items():
+        age = service_age(conn, name, clock=clock)
+        out[name] = {"age_seconds": age, "max_age_seconds": float(max_age),
+                     "alive": age is not None and age <= float(max_age)}
+    return out
 
 
 def url_ping(url: str) -> Callable[[], None]:
@@ -60,10 +97,11 @@ class Watchdog:
     """Externer Waechter. Meldet einmal beim Ausfall und einmal bei der Rueckkehr, nicht in Dauerschleife."""
 
     def __init__(self, read_age: Callable[[], float | None], notify: Callable[[str, str], object],
-                 max_age: float = MAX_AGE_S) -> None:
+                 max_age: float = MAX_AGE_S, name: str = "Der Bot") -> None:
         self.read_age = read_age
         self.notify = notify
         self.max_age = max_age
+        self.name = name
         self.down = False
 
     def check(self) -> bool:
@@ -76,14 +114,14 @@ class Watchdog:
         if not alive and not self.down:
             self.down = True
             detail = "kein Lebenszeichen" if age is None else f"letztes Lebenszeichen vor {age / 60:.0f} Minuten"
-            self.notify("alarm", f"Der Bot meldet sich nicht ({detail}). Bitte pruefen.")
+            self.notify("alarm", f"{self.name} meldet sich nicht ({detail}). Bitte pruefen.")
         elif alive and self.down:
             self.down = False
-            self.notify("alarm", "Der Bot meldet sich wieder.")
+            self.notify("alarm", f"{self.name} meldet sich wieder.")
         return alive
 
 
-def http_age_reader(url: str, token: str) -> Callable[[], float | None]:
+def http_age_reader(url: str, token: str, service: str = "bot") -> Callable[[], float | None]:
     """Liest das Alter des Lebenszeichens vom Dashboard (``/health``), fuer einen Waechter auf einem anderen Rechner.
 
     ``/health`` verlangt das Token aus ``TRADY_HEALTH_TOKEN``; es wird als Bearer-Token mitgeschickt.
@@ -94,6 +132,12 @@ def http_age_reader(url: str, token: str) -> Callable[[], float | None]:
     def read() -> float | None:
         req = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"})
         with urllib.request.urlopen(req, timeout=10) as resp:
-            return json.loads(resp.read().decode()).get("heartbeat_age_seconds")
+            data = json.loads(resp.read().decode())
+        if service == "bot":
+            return data.get("heartbeat_age_seconds")
+        entry = data.get("services", {}).get(service)
+        if entry is None:
+            raise ValueError(f"/health kennt den Dienst {service!r} nicht")
+        return entry.get("age_seconds")
 
     return read

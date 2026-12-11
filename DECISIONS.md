@@ -588,3 +588,24 @@ alte Weg (PaperExecutor, alter RiskManager, Tabelle `orders`) wird vom Handelspr
   sucht im Rahmen ihres Budgets weiter nach besseren Strategien (alle durch dasselbe Prüfprogramm).
 - Die Risikogrenzen bleiben unverändert. Später, wenn alles läuft, kann eine riskantere Einstellung als Option
   geprüft werden; das entscheidet nur der Nutzer, vorbereitet mit Zahlen, nicht vorgeschlagen.
+
+## 240. Wächter für alle Dienste (P4-2, 11.12.2026)
+
+- Jeder Dauer- oder geplante Dienst schreibt ein eigenes Lebenszeichen (`heartbeat:<dienst>` in `kv`):
+  Spread-Messung nach jeder Runde mit mindestens einer gültigen Messung, Kerzen-Download nur, wenn jede Reihe
+  geladen werden konnte (Prüfbefunde meldet der Bericht), Research-Prozess nach jeder Runde, Sicherung (P4-3)
+  nach jeder geprüften Sicherung. Das Lebenszeichen des Handelsprozesses bleibt unter dem alten Schlüssel und
+  wird nur von ihm selbst geschrieben.
+- Erlaubtes Höchstalter je Dienst in `[monitoring.services]`: Bot 5 Minuten, Spread-Messung 15 Minuten,
+  Research 1 Stunde, Download und Sicherung 26 Stunden (täglicher Lauf plus Spielraum).
+- `trady watchdog` prüft alle Dienste aus der Konfiguration, meldet je Dienst einmal beim Ausfall und einmal bei der
+  Rückkehr. Den Bot außerhalb von dev erst nach `trady paper-release`, sonst wäre der Alarm Dauerlärm, solange
+  Paper Trading gesperrt ist. `--service` beschränkt auf einzelne Dienste.
+- Ein Wächter auf einem anderen Rechner liest `/health` (Token wie bisher); die Antwort enthält jetzt je Dienst
+  Alter, Höchstalter und „lebt“. Ein Dienst, den `/health` nicht kennt, ist ein Alarm, keine stille Annahme.
+- Ohne `TELEGRAM_BOT_TOKEN` und `TELEGRAM_CHAT_ID` landen die Alarme nur im Audit-Log. Für den Betrieb auf dem
+  Server braucht der Wächter deshalb den Telegram-Zugang.
+- Der Wächter pingt einen eigenen externen Prüfpunkt (`WATCHDOG_HEALTHCHECK_URL`), getrennt von `HEALTHCHECK_URL`
+  des Bots: ein gemeinsamer Prüfpunkt würde einen Ausfall des Bots verdecken. So fällt auch ein Ausfall des
+  Wächters oder des ganzen Servers auf, schon in Stufe 0, in der noch kein Bot läuft.
+

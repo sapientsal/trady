@@ -53,4 +53,6 @@ Die Vollprüfung startet erst auf Anweisung des Nutzers (nach Samstag 19 Uhr, mi
 | `8888061` | c) Konto nur für Trady; Einträge zu den Entscheidungen 1 bis 4; Prüfsummen-Test für die geschützten Module; diese Liste | nein: Doku, Tests, Konfigurationskommentare |
 | `a4874a7`, `2a59fac`, `2778d25`, `6017708` | a) Zwischenstände: gemeinsame Größenfunktion, Engine-Version 2, exakter Vergleich Paper gegen Backtest, Neurechnung der Swing-Strategien aus Phase 2, Tests, Prüfsummen | ja: `core/sizing.py`, `trading/risk/rules.py`, `trading/portfolio.py`, `trading/engine.py`, `trading/setup.py`, `research/engine.py`, `research/compare.py`, `research/runs.py`, `research/controls.py` (erlaubte Änderung a) |
 | `c3d3c35` | a) abgeschlossen: volle Suite grün bis auf das Abhängigkeits-Audit | nein: nur diese Liste |
-| (dieser Commit) | orjson (über ccxt) aus den Abhängigkeiten genommen: neue Schwachstellen ohne reparierte Version (DECISIONS.md 238) | nein: Abhängigkeiten, Lock-Dateien |
+| `ca76135` | orjson (über ccxt) aus den Abhängigkeiten genommen: neue Schwachstellen ohne reparierte Version (DECISIONS.md 238) | nein: Abhängigkeiten, Lock-Dateien |
+| `c4aacc9` | DECISIONS 239: Richtung nach der Neurechnung (Entscheidung des Nutzers) | nein: nur Doku |
+| (dieser Commit) | P4-2: Lebenszeichen je Dienst (Spread-Messung, Kerzen, Research, Sicherung), Wächter prüft alle Dienste, `/health` mit Diensten (DECISIONS.md 240) | nein: `core/heartbeat.py`, Kommandozeile, Dashboard `/health`, `research/jobs.py`, Konfiguration `[monitoring.services]` |

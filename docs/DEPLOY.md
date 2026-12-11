@@ -14,7 +14,7 @@ Stand: Paper Trading. Es wird kein echtes Geld bewegt, es braucht keinen Börsen
 | Bot | `trady paper` | Dauerschleife: Kerzen holen, Strategien rechnen, virtuell handeln, Lebenszeichen schreiben |
 | Dashboard | `trady dashboard --host 0.0.0.0 --port 8080` | Übersicht (nur lesend). `/health` für den Wächter gibt es nur mit `TRADY_HEALTH_TOKEN` (mindestens 32 Zeichen, als Bearer-Token) |
 | Research | `trady research-jobs` | Eigener Prozess: Abgleich Paper gegen Backtest, Vorwärtstests, Neu-Optimierung als Vorschlag. Sendet nie Orders |
-| Wächter | `trady watchdog` | Alarm per Telegram, wenn das Lebenszeichen ausbleibt |
+| Wächter | `trady watchdog` | Alarm per Telegram, wenn ein Dienst kein Lebenszeichen mehr schreibt (Bot, Spread-Messung, Kerzen, Research, Sicherung; Höchstalter in `[monitoring.services]`). Den Bot erst nach `trady paper-release` |
 | Spread-Messung | `trady record-spread --forever` | Dauerdienst: Spread und Orderbuchtiefe aller Märkte aufzeichnen (Bauplan J). Auswertung mit `trady spread-report` |
 | Daten | `trady download` (täglich) | Neue Kerzen laden, die letzten 3 Tage nachtragen |
 
@@ -46,7 +46,15 @@ rund 15 GB, dazu Sicherungen. Derselbe Server reicht später für Paper Trading 
 | Kerzen | `trady download --timeframes 1m 5m 15m 1h 1d --years 8` | geplante Aufgabe, täglich; der erste Lauf lädt die ganze Historie |
 | Kraken-Archiv | `trady kraken-fetch --dest /data/kraken-archiv` (lädt und prüft die Teile), dann `trady kraken-import --zip … --sha256 … --dest /data/kraken`, danach `trady kraken-sample` | einmalig, siehe `docs/KRAKEN.md` |
 
-6. Ausgehende Verbindungen: nur `api.bitvavo.com`, `api.kraken.com`, `assets.kraken.com`. Eingehend: nur SSH
+6. Wächter: `trady watchdog` als Dauerdienst. Er meldet, wenn die Spread-Messung länger als 15 Minuten oder der
+   Kerzen-Download länger als 26 Stunden kein Lebenszeichen schreibt. Ohne `TELEGRAM_BOT_TOKEN` und
+   `TELEGRAM_CHAT_ID` stehen die Alarme nur im Audit-Log; für Stufe 0 deshalb diese beiden Secrets ergänzen.
+   Prüfen von Hand: `trady watchdog --once` (Ausgabe je Dienst „lebt“ oder „KEIN LEBENSZEICHEN“).
+   Fällt der ganze Server aus, schweigt auch der Wächter: dafür `WATCHDOG_HEALTHCHECK_URL` (eigener Prüfpunkt bei
+   einem externen Dienst wie healthchecks.io, den der Wächter jede Minute anpingt; nicht derselbe wie
+   `HEALTHCHECK_URL` des Bots) oder ein zweiter Wächter auf einem anderen Rechner mit
+   `trady watchdog --url https://…/health` (`TRADY_HEALTH_TOKEN`).
+7. Ausgehende Verbindungen: nur `api.bitvavo.com`, `api.kraken.com`, `assets.kraken.com`, `api.telegram.org`. Eingehend: nur SSH
    (Schlüssel, kein Passwort) und Coolify.
 
 Nach 7 Tagen: `trady spread-report`. Erst dann kann ein Lauf als Handelsplatz-Validierung zählen.

@@ -67,7 +67,7 @@ def test_every_endpoint_needs_authentication(app):
         assert status == 401 and b"heartbeat" not in body
     ok = {"authorization": f"Bearer {HEALTH_TOKEN}"}
     status, _, body = guarded.handle("GET", "/health", ok)
-    assert status == 200 and json.loads(body) == {"alive": False, "heartbeat_age_seconds": None}
+    assert status == 200 and {k: v for k, v in json.loads(body).items() if k != "services"} == {"alive": False, "heartbeat_age_seconds": None}
     heartbeat.beat(app.conn, clock=lambda: app.clock["t"] - 30)
     assert json.loads(guarded.handle("GET", "/health", ok)[2])["alive"] is True
     with pytest.raises(ValueError):

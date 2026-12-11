@@ -20,6 +20,15 @@ daytrading = "USDC"
 [orders]
 max_per_minute = 10
 
+# Waechter (trady watchdog): Hoechstalter des Lebenszeichens je Dienst in Sekunden. Der Handelsprozess ("bot") wird
+# erst ueberwacht, wenn der Paper-Betrieb freigegeben ist (trady paper-release).
+[monitoring.services]
+bot = 300
+record-spread = 900              # schreibt nach jeder Runde ueber alle Maerkte
+download = 93600                 # taeglicher Lauf: 26 Stunden
+research-jobs = 3600             # Runde alle 10 Minuten
+backup = 93600                   # taegliche Sicherung
+
 [data]
 max_no_trade_hours = 8           # Bitvavo liefert fuer Intervalle ohne Handel keine Kerze. Bis zu dieser Dauer gilt
                                  # eine Pause als "kein Handel" und wird flach aufgefuellt. Laengere Pausen: kein Backtest.

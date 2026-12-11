@@ -318,7 +318,9 @@ class Dashboard:
                 if not self._health_allowed(headers):
                     return 401, self._headers(content="text/plain; charset=utf-8"), b"Nicht angemeldet."
                 age = heartbeat.age_seconds(conn, clock=self._clock)
-                data = {"alive": age is not None and age <= heartbeat.MAX_AGE_S, "heartbeat_age_seconds": age}
+                others = {str(k): float(v) for k, v in self.cfg.require("monitoring.services").items() if k != "bot"}
+                data = {"alive": age is not None and age <= heartbeat.MAX_AGE_S, "heartbeat_age_seconds": age,
+                        "services": heartbeat.service_report(conn, others, clock=self._clock)}
                 return 200, self._headers(content="application/json"), json.dumps(data, default=jsonable).encode()
             cookies = SimpleCookie(headers.get("Cookie", ""))
             token = cookies[COOKIE].value if COOKIE in cookies else None
