@@ -10,7 +10,9 @@ from __future__ import annotations
 from trady.core.money import jsonable
 
 import json
+import logging
 import os
+import threading
 from trady.core.db import Connection
 import time
 from collections import deque
@@ -115,6 +117,57 @@ class AgentService:
             self.evaluate(signal_id, context, now)
             done += 1
         return done
+
+
+class AgentWorker:
+    """Eigener Faden fuer die Agenten. Der Handelsprozess legt Signale nur in die Warteschlange (``hook``); Quellen
+    abrufen und Modelle fragen geschieht hier. Ein langsamer Feed oder ein haengender Modellaufruf haelt so weder
+    Kerzen noch Lebenszeichen des Bots auf (Schattenmodus: auch keine Wirkung auf die Zeit).
+
+    Der Dienst braucht eine EIGENE Datenbankverbindung: eine Verbindung darf nicht von zwei Faeden benutzt werden.
+    ``ensure`` ruft der Handelsprozess bei jedem Durchlauf auf; er startet den Faden und startet ihn nach einem
+    Absturz neu (mit Eintrag im Protokoll)."""
+
+    def __init__(self, service: AgentService, *, interval: float = 5.0, name: str = "trady-agenten") -> None:
+        self.service, self.interval, self.name = service, interval, name
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self.restarts = 0
+
+    def ensure(self) -> None:
+        if self._thread is not None and self._thread.is_alive():
+            return
+        if self._thread is not None:
+            self.restarts += 1
+            audit(self.service.conn, "agent_worker_restarted", {"restarts": self.restarts})
+        self._stop.clear()
+        self._thread = threading.Thread(target=self._run, name=self.name, daemon=True)
+        self._thread.start()
+
+    def stop(self, timeout: float = 10.0) -> None:
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join(timeout)
+
+    @property
+    def alive(self) -> bool:
+        return self._thread is not None and self._thread.is_alive()
+
+    def _run(self) -> None:
+        log = logging.getLogger("trady.agents")
+        while not self._stop.is_set():
+            try:
+                self.service.process()
+            except Exception as exc:        # ein Fehler der Agenten beendet nur diesen Durchlauf, nie den Handel
+                log.exception("Agenten-Durchlauf fehlgeschlagen")
+                try:
+                    audit(self.service.conn, "agent_error", {"agent": "worker", "error": repr(exc)})
+                except Exception:
+                    # Auch die Datenbank der Agenten ist weg: Faden beenden; ensure() startet ihn neu und
+                    # protokolliert das. Der Fehler steht bereits im Log (oben).
+                    log.exception("Agenten-Fehler nicht protokollierbar, Faden endet")
+                    return
+            self._stop.wait(self.interval)
 
 
 def build_agents(conn: Connection, cfg: Config, *, llm: LLM | None = None, env: dict[str, str] | None = None,

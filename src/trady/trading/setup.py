@@ -6,7 +6,7 @@ from trady.core.db import Connection
 import time
 from typing import Any, Callable
 
-from trady.intelligence.agents.service import build_agents
+from trady.intelligence.agents.service import AgentWorker, build_agents
 from trady.core.costs import CostModel
 from trady.core.config import Config, ConfigError
 from trady.intelligence.store import CandleStore
@@ -16,7 +16,7 @@ from trady.trading.osm import OrderStateManager
 from trady.trading.portfolio import PortfolioConfig, PortfolioManager
 from trady.trading.risk.rules import RiskState
 from trady.trading.report import LearningLoop
-from trady.core import heartbeat
+from trady.core import db, heartbeat
 from trady.core.money import dec
 from trady.core.notify import Notifier
 from trady.trading.risk import config as risk_config
@@ -126,9 +126,13 @@ def build_paper(conn: Connection, cfg: Config, *, source: Any = None, prices: An
 
     background = []
     if agents is not False and cfg.require("agents.enabled"):
-        agents = agents or build_agents(conn, cfg, clock=clock, notify=notifier.send)
+        if agents is None:      # eigene Verbindung: die Agenten laufen in ihrem eigenen Faden (AgentWorker)
+            agent_conn = db.connect()
+            agents = build_agents(agent_conn, cfg, clock=clock, notify=Notifier.from_env(agent_conn).send)
+        if agents.conn is conn:
+            raise ConfigError("Die Agenten brauchen eine eigene Datenbankverbindung (eigener Faden).")
         agents.attach(engine)
-        background.append(agents.process)
+        background.append(AgentWorker(agents).ensure)
     background.append(LearningLoop(engine, notifier, clock=clock).tick)
     runner = LiveRunner(engine, source, prices, store, notifier, clock=clock, sleep=sleep, ping=ping,
                         background=background, max_no_trade_hours=cfg.require("data.max_no_trade_hours"))
