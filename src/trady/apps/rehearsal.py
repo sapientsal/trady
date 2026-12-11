@@ -52,6 +52,7 @@ from trady.trading.risk.rules import PositionCaps
 from trady.trading.setup import build_paper, strategy_factories
 
 HOUR = 3_600_000
+TINY = Decimal("1e-20")     # relative Abweichung, die nur aus der Rundung auf 28 Stellen kommen kann
 DAY = 86_400_000
 OWN_CHAT = 4242
 FOREIGN_CHAT = 666
@@ -364,7 +365,7 @@ class Rehearsal:
                 first = str(exc).splitlines()[0][:300]
                 self.finding(f"Durchlauf bricht ab ({type(exc).__name__}: {first}), Versuch {attempt} von {attempts}")
                 self._crash(f"Abbruch des Durchlaufs, Neustart in 5 Minuten (Versuch {attempt})")
-                down = self.world.now
+                down = (self.world.now // HOUR - 1) * HOUR       # gestoert ab der Kerze, die der Durchlauf verarbeitete
                 self.world.now += 5 * 60_000
                 dog.check()
                 try:
@@ -507,18 +508,29 @@ class Rehearsal:
 
     def _finish(self, dog: heartbeat.Watchdog) -> None:
         r = self.result
+        if self.broken:
+            # Der Bot kommt nicht mehr hoch: ausgewertet wird mit einer Nur-Lese-Sicht wie bei ``trady status``
+            self._crash("Probe endet, Auswertung mit Nur-Lese-Sicht")
+            conn = db.connect()
+            self._conns = [conn]
+            self.engine, _ = build_paper(conn, self.cfg, read_only=True)
+            self.conn, self.worker = conn, None
         conn = self.conn
         # Dashboard: alle Seiten, nur lesend
         r.checks["dashboard"] = self._dashboard()
         r.checks["windows"] = [(iso(a), iso(b), label) for a, b, label in self.windows]
-        # Abgleich und Ordnung im Orderbuch, vor dem Ende
-        r.checks["reconcile_before_stop"] = [str(d) for d in self.engine.reconcile()]
+        # Abgleich und Ordnung im Orderbuch, vor dem Ende (in der Neustart-Schleife nicht moeglich: er braucht den Bot)
+        r.checks["reconcile_before_stop"] = ("nicht moeglich: Neustart-Schleife" if self.broken
+                                             else [str(d) for d in self.engine.reconcile()])
         dup = conn.execute("SELECT COUNT(*) FROM (SELECT client_order_id FROM osm_orders GROUP BY 1 HAVING COUNT(*) > 1) d").fetchone()[0]
         r.checks["duplicate_client_order_ids"] = int(dup)
         stops = conn.execute(
-            "SELECT p.strategy, p.market, (SELECT COUNT(*) FROM osm_orders o WHERE o.market = p.market AND o.purpose = 'stop'"
-            " AND o.state IN ('sent', 'confirmed', 'partial')) AS n FROM positions p WHERE p.qty > 0").fetchall()
+            "SELECT p.strategy, p.market, (SELECT COUNT(*) FROM osm_orders o WHERE o.market = p.market AND o.strategy = p.strategy AND o.purpose = 'stop'"
+            " AND o.state IN ('acknowledged', 'partially_filled')) AS n FROM positions p WHERE p.qty > 0").fetchall()
         r.checks["open_positions_before_stop"] = [(s[0], s[1], int(s[2])) for s in stops]
+        for strategy, market, n in r.checks["open_positions_before_stop"]:
+            if n != 1:
+                self.finding(f"Offene Position {strategy} {market} hat {n} Stops an der Boerse statt genau einem")
         self._compare()
         r.notifications = list(self.world.sent)
         if self.broken:                    # in der Neustart-Schleife kommt auch /stop nicht mehr an
@@ -545,7 +557,8 @@ class Rehearsal:
     def _dashboard(self) -> dict[str, int]:
         conn = db.connect()
         try:
-            auth.create_user(conn, "probe", "generalprobe-passwort", now=int(self.world.now))
+            if conn.execute("SELECT 1 FROM users WHERE username = ?", ("probe",)).fetchone() is None:   # Auswertung erneut
+                auth.create_user(conn, "probe", "generalprobe-passwort", now=int(self.world.now))
             app = Dashboard(db.connect, self.cfg, clock=self.world.clock, secure_cookie=False)
             status, headers, _ = app.handle("POST", "/login", {}, b"username=probe&password=generalprobe-passwort")
             cookie = {"Cookie": headers.get("Set-Cookie", "").split(";")[0]}
@@ -592,7 +605,7 @@ class Rehearsal:
                                  " FROM journal WHERE strategy = ? AND mode = 'paper' AND exit_ts IS NOT NULL ORDER BY entry_ts, market",
                                  (name,)).fetchall()
             used: set[int] = set()
-            same = other_qty = 0
+            same = other_qty = rounding = 0
             lag = 0
             explained, unexplained = [], []
 
@@ -600,6 +613,10 @@ class Rehearsal:
                 (explained if why else unexplained).append(f"{text} ({why or 'unerklaert'})")
 
             for e in paper:
+                if e["exit_ts"] + step > cutoff:      # Ausstieg in der Kerze, die zum Ende der Probe noch laeuft
+                    explained.append(f"Ende der Probe: {e['market']} {iso(e['entry_ts'])} bis {iso(e['exit_ts'])}, "
+                                     f"im Backtest ist die Kerze noch offen")
+                    continue
                 k = next((i for i, t in enumerate(back) if i not in used and t.market == e["market"]
                           and 0 <= e["entry_ts"] - t.entry_ts < step), None)
                 if k is None:
@@ -609,6 +626,13 @@ class Rehearsal:
                 used.add(k)
                 t = back[k]
                 in_bar = 0 <= e["exit_ts"] - t.exit_ts < step
+                if in_bar and (e["entry_price"], e["exit_price"], e["pnl_pct"]) != (t.entry_price, t.exit_price, t.pnl_pct) \
+                        and all(abs(x - y) <= abs(y) * TINY for x, y in ((e["entry_price"], t.entry_price),
+                                (e["exit_price"], t.exit_price), (e["pnl_pct"], t.pnl_pct))):
+                    rounding += 1          # gleich bis auf die letzte der 28 Stellen: eigens gezaehlt, nicht als gleich
+                    explained.append(f"Rundung: {e['market']} {iso(e['entry_ts'])}, Ausstieg {e['exit_price']} gegen "
+                                     f"{t.exit_price}, Ergebnis {e['pnl_pct']} gegen {t.pnl_pct}")
+                    continue
                 if (e["entry_price"], e["exit_price"], e["pnl_pct"]) == (t.entry_price, t.exit_price, t.pnl_pct) and in_bar:
                     same += 1
                     other_qty += e["qty"] != t.qty
@@ -624,7 +648,7 @@ class Rehearsal:
                 why = self._explain(t.entry_ts, t.exit_ts + step, step) or self._refused(name, t.market, t.entry_ts, step)
                 sort(f"nur Backtest: {t.market} {iso(t.entry_ts)} bis {iso(t.exit_ts)}, Ergebnis {t.pnl_pct:.4%}", why)
             r.trades[name] = {"timeframe": timeframe, "paper": len(paper), "backtest": len(back), "exact": same,
-                              "exact_other_qty": other_qty, "max_lag_s": lag // 1000,
+                              "exact_other_qty": other_qty, "max_lag_s": lag // 1000, "rounding": rounding,
                               "explained": explained, "unexplained": unexplained}
             for u in unexplained:
                 self.finding(f"{name}: {u}")
@@ -680,7 +704,8 @@ def report_markdown(res: Result, *, title: str = "Generalprobe") -> str:
             continue
         lines.append(f"- **{name}** ({t['timeframe']}): Paper {t['paper']}, Backtest {t['backtest']} abgeschlossene Trades. "
                      f"Gleich (Preise und Ergebnis exakt, Zeit in derselben Kerze): {t['exact']}, davon mit anderer Menge "
-                     f"{t['exact_other_qty']}; groesster Zeitversatz {t['max_lag_s']} s. Durch Stoerfall oder Ablehnung erklaert: "
+                     f"{t['exact_other_qty']}; nur in der letzten Stelle verschieden (Rundung): {t['rounding']}; groesster "
+                     f"Zeitversatz {t['max_lag_s']} s. Durch Stoerfall, Ablehnung oder Ende der Probe erklaert: "
                      f"{len(t['explained'])}, unerklaert: {len(t['unexplained'])}")
         lines += [f"  - {x}" for x in t["explained"] + t["unexplained"]]
     lines += ["", "## Waechter", ""] + ([f"- {iso(a)}: {x}" for a, x in res.watchdog] or ["- keine Meldung"])

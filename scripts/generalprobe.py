@@ -6,7 +6,7 @@ Server von ``--admin`` an und liest die Quelle nur):
     TRADY_ENV=dev python scripts/generalprobe.py --admin postgresql://postgres@127.0.0.1:52379/postgres \\
         --source postgresql://postgres@127.0.0.1:52379/trady_dev --start 2025-06-09 --days 360 --report docs/GENERALPROBE.md
 
-``--short``: alle Stoerfaelle in den ersten Tagen (zum Ausprobieren).
+``--short``: alle Stoerfaelle in den ersten Tagen (zum Ausprobieren). ``--plan``: Tage einzeln setzen.
 Der Zeitraum muss vor dem unberuehrten Datensatz enden, sonst bricht die Probe ab.
 """
 
@@ -27,14 +27,21 @@ def main() -> int:
     ap.add_argument("--days", type=int, required=True)
     ap.add_argument("--report", required=True)
     ap.add_argument("--short", action="store_true")
+    ap.add_argument("--name", default="trady_generalprobe", help="Name der Wegwerf-Datenbanken")
+    ap.add_argument("--plan", default="", help="Tage der Stoerfaelle, z. B. outage_day=10,crash_day=110")
     args = ap.parse_args()
     start = to_ms(datetime.fromisoformat(args.start).replace(tzinfo=timezone.utc))
     plan = Plan()
     if args.short:
         plan = Plan(outage_day=2, late_day=3, restart_day=4, db_loss_day=6, backup_day=8, telegram_day=9, pause_day=10,
                     pause_days=2, crash_day=14)
+    for item in filter(None, args.plan.split(",")):
+        key, value = item.split("=")
+        if key not in Plan.__dataclass_fields__ or not key.endswith(("_day", "_days", "_hours")):
+            raise SystemExit(f"Unbekannter Eintrag im Plan: {key}")
+        setattr(plan, key, float(value) if key.endswith("_day") else int(value))
     rehearsal = Rehearsal(admin_url=args.admin, source_url=args.source, start=start, end=start + args.days * DAY,
-                          plan=plan, log=lambda line: print(line, flush=True))
+                          plan=plan, name=args.name, log=lambda line: print(line, flush=True))
     result = rehearsal.run()
     Path(args.report).write_text(report_markdown(result))
     print(f"Bericht: {args.report}. Befunde: {len(result.findings)}")
