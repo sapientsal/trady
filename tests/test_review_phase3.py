@@ -148,3 +148,105 @@ def test_p3_f01_an_unbookable_fill_pauses_and_reports_instead_of_stalling_the_bo
     assert sorted(p["market"] for p in engine._positions()) == [M, E]
     assert len([t for k, t in engine.alerts if "nicht buchbar" in t]) == 1
     assert engine.flatten("Test", actor="admin") == "confirmed" and engine._positions() == []
+
+
+# --- P3-F11: Neustart waermt ab demselben Punkt auf wie der erste Start -------------------------------------
+
+RSI_START = T0 + 300 * HOUR
+RSI_HOURS = 1500
+
+
+def _rsi_candles():
+    import tests.test_runner as R
+    full = R.SyntheticSource(start=T0, end=R.END, seed=4, max_limit=100_000)
+    return {m: full.fetch_candles(m, "1h", T0, 100_000) for m in R.MARKETS}
+
+
+def _hours_where_a_fresh_warmup_decides_differently():
+    """Stunden, an denen ein RSI mit nur 65 Kerzen Vorlauf (altes Aufwaermen) ein anderes Ziel hat als der durchgehende."""
+    import tests.test_runner as R
+    from trady.core.strategies.mean_reversion import RsiMeanReversion
+
+    candles = _rsi_candles()
+    lead = candles[R.MARKETS[0]]
+    first = min(i for i, c in enumerate(lead) if c.ts >= RSI_START - 65 * HOUR)
+    n = min(len(c) for c in candles.values())
+
+    def targets(strategy, i):
+        return {x.market: x.target_weight for x in strategy.handle_bar(lead[i].ts, {m: candles[m][i] for m in R.MARKETS})}
+
+    through, full = RsiMeanReversion(R.MARKETS), {}
+    for i in range(first, n):
+        full[i] = targets(through, i)
+    out = []
+    for r in range(first + 85, n - 30):
+        fresh = RsiMeanReversion(R.MARKETS)
+        for i in range(r - 65, r + 1):
+            sig = targets(fresh, i)
+        if sig != full[r] and RSI_START <= lead[r].ts < RSI_START + (RSI_HOURS - 50) * HOUR:
+            out.append((lead[r].ts - RSI_START) // HOUR)
+    return out
+
+
+def _run_rsi(new_database, restarts):
+    import tests.test_runner as R
+    from trady.core.strategies.mean_reversion import RsiMeanReversion
+    from trady.intelligence.dataset import Dataset
+    from trady.intelligence.store import CandleStore
+    from trady.research.engine import run_backtest
+    from trady.trading.runner import LiveRunner
+
+    def boot(conn, world):
+        engine, notifier = R.engine_for(conn, world, strategies=[(RsiMeanReversion(R.MARKETS), D(1000))], **R.LOOSE)
+        runner = LiveRunner(engine, world, world, CandleStore(conn, full_access="trading"), notifier, clock=world.clock,
+                            sleep=lambda s: None)
+        runner.start()
+        return runner
+
+    new_database()
+    conn = db.connect()
+    world = R.World(RSI_START)
+    runner = boot(conn, world)
+    for i in range(RSI_HOURS):
+        world.now += HOUR
+        runner.tick()
+        if i in restarts:
+            conn.close()                       # Absturz: neuer Prozess, neue Verbindung, Aufwaermen, Abgleich
+            conn = db.connect()
+            runner = boot(conn, world)
+            assert runner.engine.reconcile() == []
+    paper = conn.execute("SELECT * FROM journal ORDER BY exit_ts, market").fetchall()
+    cut = {m: [c for c in cs if c.ts <= world.now] for m, cs in _rsi_candles().items()}
+    strategy = RsiMeanReversion(R.MARKETS)
+    backtest = run_backtest(strategy, Dataset("s", "1h", cut, "dev"), R.COSTS, eval_start=RSI_START,
+                            protective_stop=strategy.stop_distance(), sizing=T.sizing_of(runner.engine))
+    return paper, backtest
+
+
+def test_p3_f11_restarts_do_not_change_the_trades_of_rsi_reversion(new_database):
+    """Vorher: nach einem Neustart waermte der Runner nur mit Vorlauf + 50 Kerzen auf. RSI (geglaettet) und der
+    Zaehler der Haltedauer haengen vom Startpunkt ab, ``rsi_reversion`` entschied danach anders: ein Trade fehlte.
+    Jetzt: dieselben Trades wie ohne Neustart und wie im Backtest, exakt, auch nach mehreren Neustarts genau an den
+    Stellen, an denen das alte Aufwaermen abwich."""
+    hours = _hours_where_a_fresh_warmup_decides_differently()
+    assert len(hours) >= 3                                   # die Daten enthalten den Fall wirklich
+    restarts = {hours[0] - 1, hours[len(hours) // 2] - 1, hours[-1] - 1}
+    plain, backtest = _run_rsi(new_database, set())
+    assert len(plain) >= 20
+    T.assert_same_trades(plain, backtest)
+    crashed, backtest_again = _run_rsi(new_database, restarts)
+    T.assert_same_trades(crashed, backtest_again)
+    assert [tuple(r)[2:] for r in crashed] == [tuple(r)[2:] for r in plain]         # alles ausser id und Konto
+
+
+def test_p3_f11_the_warm_up_anchor_is_kept_until_the_strategy_changes(conn):
+    engine = T.build(conn)
+    engine.add_strategy(T.Scripted([M], {}), timeframe="1h", capital=D(1000))
+    assert engine.warm_anchor("scripted", T0) == T0
+    assert engine.warm_anchor("scripted", T0 + 500 * HOUR) == T0             # Neustart: derselbe Punkt
+    assert T.count(conn, "SELECT COUNT(*) FROM audit_log WHERE event = 'warm_anchor_set'") == 1
+
+    again = T.build(db.connect())                                            # andere Parameter: andere Rechnung
+    again.add_strategy(T.Scripted([M], {}, stop=D("0.2")), timeframe="1h", capital=D(1000))
+    assert again.warm_anchor("scripted", T0 + 500 * HOUR) == T0 + 500 * HOUR
+    assert T.count(conn, "SELECT COUNT(*) FROM audit_log WHERE event = 'warm_anchor_set'") == 2

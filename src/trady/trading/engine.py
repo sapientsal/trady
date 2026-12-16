@@ -134,8 +134,28 @@ class TradingEngine:
                 (self.account_id, self.mode, strategy.name, done)).fetchall():
             self.slots[strategy.name].tracker.targets[row["market"]] = row["target_weight"]
 
-    def warm_up(self, timeframe: str, history: dict[str, list[Candle]]) -> int:
-        """Fuettert die Strategien mit vergangenen Kerzen, ohne zu handeln. Liefert die Anzahl Kerzen."""
+    def warm_anchor(self, strategy: str, proposed: int) -> int:
+        """Ab welcher Kerze diese Strategie aufgewaermt wird. Beim ersten Start gilt ``proposed`` und wird gespeichert;
+        bei jedem Neustart gilt derselbe Punkt wieder. So rechnet die Strategie nach einem Neustart dieselbe Folge
+        wie ohne (P3-F11): Indikatoren mit langem Gedaechtnis (RSI) und Zaehler (Haltedauer) haengen vom Startpunkt ab.
+        Andere Parameter oder Maerkte sind eine andere Rechnung und bekommen einen neuen Startpunkt."""
+        slot = self.slots[strategy]
+        mark = json.dumps({"params": slot.strategy.params, "markets": slot.strategy.markets, "timeframe": slot.timeframe},
+                          sort_keys=True, default=str)
+        key = self._key("warm_anchor", strategy)
+        stored = self._get(key)
+        if stored is not None:
+            saved = json.loads(stored)
+            if saved["mark"] == mark:
+                return int(saved["ts"])
+        self._put(key, json.dumps({"ts": int(proposed), "mark": mark}, sort_keys=True))
+        audit(self.conn, "warm_anchor_set", {"strategy": strategy, "ts": int(proposed), "replaced": stored is not None},
+              account_id=self.account_id)
+        return int(proposed)
+
+    def warm_up(self, timeframe: str, history: dict[str, list[Candle]], since: dict[str, int] | None = None) -> int:
+        """Fuettert die Strategien mit vergangenen Kerzen, ohne zu handeln. Liefert die Anzahl Kerzen.
+        ``since``: je Strategie die erste Kerze ihres Aufwaermens (``warm_anchor``); ohne Angabe alle Kerzen."""
         by_ts: dict[int, dict[str, Candle]] = {}
         for market, candles in history.items():
             for c in candles:
@@ -144,6 +164,8 @@ class TradingEngine:
         for ts in sorted(by_ts):
             self._observe(timeframe, by_ts[ts])
             for slot in self._slots(timeframe):
+                if since is not None and ts < since[slot.strategy.name]:
+                    continue
                 slot.strategy.handle_bar(ts, {m: c for m, c in by_ts[ts].items() if m in slot.strategy.markets})
             last = max(last, ts)
         if by_ts:

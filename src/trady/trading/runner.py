@@ -119,9 +119,16 @@ class LiveRunner:
             # Kerzen, die die Engine schon verarbeitet hat, dienen nur dem Aufwaermen
             done = self.engine._last_processed(timeframe)
             first = done + step if done >= 0 else end
+            # Jede Strategie wird ab demselben Punkt aufgewaermt wie bei ihrem ersten Start (P3-F11). Beim ersten Start
+            # ist das ``end - need``, wie bisher und wie im taeglichen Abgleich mit dem Backtest.
+            since = {s.strategy.name: self.engine.warm_anchor(s.strategy.name, end - need * step)
+                     for s in self.engine._slots(timeframe)}
+            start = min(since.values())
             for market in markets:
-                start = end - need * step
-                cursor = start
+                # Was schon gespeichert ist, wird nicht neu geholt: die Strategie soll beim Neustart genau die Kerzen
+                # wiedersehen, die sie vorher gesehen hat. Geholt wird nur, was seit der juengsten gespeicherten fehlt.
+                span = self.store.span(self.source.name, market, timeframe) if done >= 0 else None
+                cursor = start if span is None or span[0] > start else max(start, min(span[1] + step, end - need * step))
                 while cursor < end:
                     batch = self.source.fetch_candles(market, timeframe, cursor, self.source.max_limit)
                     batch = [c for c in batch if cursor <= c.ts < end]
@@ -143,7 +150,7 @@ class LiveRunner:
                 # Erster Start kurz nach Kerzenschluss, und die juengste Kerze eines Marktes ist noch unterwegs: diese
                 # Kerze gehoert nicht zum Aufwaermen. Der erste Durchlauf holt und verarbeitet sie fuer alle Maerkte.
                 first = newest
-            self.engine.warm_up(timeframe, {m: [c for c in cs if c.ts < first] for m, cs in history.items()})
+            self.engine.warm_up(timeframe, {m: [c for c in cs if c.ts < first] for m, cs in history.items()}, since)
         self.engine.osm.start(quotes={self.engine.quote})                 # Unbekanntes klaeren, offene Orders nachsehen (nach jedem Neustart)
         diffs = self.engine.reconcile()
         self._last_reconcile = self._clock()
