@@ -250,3 +250,83 @@ def test_p3_f11_the_warm_up_anchor_is_kept_until_the_strategy_changes(conn):
     again.add_strategy(T.Scripted([M], {}, stop=D("0.2")), timeframe="1h", capital=D(1000))
     assert again.warm_anchor("scripted", T0 + 500 * HOUR) == T0 + 500 * HOUR
     assert T.count(conn, "SELECT COUNT(*) FROM audit_log WHERE event = 'warm_anchor_set'") == 2
+
+
+# --- Luecken der Tests, die die Pruefung Teil 2 per Mutation fand (M4, M8, M9) ----------------------------------
+
+def test_p3_f01_nothing_is_booked_ahead_of_an_unbookable_fill_of_the_same_position(monkeypatch):
+    """M4: Der Kauf ist nicht buchbar, danach verkauft der Stop. Der Verkauf darf nicht vor dem Kauf gebucht werden
+    (sonst stuende ein Verkauf ohne Bestand im Buch); beide werden nachgeholt, in der richtigen Reihenfolge."""
+    conn, engine = engine_with({0: [Signal(M, 1.0, "rein")]})
+    real = engine_module.book_fill
+    monkeypatch.setattr(engine_module, "book_fill",
+                        lambda conn_, **kw: (_ for _ in ()).throw(LedgerError("kein Euro-Kurs")) if kw["side"] == "buy"
+                        else real(conn_, **kw))
+    bars = [{M: Candle(T0, D(100), D(101), D(99), D(100), 10)},
+            {M: Candle(T0 + HOUR, D(100), D(101), D(99), D(100), 10)}]
+    drive(engine, HOUR, bars, 30_000)                                   # Kauf ausgefuehrt, aber nicht buchbar
+    # der Stop liegt noch nicht (keine Position im Buch): ein Verkauf an der Boerse von Hand, wie eine fremde Fuellung
+    assert T.count(conn, "SELECT COUNT(*) FROM trades") == 0
+    fills = conn.execute("SELECT f.fill_id, o.side FROM osm_fills f JOIN osm_orders o ON o.id = f.order_id ORDER BY f.id").fetchall()
+    assert [f["side"] for f in fills] == ["buy"]
+    # eine zweite Ausfuehrung derselben Position kommt dazu (hier: derselbe Kauf-Datensatz als Verkauf nachgebildet)
+    conn.execute("INSERT INTO osm_orders (account_id, mode, client_order_id, strategy, market, side, order_type, purpose, qty,"
+                 " state, filled, created_ts, updated_ts) SELECT account_id, mode, ?, strategy, market, 'sell', 'market', 'exit',"
+                 " qty, 'filled', qty, created_ts + 1, updated_ts + 1 FROM osm_orders WHERE side = 'buy'", (S1,))
+    conn.execute("INSERT INTO osm_fills (account_id, order_id, fill_id, ts, qty, price, fee, fee_currency)"
+                 " SELECT account_id, (SELECT id FROM osm_orders WHERE client_order_id = ?), 'spaeter', ts + 60000, qty,"
+                 " price, fee, fee_currency FROM osm_fills", (S1,))
+    conn.commit()
+    engine._sync()
+    assert T.count(conn, "SELECT COUNT(*) FROM trades") == 0            # der Verkauf wird NICHT vorgezogen
+    monkeypatch.setattr(engine_module, "book_fill", real)
+    engine._sync()
+    assert [r["side"] for r in conn.execute("SELECT side FROM trades ORDER BY id")] == ["buy", "sell"]
+
+
+def test_p3_f11_each_strategy_warms_up_from_its_own_anchor(conn):
+    """M9: zwei Strategien im selben Zeitrahmen mit verschiedenen Startpunkten. Jede sieht beim Aufwaermen nur die
+    Kerzen ab ihrem eigenen Punkt, nicht ab dem fruehesten."""
+    engine = T.build(conn, ranking=("a", "b"))
+    early, late = T.Scripted([M], {}, name="a"), T.Scripted([M], {}, name="b")
+    engine.add_strategy(early, timeframe="1h", capital=D(500))
+    engine.add_strategy(late, timeframe="1h", capital=D(500))
+    history = {M: [Candle(T0 + i * HOUR, D(100), D(101), D(99), D(100), 10) for i in range(10)]}
+    engine.warm_up("1h", history, {"a": T0, "b": T0 + 6 * HOUR})
+    assert (early.i, late.i) == (10, 4)
+
+
+def test_p3_f11_a_restart_does_not_fetch_old_candles_again(new_database):
+    """M8: Beim Neustart wird nur geholt, was seit der juengsten gespeicherten Kerze fehlt (hoechstens das Fenster des
+    ersten Starts). Die alten Kerzen kommen aus dem eigenen Speicher: genau die, die die Strategie schon gesehen hat,
+    und die Zahl der Abrufe an der Boerse waechst nicht mit der Betriebsdauer."""
+    import tests.test_runner as R
+    from trady.intelligence.store import CandleStore
+    from trady.trading.runner import LiveRunner
+
+    new_database()
+    conn, world, engine, runner = R.build()
+    start = world.now
+    runner.start()
+    for _ in range(400):
+        world.now += HOUR
+        runner.tick()
+    old = world.now - 100 * HOUR                 # aelter als das Fenster, das ein Neustart noch holt
+    conn.execute("UPDATE candles SET volume = volume + 1 WHERE timeframe = '1h' AND ts < ?", (old,))
+    conn.commit()                                # Markierung: wuerde neu geholt, verschwaende sie wieder
+    total = "SELECT COUNT(*), SUM(volume) FROM candles WHERE timeframe = '1h' AND ts < ?"
+    before = tuple(conn.execute(total, (old,)).fetchone())
+    assert before[0] > 500 and start < old
+    asked = []
+    fetch = world.fetch_candles
+    world.fetch_candles = lambda market, timeframe, since, limit: asked.append(since) or fetch(market, timeframe, since, limit)
+    conn.close()
+    conn = db.connect()
+    engine, notifier = R.engine_for(conn, world, **R.LOOSE)
+    again = LiveRunner(engine, world, world, CandleStore(conn, full_access="trading"), notifier, clock=world.clock,
+                       sleep=lambda s: None)
+    again.start()
+    assert asked and min(asked) >= world.now - 71 * HOUR             # nur das juengste Fenster (Vorlauf 20 + 50)
+    assert len(asked) == len(R.MARKETS)                              # ein Abruf je Markt, nach 400 Stunden Betrieb
+    assert tuple(conn.execute(total, (old,)).fetchone()) == before     # alte Kerzen unveraendert aus dem Speicher
+    assert engine.slots["sma_trend"].strategy.bars_seen == 70 + 400    # aufgewaermt ab dem Startpunkt des ersten Starts

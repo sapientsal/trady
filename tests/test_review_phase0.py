@@ -692,7 +692,7 @@ def test_sell_below_minimum_size_stays_open_and_is_sold_when_possible():
 
 
 def test_exit_is_caught_up_after_release_even_across_a_restart():
-    """Klarstellung zu N6 (BAUPLAN-AENDERUNGEN, 10.12.2026): ein Ausstieg, der waehrend eines Halts entschieden
+    """Klarstellung zu N7 (BAUPLAN-AENDERUNGEN, 10.12.2026): ein Ausstieg, der waehrend eines Halts entschieden
     wurde, wird nach der Freigabe nachgeholt, auch ueber einen Neustart hinweg. (Eine gescheiterte Stornierung haelt
     den Handel auf dem neuen Weg nicht mehr an; die Order bleibt bekannt, naechster Versuch zur naechsten Kerze.)"""
     script = {0: [Signal(M, 1.0)], 2: [Signal(M, 0.0)]}
@@ -712,7 +712,7 @@ def test_exit_is_caught_up_after_release_even_across_a_restart():
 
 
 def test_refused_entry_is_not_caught_up_after_release():
-    """Klarstellung zu N6 (BAUPLAN-AENDERUNGEN, 10.12.2026; DECISIONS.md, 236): ein Einstieg, der waehrend eines Stopps abgelehnt wurde, wird nach der
+    """Klarstellung zu N7 (BAUPLAN-AENDERUNGEN, 10.12.2026; DECISIONS.md, 236): ein Einstieg, der waehrend eines Stopps abgelehnt wurde, wird nach der
     Freigabe NICHT nachgeholt (er waere so veraltet wie ein Einstieg auf alten Daten). Ein Ausstieg dagegen schon."""
     conn, engine = setup()
     engine.add_strategy(Scripted([M], {2: [Signal(M, 1.0)], 5: [Signal(M, 0.0)], 6: [Signal(M, 1.0)]}),

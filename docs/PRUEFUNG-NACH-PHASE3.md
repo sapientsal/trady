@@ -36,7 +36,7 @@ Order-Weg) und b) (Fehlerbremse im Order State Manager). Alle stehen in `docs/BA
 ## Zusätzlicher Auftrag an den Prüfer (Vorgabe vom 10.12.2026)
 
 - Volle Suite auf einem frischen Checkout des letzten Commits ausführen, nicht im Arbeitsverzeichnis.
-- DECISIONS.md 236 gegen die Korrektur N6 prüfen (Klarstellung in `docs/BAUPLAN-AENDERUNGEN.md`, 10.12.2026).
+- DECISIONS.md 236 gegen die Korrektur N7 prüfen (im Auftrag irrtümlich N6 genannt) (Klarstellung in `docs/BAUPLAN-AENDERUNGEN.md`, 10.12.2026).
 - Den Test aus a) prüfen (exakter Vergleich Paper gegen Backtest, eigene Toleranz nur bei verspäteter Kerze).
 - Prüfen, ob durch den Wegfall der alten Grenzen (Kurssprung, Volatilitätsziel, Orders je Minute, Gesamtverlust
   30 %) eine Schutzlücke entstanden ist.
@@ -74,4 +74,5 @@ Die Vollprüfung startet erst auf Anweisung des Nutzers (nach Samstag 19 Uhr, mi
 | `df61215` | Bericht der unabhängigen Prüfung Teil 2, Runde 1 (`REVIEW-TEIL2.md`, Belege in `docs/belege-teil2/`): nicht bestanden, 3 mittel (Wächter, Sicherung, Generalprobe); Korrekturen P3-F01 und P3-F11 an der Ursache bestätigt | nein: nur Bericht und Belege |
 | `7995020` | Korrektur T2-F01: Wächter wiederholt eine nicht zugestellte Meldung, startet nicht ohne Telegram, überlebt einen Ausfall der Datenbank | nein: `core/heartbeat.py`, Kommandozeile |
 | `67d0a75` | Korrektur T2-F02: `trady backup` protokolliert und meldet jeden Fehler, Text ohne Passwort | nein: Kommandozeile |
-| (dieser Commit) | Korrektur T2-F03: Generalprobe erklärt eine Abweichung nur noch durch Ablehnung zur selben Kerze oder durch eine Ausführung in der Ausfallzeit; verspätete Kerze ohne Fenster; offene Positionen am Ende verglichen; mit einer Strategie allein auch die Menge exakt (`--strategy`) | nein: `apps/rehearsal.py`, Skript, Tests |
+| `e093272` | Korrektur T2-F03: Generalprobe erklärt eine Abweichung nur noch durch Ablehnung zur selben Kerze oder durch eine Ausführung in der Ausfallzeit; verspätete Kerze ohne Fenster; offene Positionen am Ende verglichen; mit einer Strategie allein auch die Menge exakt (`--strategy`) | nein: `apps/rehearsal.py`, Skript, Tests |
+| (dieser Commit) | Tests für die drei Lücken aus Teil 2 (Reihenfolge der Buchungen je Position, Startpunkt je Strategie, kein erneutes Abholen alter Kerzen); Fundnummer N7 statt N6 berichtigt | nein: Tests und Doku |

@@ -509,7 +509,7 @@ alte Weg (PaperExecutor, alter RiskManager, Tabelle `orders`) wird vom Handelspr
 - **Kein Einstieg** bei veralteten Daten, gestörter Datenquelle, gestörter Börse oder gesetztem
   Stopp-Kennzeichen; abgelehnt wird mit Grund in `portfolio_decisions`. **Ein abgelehnter Einstieg wird nach der
   Freigabe nicht nachgeholt.** Er wäre so veraltet wie ein Einstieg auf alten Daten. Das ändert Nachprüfung
-  Phase 0, N6: Ein Ausstieg wird nachgeholt, ein Einstieg nicht. Das Bauplan legt das nicht fest; es ist eine
+  Phase 0, N7 (am 16.12.2026 berichtigt, vorher irrtümlich N6): Ein Ausstieg wird nachgeholt, ein Einstieg nicht. Das Bauplan legt das nicht fest; es ist eine
   Entscheidung innerhalb seiner Regeln, keine Abweichung.
 - **Strategien sehen jede Kerze, auch während eines Halts** (offener Punkt 7). Nach der Freigabe ist kein Neustart
   nötig.
