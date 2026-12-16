@@ -298,13 +298,44 @@ class TradingEngine:
             " FROM osm_fills f JOIN osm_orders o ON o.id = f.order_id WHERE o.account_id = ? AND o.mode = ?"
             " AND NOT EXISTS (SELECT 1 FROM trades t WHERE t.account_id = o.account_id AND t.mode = o.mode"
             " AND t.fill_id = f.fill_id) ORDER BY f.id", (self.account_id, self.mode)).fetchall()
+        blocked: set[tuple[str, str]] = set()
+        booked = 0
         for row in rows:
+            key = (row["strategy"], row["market"])
+            if key in blocked:          # Reihenfolge je Position bleibt: nach einer nicht buchbaren wird nichts vorgezogen
+                continue
             try:
                 self._book(row)
+                booked += 1
+            except Exception as exc:
+                self.conn.rollback()
+                if self.conn.lost or isinstance(exc, ExecutionError):
+                    raise               # Datenbank oder Boerse weg: das behandelt der Aufrufer, nichts ist verloren
+                blocked.add(key)
+                self._booking_failed(row, exc)
             except BaseException:
                 self.conn.rollback()
                 raise
-        return len(rows)
+        return booked
+
+    def _booking_failed(self, row: Row, exc: Exception) -> None:
+        """Eine bestaetigte Ausfuehrung laesst sich nicht buchen (z. B. Gebuehr in fremder Waehrung, kein Euro-Kurs,
+        Pruefregel der Datenbank). Das darf den Bot nicht ohne Kennzeichen lahmlegen (P3-F01): Handel pausieren,
+        einmal melden, die uebrigen Positionen weiter buchen. Die Ausfuehrung bleibt offen und wird bei jedem
+        Durchlauf erneut versucht; Start, Abgleich und Notabschaltung scheitern daran nicht."""
+        key = self._key("booking_failed", row["fill_id"])
+        if self._get(key) is not None:
+            return
+        reason = str(exc).splitlines()[0][:300] if str(exc) else type(exc).__name__
+        self._put(key, reason)
+        self.conn.commit()
+        audit(self.conn, "booking_failed", {"fill_id": row["fill_id"], "strategy": row["strategy"], "market": row["market"],
+                                            "purpose": row["purpose"], "error": f"{type(exc).__name__}: {reason}"},
+              account_id=self.account_id)
+        if self.osm.flags.level() == "none":       # eine laufende Pause oder Glattstellung bleibt, wie sie ist
+            self.osm.flags.set("pause", actor="engine", reason=f"Ausfuehrung {row['fill_id']} nicht buchbar: {reason}"[:500])
+        self._alert("fehler", f"Ausfuehrung nicht buchbar ({row['strategy']} {row['market']}, {row['purpose']}): {reason}. "
+                              "Handel pausiert, Position im Buch stimmt nicht mit der Boerse ueberein. Bitte pruefen.")
 
     def _book(self, f: Row) -> None:
         strategy, market, side = f["strategy"], f["market"], Side(f["side"])

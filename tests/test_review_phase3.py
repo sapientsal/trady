@@ -1,0 +1,150 @@
+"""Korrekturen aus der unabhaengigen Pruefung von Phase 3 (REVIEW-PHASE3.md). Je Fund mindestens ein Test, der
+vor der Korrektur fehlschlug."""
+
+import json
+import uuid
+from decimal import Decimal as D
+
+import pytest
+
+import tests.test_trading as T
+from tests.conftest import HOUR, T0
+from trady.core import db
+from trady.core.costs import stop_fill_price
+from trady.core.models import Candle, Side, Signal
+from trady.trading import engine as engine_module
+from trady.trading.exchange.paper_venue import PaperVenue
+from trady.trading.ledger import LedgerError
+
+M, E = "BTC/EUR", "ETH/EUR"
+K1, S1, S2 = (str(uuid.UUID(int=n)) for n in (1, 2, 3))
+
+
+def drive(engine, timeframe_ms, bars, offset_ms):
+    """Wie ``replay``, aber der Durchlauf liegt ``offset_ms`` nach Eroeffnung und Schluss der Kerze, wie im Betrieb.
+    ``bars``: Liste von {Markt: Kerze}."""
+    for by_market in bars:
+        ts = next(iter(by_market.values())).ts
+        engine.clock.t = (ts + offset_ms) / 1000
+        engine.on_open("1h", ts, {m: c.open for m, c in by_market.items()})
+        engine.clock.t = (ts + timeframe_ms + offset_ms) / 1000
+        engine.on_close("1h", ts, by_market, now=ts + timeframe_ms + offset_ms)
+
+
+def stop_in_entry_candle():
+    # Kerze 0: Signal. Kerze 1: Kauf zur Eroeffnung (100), Tief 80: der Stop (10 % unter Einstand) greift in derselben Kerze
+    return [{M: Candle(T0, D(100), D(101), D(99), D(100), 10)},
+            {M: Candle(T0 + HOUR, D(100), D(101), D(80), D(95), 10)},
+            {M: Candle(T0 + 2 * HOUR, D(95), D(96), D(94), D(95), 10)}]
+
+
+def engine_with(script, markets=(M,), **kw):
+    conn, engine = T.setup(**kw)
+    engine.add_strategy(T.Scripted(list(markets), script), timeframe="1h", capital=D(1000))
+    engine.set_reserve("EUR", D(0))
+    return conn, engine
+
+
+def journal(conn):
+    return [tuple(r) for r in conn.execute("SELECT market, entry_ts, exit_ts, qty, entry_price, exit_price, pnl, pnl_pct,"
+                                           " exit_reason FROM journal ORDER BY id").fetchall()]
+
+
+# --- P3-F01: Stop in der Einstiegskerze, Durchlauf einige Sekunden nach Kerzenschluss ---------------------
+
+@pytest.mark.parametrize("offset_ms", [1_000, 30_000, 59 * 60_000])
+def test_p3_f01_stop_in_the_entry_candle_is_booked_when_the_tick_is_late(offset_ms, new_database):
+    """Vorher: die Stop-Ausfuehrung trug den Kerzenbeginn und lag vor dem Kauf, das Transaktionsbuch lehnte ab,
+    jeder weitere Durchlauf und jeder Neustart brach ab."""
+    conn, engine = engine_with({0: [Signal(M, 1.0, "rein")]})
+    drive(engine, HOUR, stop_in_entry_candle(), offset_ms)
+    (trade,) = journal(conn)
+    entry_ts, exit_ts = trade[1], trade[2]
+    assert entry_ts == T0 + HOUR + offset_ms                      # Kauf zur Zeit des Durchlaufs
+    assert entry_ts <= exit_ts < T0 + 2 * HOUR                    # Stop nie vor dem Kauf, aber in derselben Kerze
+    assert trade[8] == "Stop-Loss an der Boerse"
+    assert engine._positions() == [] and engine.venue.balances().get("BTC", D(0)) == 0
+    assert engine.reconcile() == [] and engine.osm.flags.level() == "none"
+    lot = conn.execute("SELECT acquired_ts, disposed_ts, holding_days FROM transaction_lots").fetchone()
+    assert lot["acquired_ts"] <= lot["disposed_ts"] and lot["holding_days"] == 0
+
+    # und ein Neustart auf dieser Datenbank laeuft durch
+    again = T.build(db.connect())
+    again.add_strategy(T.Scripted([M], {}), timeframe="1h", capital=D(1000))
+    again.osm.start(quotes={"EUR"})
+    assert again.reconcile() == []
+
+    # Menge, Preise und Ergebnis sind dieselben wie bei einem Durchlauf genau zum Kerzenschluss (= Backtest)
+    new_database()
+    conn0, engine0 = engine_with({0: [Signal(M, 1.0, "rein")]})
+    drive(engine0, HOUR, stop_in_entry_candle(), 0)
+    (exact,) = journal(conn0)
+    assert trade[3:8] == exact[3:8] and exact[1:3] == (T0 + HOUR, T0 + HOUR)
+
+
+def test_p3_f01_paper_venue_never_fills_before_the_order_existed(conn):
+    now = {"t": T0 + 30_000}
+    v = PaperVenue(conn, T.COSTS, mode="paper", clock=lambda: now["t"])
+    v.deposit("EUR", 1000)
+    v.set_price(M, 100)
+    buy = v.place(M, Side.BUY, "market", client_order_id=K1, operator_id=1, amount=D(1))
+    stop = v.place(M, Side.SELL, "stopLoss", client_order_id=S1, operator_id=1, amount=D(1), trigger_price=D(90))
+    bar = Candle(T0, D(100), D(101), D(80), D(95), 10)
+    (fill,) = v.apply_bar(M, bar)
+    assert fill.ts == T0 + 30_000 >= buy.fills[0].ts                 # die spaetere von Kerzenbeginn und Orderzeit
+    assert fill.price == stop_fill_price(D(90), bar, T.COSTS)        # Preis wie im Backtest
+    # eine Order aus einer frueheren Kerze wird weiter zum Kerzenbeginn ausgefuehrt
+    v.deposit("BTC", 1)
+    old = v.place(M, Side.SELL, "stopLoss", client_order_id=S2, operator_id=1, amount=D(1), trigger_price=D(90))
+    (later,) = v.apply_bar(M, Candle(T0 + HOUR, D(95), D(96), D(85), D(88), 10))
+    assert later.ts == T0 + HOUR and later.client_order_id == old.client_order_id and stop.client_order_id == S1
+
+
+def test_p3_f01_saved_state_without_order_time_fills_at_candle_start(conn):
+    """Zustand von vor der Korrektur: der Zeitpunkt der Order fehlt. Dann gilt der Kerzenbeginn, ausdruecklich."""
+    now = {"t": T0 + 30_000}
+    v = PaperVenue(conn, T.COSTS, mode="paper", clock=lambda: now["t"])
+    v.deposit("BTC", 1)
+    v.set_price(M, 100)
+    v.place(M, Side.SELL, "stopLoss", client_order_id=S1, operator_id=1, amount=D(1), trigger_price=D(90))
+    state = json.loads(conn.execute("SELECT state_json FROM sim_venue_state").fetchone()[0])
+    assert state["orders"][0]["placed_ts"] == T0 + 30_000            # neu: steht im gespeicherten Zustand
+    del state["orders"][0]["placed_ts"]
+    conn.execute("UPDATE sim_venue_state SET state_json = ?", (json.dumps(state),))
+    conn.commit()
+    again = PaperVenue(conn, T.COSTS, mode="paper", clock=lambda: now["t"])
+    (fill,) = again.apply_bar(M, Candle(T0, D(100), D(101), D(80), D(95), 10))
+    assert fill.ts == T0
+
+
+def test_p3_f01_an_unbookable_fill_pauses_and_reports_instead_of_stalling_the_bot(monkeypatch):
+    """Die Ursache dahinter: EINE nicht buchbare Ausfuehrung legte den Bot ohne Kennzeichen lahm. Jetzt: Pause, eine
+    Meldung, die uebrigen Positionen werden weiter gebucht, Abgleich und Notabschaltung laufen, und sobald die
+    Buchung wieder geht, wird sie nachgeholt."""
+    conn, engine = engine_with({0: [Signal(M, 0.5, "rein"), Signal(E, 0.5, "rein")]}, markets=(M, E))
+    real = engine_module.book_fill
+
+    def broken(conn_, **kw):
+        if kw["market"] == M:
+            raise LedgerError("Gebuehr in BNB statt EUR")
+        return real(conn_, **kw)
+
+    monkeypatch.setattr(engine_module, "book_fill", broken)
+
+    def bars(i, price=100):
+        return {m: Candle(T0 + i * HOUR, D(price), D(price + 1), D(price - 1), D(price), 10) for m in (M, E)}
+
+    drive(engine, HOUR, [bars(0), bars(1), bars(2)], 30_000)          # bricht nicht ab
+    assert [p["market"] for p in engine._positions()] == [E]          # ETH ist gebucht, BTC wartet
+    assert engine.osm.flags.level() == "pause"
+    told = [t for k, t in engine.alerts if "nicht buchbar" in t]
+    assert len(told) == 1 and "BTC/EUR" in told[0] and "Gebuehr in BNB" in told[0]      # genau eine Meldung
+    assert T.count(conn, "SELECT COUNT(*) FROM audit_log WHERE event = 'booking_failed'") == 1
+    engine.reconcile()                                                # bricht nicht mehr ab
+    assert engine.osm.flags.level() == "pause"
+
+    monkeypatch.setattr(engine_module, "book_fill", real)             # Ursache behoben: Buchung wird nachgeholt
+    drive(engine, HOUR, [bars(3)], 30_000)
+    assert sorted(p["market"] for p in engine._positions()) == [M, E]
+    assert len([t for k, t in engine.alerts if "nicht buchbar" in t]) == 1
+    assert engine.flatten("Test", actor="admin") == "confirmed" and engine._positions() == []

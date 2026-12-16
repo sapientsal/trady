@@ -68,4 +68,5 @@ Die Vollprüfung startet erst auf Anweisung des Nutzers (nach Samstag 19 Uhr, mi
 | `314999d` | Generalprobe: Abstand des Durchlaufs zum Kerzenschluss einstellbar (`--tick-offset`) | nein |
 | `3519dc4` | Generalprobe: Bericht `docs/GENERALPROBE.md` (drei Läufe, vier Befunde am Order-Weg und an den Risikogrenzen als Vorschläge), DECISIONS 244 | nein: nur Doku |
 | `a4e5822` | Agenten auf dem kleinen Modell, Critic mit eigener Einstellung auf dem größeren, zweite Preisstufe für lange Prompts im Kostenprotokoll (DECISIONS.md 245) | nein: Agenten, Konfiguration, Kommandozeile (Critic) |
-| (dieser Commit) | Bericht der unabhängigen Prüfung Teil 1, Runde 1 (`REVIEW-PHASE3.md`, Belege in `docs/belege-phase3/`): nicht bestanden, 3 hoch, 10 mittel | nein: nur Bericht und Belege |
+| `fbe965d` | Bericht der unabhängigen Prüfung Teil 1, Runde 1 (`REVIEW-PHASE3.md`, Belege in `docs/belege-phase3/`): nicht bestanden, 3 hoch, 10 mittel | nein: nur Bericht und Belege |
+| (dieser Commit) | Korrektur P3-F01 (Generalprobe Befund 1): Stop- und Limit-Füllung der Paper-Börse nie vor der Order; eine nicht buchbare Ausführung pausiert und meldet, statt den Bot lahmzulegen | ja: `trading/exchange/paper_venue.py`, `exchange/simulated.py`, `trading/engine.py` (keine der geschützten Dateien), Tests in `tests/test_review_phase3.py` |

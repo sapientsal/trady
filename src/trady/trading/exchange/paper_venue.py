@@ -76,7 +76,8 @@ class PaperVenue(SimulatedExchange):
                            "market": o.market, "side": o.side.value, "order_type": o.order_type, "status": o.status,
                            "amount": _num(o.amount), "filled": _num(o.filled), "price": _num(o.price),
                            "trigger_price": _num(o.trigger_price), "fills": [f.fill_id for f in o.fills],
-                           "quote_reserved": _num(rec.quote_reserved), "base_reserved": _num(rec.base_reserved)})
+                           "quote_reserved": _num(rec.quote_reserved), "base_reserved": _num(rec.base_reserved),
+                           "placed_ts": rec.placed_ts})
         return {"next_id": next_id, "balances": {k: _num(v) for k, v in self._balances.items()},
                 "prices": {k: _num(v) for k, v in self._prices.items()},
                 "fills": [_fill_out(f) for f in self._fills], "orders": orders}
@@ -108,7 +109,11 @@ class PaperVenue(SimulatedExchange):
                                None if d["price"] is None else dec(d["price"]),
                                None if d["trigger_price"] is None else dec(d["trigger_price"]),
                                tuple(by_id[i] for i in d["fills"]))
-            self._orders[d["client_order_id"]] = _Order(order, dec(d["quote_reserved"]), dec(d["base_reserved"]))
+            # Zustand von vor dem 16.12.2026 kennt den Zeitpunkt der Order nicht: dann gilt in ``apply_bar`` der
+            # Kerzenbeginn (bisheriges Verhalten), ausdruecklich und nur dort
+            placed = d.get("placed_ts")
+            self._orders[d["client_order_id"]] = _Order(order, dec(d["quote_reserved"]), dec(d["base_reserved"]),
+                                                        None if placed is None else int(placed))
 
     # -- jede Anfrage liest den gespeicherten Stand; veraendernde sperren und speichern -------------
 
@@ -167,7 +172,7 @@ class PaperVenue(SimulatedExchange):
         """Prueft liegende Stops und Limits gegen eine abgeschlossene Kerze. Stops zuerst (vorsichtig: bei einer
         Kerze, die beides erreicht, gilt der Stop)."""
         def run() -> list[VenueFill]:
-            clock, self._clock = self._clock, (lambda: bar.ts)    # wie im Backtest: Ausfuehrung in dieser Kerze
+            clock = self._clock
             try:
                 return check()
             finally:
@@ -178,6 +183,11 @@ class PaperVenue(SimulatedExchange):
             recs = [r for r in self._orders.values() if r.order.market == market and r.order.open]
             for rec in sorted(recs, key=lambda r: r.order.order_type != STOP_LOSS):
                 o = rec.order
+                # Wie im Backtest: Ausfuehrung in dieser Kerze. Aber nie vor der Order selbst: ein Stop, der 30 s nach
+                # Kerzenbeginn gesetzt wurde, kann nicht zum Kerzenbeginn ausgefuehrt sein (sonst laege der Verkauf
+                # vor dem Kauf, P3-F01). Preis und Menge bleiben die des Backtests.
+                when = bar.ts if rec.placed_ts is None else max(bar.ts, rec.placed_ts)
+                self._clock = lambda when=when: when
                 if o.order_type == STOP_LOSS:
                     price = stop_fill_price(o.trigger_price, bar, self.costs)
                     if price is not None:

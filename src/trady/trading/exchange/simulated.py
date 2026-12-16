@@ -45,6 +45,7 @@ class _Order:
     order: VenueOrder
     quote_reserved: Decimal = ZERO      # gebundenes Guthaben (Kauf)
     base_reserved: Decimal = ZERO       # gebundene Coins (Verkauf, Stop)
+    placed_ts: int | None = None        # Zeitpunkt der Annahme; None nur bei einem gespeicherten Zustand ohne das Feld
 
 
 class SimulatedExchange:
@@ -183,7 +184,7 @@ class SimulatedExchange:
                                 AWAITING_TRIGGER if order_type == STOP_LOSS else NEW,
                                 amount if amount is not None else ZERO, ZERO,
                                 None if price is None else dec(price),
-                                None if trigger_price is None else dec(trigger_price)))
+                                None if trigger_price is None else dec(trigger_price)), placed_ts=self._clock())
         # Guthaben pruefen und binden
         if side is Side.BUY:
             need = amount_quote if amount_quote is not None else amount * (dec(price) if order_type == LIMIT else ref) * (
