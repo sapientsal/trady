@@ -1,0 +1,26 @@
+Pause aktiv. 0 Einstiegs-Orders storniert, Positionen und Stops bleiben.
+Freigegeben. Der Bot handelt ab der naechsten Kerze wieder.
+
+Strategien: alle | Befunde: 0
+Fenster: [('2024-08-02 00:00', '2024-08-02 08:00', 'Boerse 8 Stunden weg'), ('2024-08-04 00:00', '2024-08-04 03:00', 'Absturz und Neustart'), ('2024-08-07 00:00', '2024-08-07 02:00', 'Datenbank weg'), ('2024-08-10 00:00', '2024-08-12 00:00', 'Pause durch einen Menschen')]
+sma_trend {'timeframe': '1d', 'paper': 0, 'backtest': 0, 'exact': 0, 'exact_other_qty': 0, 'max_lag_s': 0, 'rounding': 0, 'explained': 0, 'unexplained': 0, 'reasons': {}, 'qty_strict': False, 'open_paper': [], 'open_backtest': []}
+breakout {'timeframe': '1d', 'paper': 1, 'backtest': 1, 'exact': 0, 'exact_other_qty': 0, 'max_lag_s': 0, 'rounding': 0, 'explained': 1, 'unexplained': 0, 'reasons': {'Ausfallzeit: Boerse 8 Stunden weg (Einstieg nach dem Ausfall zum aktuellen Kurs nachgeholt)': 1}, 'qty_strict': False, 'open_paper': [], 'open_backtest': []}
+   erklaert: abweichend: BTC/EUR Einstieg 2024-08-02 08:00 zu 16623.178586289000 (Backtest 2024-08-02 00:00 zu 16751.363459715000), Ausstieg 2024-08-13 13:00 zu 14911.519808980276990200 (Backtest 2024-08-13 00:00 zu 15026.5057167223739370000), Ergebnis -10.2968% (Backtest -10.2968%) (Ausfallzeit: Boerse 8 Stunden weg (Einstieg nach dem Ausfall zum aktuellen Kurs nachgeholt))
+rsi_reversion {'timeframe': '1h', 'paper': 12, 'backtest': 13, 'exact': 11, 'exact_other_qty': 11, 'max_lag_s': 30, 'rounding': 0, 'explained': 2, 'unexplained': 0, 'reasons': {'Ausfallzeit: Boerse 8 Stunden weg': 1, 'abgelehnt: Risk Manager: offenes Gesamtrisiko erreicht (1.5% des Kapitals, Risikoblock BTC, ETH, XRP)': 1}, 'qty_strict': False, 'open_paper': [], 'open_backtest': []}
+   erklaert: abweichend: ETH/EUR Einstieg 2024-08-01 15:00 zu 1301.812236795600 (Backtest 2024-08-01 15:00 zu 1301.812236795600), Ausstieg 2024-08-02 08:00 zu 1339.733638223400 (Backtest 2024-08-02 01:00 zu 1339.733638223400), Ergebnis 2.9130% (Backtest 2.9130%) (Ausfallzeit: Boerse 8 Stunden weg)
+   erklaert: nur Backtest: ETH/EUR 2024-08-13 11:00 bis 2024-08-13 21:00, Ergebnis 0.1222% (abgelehnt: Risk Manager: offenes Gesamtrisiko erreicht (1.5% des Kapitals, Risikoblock BTC, ETH, XRP))
+.Pause aktiv. 0 Einstiegs-Orders storniert, Positionen und Stops bleiben.
+Freigegeben. Der Bot handelt ab der naechsten Kerze wieder.
+
+Strategien: ['rsi_reversion'] | Befunde: 0
+Fenster: [('2024-08-02 00:00', '2024-08-02 08:00', 'Boerse 8 Stunden weg'), ('2024-08-04 15:00', '2024-08-04 18:00', 'Absturz und Neustart'), ('2024-08-07 00:00', '2024-08-07 02:00', 'Datenbank weg'), ('2024-08-10 00:00', '2024-08-12 00:00', 'Pause durch einen Menschen')]
+rsi_reversion {'timeframe': '1h', 'paper': 13, 'backtest': 13, 'exact': 12, 'exact_other_qty': 0, 'max_lag_s': 30, 'rounding': 0, 'explained': 1, 'unexplained': 0, 'reasons': {'Ausfallzeit: Boerse 8 Stunden weg': 1}, 'qty_strict': True, 'open_paper': [], 'open_backtest': []}
+   erklaert: abweichend: ETH/EUR Einstieg 2024-08-01 15:00 zu 1301.812236795600 (Backtest 2024-08-01 15:00 zu 1301.812236795600), Ausstieg 2024-08-02 08:00 zu 1339.733638223400 (Backtest 2024-08-02 01:00 zu 1339.733638223400), Ergebnis 2.9130% (Backtest 2.9130%) (Ausfallzeit: Boerse 8 Stunden weg)
+Pause aktiv. 0 Einstiegs-Orders storniert, Positionen und Stops bleiben.
+Freigegeben. Der Bot handelt ab der naechsten Kerze wieder.
+
+Strategien: ['breakout'] | Befunde: 0
+Fenster: [('2024-08-02 00:00', '2024-08-02 08:00', 'Boerse 8 Stunden weg'), ('2024-08-04 00:00', '2024-08-04 03:00', 'Absturz und Neustart'), ('2024-08-07 00:00', '2024-08-07 02:00', 'Datenbank weg'), ('2024-08-10 00:00', '2024-08-12 00:00', 'Pause durch einen Menschen')]
+breakout {'timeframe': '1d', 'paper': 1, 'backtest': 1, 'exact': 0, 'exact_other_qty': 0, 'max_lag_s': 0, 'rounding': 0, 'explained': 1, 'unexplained': 0, 'reasons': {'Ausfallzeit: Boerse 8 Stunden weg (Einstieg nach dem Ausfall zum aktuellen Kurs nachgeholt)': 1}, 'qty_strict': True, 'open_paper': [], 'open_backtest': []}
+   erklaert: abweichend: BTC/EUR Einstieg 2024-08-02 08:00 zu 16623.178586289000 (Backtest 2024-08-02 00:00 zu 16751.363459715000), Ausstieg 2024-08-13 00:00 zu 14911.519808980276990200 (Backtest 2024-08-13 00:00 zu 15026.505716722373937000), Ergebnis -10.2968% (Backtest -10.2968%) (Ausfallzeit: Boerse 8 Stunden weg (Einstieg nach dem Ausfall zum aktuellen Kurs nachgeholt))
+.

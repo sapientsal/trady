@@ -1,0 +1,18 @@
+== R1 Ausfallzeit wieder ueber die Laufzeit (Spanne statt Zeitpunkte)
+   FAILED tests/test_rehearsal.py::test_t2_f03_a_trade_that_merely_spans_a_disturbance_is_not_explained 
+== R2 verspaetete Kerze bekommt wieder ein Fenster
+   FAILED tests/test_rehearsal.py::test_t2_f03_the_late_candle_explains_nothing 
+== R3 anderer Einstiegspreis: jede Ausfuehrung in Ausfallzeit erklaert
+   GRUEN (Mutation nicht bemerkt)
+== R4 Menge wird auch allein nicht verglichen
+   GRUEN (Mutation nicht bemerkt)
+== R5 offene Positionen werden nicht verglichen
+   GRUEN (Mutation nicht bemerkt)
+== R6 Ablehnung wieder +-1 Kerze
+   GRUEN (Mutation nicht bemerkt)
+== R7 allein: Backtest rechnet mit dem Anteil statt dem ganzen Kapital
+   FAILED tests/test_rehearsal.py::test_t2_f03_the_late_candle_explains_nothing 
+== R8 nur Paper: auch Ausstieg in Ausfallzeit erklaert
+   GRUEN (Mutation nicht bemerkt)
+== R9 Ausfallzeit um 30 Kerzen verlaengert
+   FAILED tests/test_rehearsal.py::test_t2_f03_a_trade_that_merely_spans_a_disturbance_is_not_explained 

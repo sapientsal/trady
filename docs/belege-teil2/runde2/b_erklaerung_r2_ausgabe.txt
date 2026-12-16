@@ -1,0 +1,15 @@
+Gestoerte Zeit im Jahr: 85.0 Stunden von 8640 (1.0%)
+Anteil aller moeglichen Einstiege, bei denen die Abweichung als erklaert gilt:
+  1h, Haltedauer  0.5 Tage: anderer Einstiegspreis 1.0% | anderer Ausstieg 1.1% | fehlt oder nur Paper (ohne Ablehnung) 1.1%
+  1h, Haltedauer    2 Tage: anderer Einstiegspreis 1.0% | anderer Ausstieg 1.1% | fehlt oder nur Paper (ohne Ablehnung) 1.1%
+  1h, Haltedauer   10 Tage: anderer Einstiegspreis 1.1% | anderer Ausstieg 1.1% | fehlt oder nur Paper (ohne Ablehnung) 1.1%
+  1h, Haltedauer   30 Tage: anderer Einstiegspreis 1.1% | anderer Ausstieg 1.2% | fehlt oder nur Paper (ohne Ablehnung) 1.2%
+  1h, Haltedauer   60 Tage: anderer Einstiegspreis 1.2% | anderer Ausstieg 1.2% | fehlt oder nur Paper (ohne Ablehnung) 1.3%
+  1d, Haltedauer  0.5 Tage: anderer Einstiegspreis 1.9% | anderer Ausstieg 1.9% | fehlt oder nur Paper (ohne Ablehnung) 3.1%
+  1d, Haltedauer    2 Tage: anderer Einstiegspreis 2.0% | anderer Ausstieg 3.1% | fehlt oder nur Paper (ohne Ablehnung) 3.1%
+  1d, Haltedauer   10 Tage: anderer Einstiegspreis 2.0% | anderer Ausstieg 3.1% | fehlt oder nur Paper (ohne Ablehnung) 3.1%
+  1d, Haltedauer   30 Tage: anderer Einstiegspreis 2.1% | anderer Ausstieg 3.3% | fehlt oder nur Paper (ohne Ablehnung) 3.3%
+  1d, Haltedauer   60 Tage: anderer Einstiegspreis 2.3% | anderer Ausstieg 3.0% | fehlt oder nur Paper (ohne Ablehnung) 3.7%
+Beispiel Runde 1: ETH/EUR 1d, Einstieg Tag 40, Ausstieg Tag 75, Preis weicht ab -> None / Ausstieg: None
+XRP/EUR 1h, 2 Stunden nach Ende der Boersenstoerung eroeffnet, fehlt im Paper -> None
+1d-Einstieg um 00:00 am Tag NACH einem Ausfall 08:00-16:00 des Vortags, nur Paper -> Ausfallzeit: Boerse 8 Stunden weg

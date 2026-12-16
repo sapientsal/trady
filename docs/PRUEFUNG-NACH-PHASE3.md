@@ -76,4 +76,14 @@ Die Vollprüfung startet erst auf Anweisung des Nutzers (nach Samstag 19 Uhr, mi
 | `67d0a75` | Korrektur T2-F02: `trady backup` protokolliert und meldet jeden Fehler, Text ohne Passwort | nein: Kommandozeile |
 | `e093272` | Korrektur T2-F03: Generalprobe erklärt eine Abweichung nur noch durch Ablehnung zur selben Kerze oder durch eine Ausführung in der Ausfallzeit; verspätete Kerze ohne Fenster; offene Positionen am Ende verglichen; mit einer Strategie allein auch die Menge exakt (`--strategy`) | nein: `apps/rehearsal.py`, Skript, Tests |
 | `6331793` | Tests für die drei Lücken aus Teil 2 (Reihenfolge der Buchungen je Position, Startpunkt je Strategie, kein erneutes Abholen alter Kerzen); Fundnummer N7 statt N6 berichtigt | nein: Tests und Doku |
-| (dieser Commit) | `docs/GENERALPROBE.md` nachgeführt: Stand nach der Prüfung, neue Vergleichsregel, Lauf D (ganzes Jahr mit 30 s Abstand nach den Korrekturen, kein Abbruch, kein Befund) | nein: nur Doku |
+| `7166013` | `docs/GENERALPROBE.md` nachgeführt: Stand nach der Prüfung, neue Vergleichsregel, Lauf D (ganzes Jahr mit 30 s Abstand nach den Korrekturen, kein Abbruch, kein Befund) | nein: nur Doku |
+| (dieser Commit) | Nachprüfung Teil 2, Runde 2 (`REVIEW-TEIL2-NACHPRUEFUNG.md`, Belege in `docs/belege-teil2/runde2/`): **bestanden**, T2-F01 bis F03 an der Ursache behoben, 801 von 801 Tests grün, sechs Notizen niedrig (T2-N01 bis N06) | nein: nur Bericht und Belege |
+
+## Stand der Prüfung (16.12.2026)
+
+| Teil | Runde 1 | Runde 2 | Stand |
+|---|---|---|---|
+| 1: Phase 3 (Order-Weg) | nicht bestanden: 3 hoch, 10 mittel (`REVIEW-PHASE3.md`) | steht aus | P3-F01 und P3-F11 behoben und in Teil 2 an der Ursache bestätigt. P3-F02 bis F10 und F12 offen: sieben davon brauchen die Freigabe der geschützten Module. P3-F13 (Kurssprung-Schutz) ist eine Entscheidung des Nutzers. |
+| 2: alles seit `8ccb307` | nicht bestanden: 3 mittel (`REVIEW-TEIL2.md`) | **bestanden** (`REVIEW-TEIL2-NACHPRUEFUNG.md`) | Notizen niedrig T2-N01 bis N06 und die Liste aus Runde 1 stehen in den Berichten |
+
+Paper Trading und der Bitvavo-Adapter bleiben gesperrt, bis Teil 1 bestanden ist.

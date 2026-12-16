@@ -1,0 +1,9 @@
+
+Ausfall Tag 4.125 | Fenster: [('2024-08-05 03:00', '2024-08-05 11:00', 'Boerse 8 Stunden weg')]
+{'timeframe': '1h', 'paper': 12, 'backtest': 13, 'exact': 12, 'exact_other_qty': 0, 'max_lag_s': 30, 'rounding': 0, 'explained': 1, 'unexplained': 0, 'reasons': {'abgelehnt: Daten veraltet: kein Einstieg': 1}, 'qty_strict': True, 'open_paper': [], 'open_backtest': []}
+   erklaert: nur Backtest: ETH/EUR 2024-08-05 05:00 bis 2024-08-05 15:00, Ergebnis 1.4550% (abgelehnt: Daten veraltet: kein Einstieg)
+
+Ausfall Tag 3.5 | Fenster: [('2024-08-04 12:00', '2024-08-04 20:00', 'Boerse 8 Stunden weg')]
+{'timeframe': '1h', 'paper': 12, 'backtest': 13, 'exact': 12, 'exact_other_qty': 0, 'max_lag_s': 30, 'rounding': 0, 'explained': 1, 'unexplained': 0, 'reasons': {'abgelehnt: Daten veraltet: kein Einstieg': 1}, 'qty_strict': True, 'open_paper': [], 'open_backtest': []}
+   erklaert: nur Backtest: ETH/EUR 2024-08-04 14:00 bis 2024-08-05 00:00, Ergebnis -1.8397% (abgelehnt: Daten veraltet: kein Einstieg)
+.

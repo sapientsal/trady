@@ -1,0 +1,36 @@
+Kontrolle:
+...............................                                          [100%]
+== A1 Ergebnis des Versands wird nicht ausgewertet
+   FAILED tests/test_review_teil2.py::test_t2_f01_an_undelivered_alarm_is_repeated_until_it_arrives FAILED tests/test_review_teil2.py::test_t2_f01_no_all_clear_for_an_alarm_nobody_received_and_the_all_clear_is_repeated_too 
+== A2 kein Abstand zwischen den Versuchen
+   FAILED tests/test_review_teil2.py::test_t2_f01_an_undelivered_alarm_is_repeated_until_it_arrives 
+== A3 offene Meldung wird nie wiederholt
+   FAILED tests/test_review_teil2.py::test_t2_f01_an_undelivered_alarm_is_repeated_until_it_arrives FAILED tests/test_review_teil2.py::test_t2_f01_no_all_clear_for_an_alarm_nobody_received_and_the_all_clear_is_repeated_too 
+== A4 Entwarnung auch ohne zugestellten Alarm
+   FAILED tests/test_review_teil2.py::test_t2_f01_no_all_clear_for_an_alarm_nobody_received_and_the_all_clear_is_repeated_too 
+== A5 Ausnahme des Versands nicht gefangen
+   FAILED tests/test_review_teil2.py::test_t2_f01_an_undelivered_alarm_is_repeated_until_it_arrives 
+== A6 nach spaeter Zustellung told_down nicht gesetzt
+   FAILED tests/test_review_teil2.py::test_t2_f01_an_undelivered_alarm_is_repeated_until_it_arrives 
+== A7 Start ohne Telegram erlaubt
+   HAENGT: test_t2_f01_the_watchdog_refuses_to_run_without_telegram laeuft endlos (Waechter-Schleife); von Hand beendet. Mutation also bemerkt, aber als Haenger statt als Fehlschlag.
+== A8 Meldung ohne Datenbank nicht direkt
+   FAILED tests/test_review_teil2.py::test_t2_f01_the_watchdog_survives_a_lost_database_and_still_alarms 
+== A9 kein Wiederverbinden
+   FAILED tests/test_review_teil2.py::test_t2_f01_the_watchdog_survives_a_lost_database_and_still_alarms 
+== A10 Liste der Dienste: Fehler ohne Datenbank beendet den Waechter
+   GRUEN (Mutation nicht bemerkt)
+== A11 neue Verbindung nicht an den Notifier gegeben
+   FAILED tests/test_review_teil2.py::test_t2_f01_the_watchdog_survives_a_lost_database_and_still_alarms 
+== B1 wieder nur drei Fehlerarten
+   FAILED tests/test_review_teil2.py::test_t2_f02_every_backup_failure_is_audited_and_alarmed[db-InsufficientPrivilege: permission denied to create database] FAILED tests/test_review_teil2.py::test_t2_f02_every_backup_failure_is_audited_and_alarmed[secret-RuntimeError: Verbindung zu postgresql://trady:***@db/trady abgelehnt] FAILED tests/test_review_teil2.py::test_t2_f02_every_backup_failure_is_audited_and_alarmed[tool-CalledProcessError] 
+== B2 Text nicht bereinigt
+   FAILED tests/test_review_teil2.py::test_t2_f02_every_backup_failure_is_audited_and_alarmed[secret-RuntimeError: Verbindung zu postgresql://trady:***@db/trady abgelehnt] 
+== B3 ganzer Text statt erster Zeile
+   FAILED tests/test_review_teil2.py::test_t2_f02_every_backup_failure_is_audited_and_alarmed[db-InsufficientPrivilege: permission denied to create database] 
+== B4 kein rollback vor dem Protokoll
+   GRUEN (Mutation nicht bemerkt)
+== B5 Rueckgabe 0 statt 1
+   FAILED tests/test_review_teil2.py::test_t2_f02_every_backup_failure_is_audited_and_alarmed[db-InsufficientPrivilege: permission denied to create database] FAILED tests/test_review_teil2.py::test_t2_f02_every_backup_failure_is_audited_and_alarmed[secret-RuntimeError: Verbindung zu postgresql://trady:***@db/trady abgelehnt] FAILED tests/test_review_teil2.py::test_t2_f02_every_backup_failure_is_audited_and_alarmed[tool-CalledProcessError] 
+== B6 ohne Datenbank kein direkter Alarm
+   GRUEN (Mutation nicht bemerkt)

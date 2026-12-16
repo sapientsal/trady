@@ -1,0 +1,26 @@
+
+W1 Versuche: 4 zu [0, 300, 600, 900] | told_down: True
+.
+W2 Versuche in 24 h: 288
+.
+W3 Versuche: ['Der Bot meldet sich nicht (kein Lebenszeichen). Bitte pruefen.', 'Der Bot meldet sich wieder.', 'Der Bot meldet sich nicht (kein Lebenszeichen). Bitte pruefen.'] | offen: None | Nutzer weiss zuletzt: Der Bot meldet sich nicht (kein Lebenszeichen). Bitte pruefen.
+.
+W4 zugestellt nach 10 Minuten: Der Bot meldet sich nicht (letztes Lebenszeichen vor 7 Minuten). Bitte pruefen.
+.
+W5 Rueckgabe None: Versuche 1 told_down True
+.
+W6 --no-telegram, 2 h tot dann zurueck: notifications = [('Der Bot meldet sich nicht (kein Lebenszeichen). Bitte pruefen.', 24)]
+.
+W7 Telegram-Versuche (Runde, Text): [(1, '[alarm] Der Bot meldet sich nicht (kein Lebenszeichen). Bitte pruefen.'), (2, '[alarm] Der Bot meldet sich nicht (kein Lebenszeichen). Bitte pruefen.'), (3, '[alarm] Der Bot meldet sich nicht (kein Lebenszeichen). Bitte pruefen.'), (5, '[alarm] Der Bot meldet sich wieder.')]
+W7 Verbindungen geoeffnet: 2 | Log: ['[alarm] Der Bot meldet sich nicht (kein Lebenszeichen). Bitte pruefen.', 'Waechter: Datenbank nicht erreichbar: OperationalError', '[alarm] Der Bot meldet sich nicht (kein Lebenszeichen). Bitte pruefen.', 'Waechter: Datenbank nicht erreichbar: OperationalError', '[alarm] Der Bot meldet sich nicht (kein Lebenszeichen). Bitte pruefen.', 'Waechter: Datenbank nicht erreichbar: OperationalError']
+.
+B3 rc: 1 | backup_failed: ['{"error": "InsufficientPrivilege: permission denied to create database"}'] | Meldungen: ['Sicherung fehlgeschlagen: InsufficientPrivilege: permission denied to create database'] | Lebenszeichen backup: 0
+B3 stderr: FEHLER: Sicherung fehlgeschlagen: InsufficientPrivilege: permission denied to create database
+.
+B5 Ausnahme bis nach oben: OperationalError connection failed: connection to server at "127.0.0.1", port 1 failed: Connection refused | Telegram: []
+.
+B6 rc: 1 | Telegram: ['[alarm] Sicherung fehlgeschlagen (Datenbank nicht erreichbar): OperationalError: connection to server at "10.1.2.3", port 5432 failed: Connection refused'] | stderr: FEHLER: Sicherung fehlgeschlagen: OperationalError: connection to server at "10.1.2.3", port 5432 failed: Connection refused
+.
+B7 rc: 1 | Meldung: Sicherung fehlgeschlagen: RuntimeError: Verbindung zu postgresql://trady:hunter%402hunter@db/trady abgelehnt
+FEHLER: Sicherung fehlgeschlagen: RuntimeError: Verbindung zu postgresql://trady:hunter%402hunter@db/trady abgelehnt
+.
