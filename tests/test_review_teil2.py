@@ -118,3 +118,41 @@ def test_t2_f01_the_watchdog_survives_a_lost_database_and_still_alarms(monkeypat
     check = db.connect()
     assert check.execute("SELECT COUNT(*) FROM notifications WHERE text LIKE '%meldet sich wieder%'").fetchone()[0] == 1
     check.close()
+
+
+# --- T2-F02: jeder Fehler der Sicherung wird protokolliert und gemeldet --------------------------------------
+
+@pytest.mark.parametrize("error, expected", [
+    ("db", "InsufficientPrivilege: permission denied to create database"),
+    ("tool", "CalledProcessError"),
+    ("secret", "RuntimeError: Verbindung zu postgresql://trady:***@db/trady abgelehnt"),
+])
+def test_t2_f02_every_backup_failure_is_audited_and_alarmed(error, expected, conn, tmp_path, monkeypatch, capsys):
+    """Vorher: nur drei Fehlerarten wurden gefangen; ein Fehler der Datenbank (z. B. Benutzer ohne CREATEDB) endete
+    als Traceback, ohne Eintrag und ohne Alarm."""
+    import subprocess
+
+    import psycopg
+
+    from trady.core import backup, db
+
+    def boom(*args, **kwargs):
+        if error == "db":
+            raise psycopg.errors.InsufficientPrivilege("permission denied to create database\nDETAIL: geheim")
+        if error == "tool":
+            raise subprocess.CalledProcessError(1, ["pg_dump", "--version"])
+        raise RuntimeError("Verbindung zu postgresql://trady:hunter2hunter2@db/trady abgelehnt")
+
+    monkeypatch.setattr(backup, "reset_verify_db", boom)
+    monkeypatch.setattr(db, "database_url", lambda url=None: "postgresql://trady:hunter2hunter2@db/trady")
+    monkeypatch.setenv("TRADY_BACKUP_DIR", str(tmp_path))
+    monkeypatch.setenv("TRADY_BACKUP_KEY", backup.new_key())
+    monkeypatch.setattr(cli, "_conn", lambda args, cfg: conn)
+    assert cli.main(["backup"]) == 1                                   # Rueckgabe 1, kein Traceback
+    logged = conn.execute("SELECT payload_json FROM audit_log WHERE event = 'backup_failed'").fetchall()
+    alarms = conn.execute("SELECT text FROM notifications WHERE kind = 'alarm'").fetchall()
+    assert len(logged) == 1 and len(alarms) == 1
+    everything = logged[0][0] + alarms[0][0] + capsys.readouterr().err
+    assert expected in alarms[0][0]
+    assert "hunter2" not in everything and "geheim" not in everything   # weder Passwort noch Einzelheiten der Datenbank
+    assert conn.execute("SELECT COUNT(*) FROM kv WHERE key = 'heartbeat:backup'").fetchone()[0] == 0

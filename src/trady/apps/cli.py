@@ -961,17 +961,28 @@ def cmd_backup(args, cfg: Config) -> int:
     conn = _conn(args, cfg)
     notifier = Notifier.from_env(conn)
     environment = cfg.require("general.environment")
+    url = db.database_url()
     try:
         key = backup.load_key()
         dest = _backup_dest(args)
-        url = db.database_url()
         verify_url = backup.reset_verify_db(url, cfg.require("backup.verify_database"))
         res = backup.backup(url, dest, environment, key, now=datetime.now(timezone.utc), verify_url=verify_url,
                             keep=int(cfg.require("backup.keep")))
-    except (backup.BackupError, ConfigError, OSError) as exc:
-        db.audit(conn, "backup_failed", {"error": str(exc)})
-        notifier.send("alarm", f"Sicherung fehlgeschlagen: {exc}")
-        print(f"FEHLER: Sicherung fehlgeschlagen: {exc}", file=sys.stderr)
+    except Exception as exc:
+        # JEDER Fehler wird gemeldet und protokolliert (T2-F02), auch einer der Datenbank oder eines Hilfsprogramms.
+        # Der Text geht nie mit Passwort oder Adresse hinaus.
+        known = isinstance(exc, (backup.BackupError, ConfigError, OSError))
+        text = backup._scrub(str(exc).splitlines()[0] if str(exc) else type(exc).__name__, url)[:500]
+        text = text if known else f"{type(exc).__name__}: {text}"
+        try:
+            conn.rollback()
+            db.audit(conn, "backup_failed", {"error": text})
+            notifier.send("alarm", f"Sicherung fehlgeschlagen: {text}")
+        except Exception:
+            if not conn.lost:
+                raise
+            notifier.send_direct("alarm", f"Sicherung fehlgeschlagen (Datenbank nicht erreichbar): {text}")
+        print(f"FEHLER: Sicherung fehlgeschlagen: {text}", file=sys.stderr)
         return 1
     db.audit(conn, "backup_done", {"file": res.file.name, "size": res.size, "sha256": res.sha256,
                                    "tables": len(res.rows), "removed": [p.name for p in res.removed]})

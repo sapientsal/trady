@@ -48,8 +48,10 @@ rund 15 GB, dazu Sicherungen. Derselbe Server reicht später für Paper Trading 
 | Kraken-Archiv | `trady kraken-fetch --dest /data/kraken-archiv` (lädt und prüft die Teile), dann `trady kraken-import --zip … --sha256 … --dest /data/kraken`, danach `trady kraken-sample` | einmalig, siehe `docs/KRAKEN.md` |
 
 6. Wächter: `trady watchdog` als Dauerdienst. Er meldet, wenn die Spread-Messung länger als 15 Minuten oder der
-   Kerzen-Download länger als 26 Stunden kein Lebenszeichen schreibt. Ohne `TELEGRAM_BOT_TOKEN` und
-   `TELEGRAM_CHAT_ID` stehen die Alarme nur im Audit-Log; für Stufe 0 deshalb diese beiden Secrets ergänzen.
+   Kerzen-Download länger als 26 Stunden kein Lebenszeichen schreibt. Er braucht `TELEGRAM_BOT_TOKEN` und
+   `TELEGRAM_CHAT_ID` und startet ohne sie nicht (nur mit `--no-telegram`; die Alarme stehen dann allein in der
+   Datenbank). Eine Meldung, die Telegram nicht annimmt, wiederholt er alle fünf Minuten, bis sie zugestellt ist.
+   Fällt die Datenbank aus, meldet er direkt an Telegram und verbindet sich neu, sobald sie wieder da ist.
    Prüfen von Hand: `trady watchdog --once` (Ausgabe je Dienst „lebt“ oder „KEIN LEBENSZEICHEN“).
    Fällt der ganze Server aus, schweigt auch der Wächter: dafür `WATCHDOG_HEALTHCHECK_URL` (eigener Prüfpunkt bei
    einem externen Dienst wie healthchecks.io, den der Wächter jede Minute anpingt; nicht derselbe wie
