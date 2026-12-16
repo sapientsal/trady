@@ -1,7 +1,16 @@
 # Generalprobe
 
-Stand 11.12.2026. Werkzeug: `src/trady/apps/rehearsal.py`, Aufruf `scripts/generalprobe.py`, Test
-`tests/test_rehearsal.py`. Nichts am Order-Weg wurde geändert; die Probe benutzt ihn nur.
+Stand 16.12.2026 (erster Bericht 11.12.2026; nach der unabhängigen Prüfung nachgeführt). Werkzeug: `src/trady/apps/rehearsal.py`, Aufruf `scripts/generalprobe.py`, Test
+`tests/test_rehearsal.py`. Die Probe selbst ändert nichts am Order-Weg; sie benutzt ihn nur.
+
+**Stand nach der Prüfung (16.12.2026):**
+
+- Befund 1 und 2 hat der unabhängige Prüfer bestätigt (P3-F01 hoch, P3-F11 mittel, `REVIEW-PHASE3.md`). Beide
+  sind behoben (`19a6780`, `e4bb46d`), jeweils mit Test.
+- Der Vergleich mit dem Backtest ist strenger geworden (T2-F03, `REVIEW-TEIL2.md`, Commit `e093272`).
+- **Lauf D** wiederholt das ganze Jahr mit 30 s Abstand, also den Lauf, der vorher abbrach: durchgelaufen, kein
+  Befund.
+- Befund 3 und 4 sind unverändert offen (Entscheidung des Nutzers).
 
 ## Was die Probe macht
 
@@ -57,9 +66,23 @@ Toleranz). Die Zeit muss in derselben Kerze liegen, weil der Bot zur Füllzeit b
 Kerzenbeginn. Die Menge darf abweichen, weil sich im Betrieb drei Strategien Kapital und Grenzen teilen; das
 wird gezählt.
 
-Jede andere Abweichung muss erklärt sein: durch einen Störfall, den der Trade berührt (gestörter Zeitraum plus
-eine Kerze), oder durch eine Ablehnung von Portfolio oder Risk Manager zu dieser Kerze. Was übrig bleibt, ist ein
-Befund. Der Kurssturz erklärt nichts, weil der Backtest ihn ebenfalls sieht.
+Jede andere Abweichung muss erklärt sein, sonst ist sie ein Befund. Seit dem 16.12.2026 (T2-F03) gilt als
+Erklärung nur noch:
+
+- **Fehlender Paper-Trade:** Portfolio oder Risk Manager haben den Einstieg zu genau dieser Kerze abgelehnt. Der
+  Grund wird je Strategie gezählt. Oder der Einstieg war während einer Ausfallzeit fällig.
+- **Anderer Ausstieg bei gleichem Einstieg:** Die Ausführung des Ausstiegs fiel in eine Ausfallzeit.
+- **Anderer Einstiegspreis:** nur, wenn der Einstieg genau während eines Ausfalls fällig war und danach in
+  derselben Kerze nachgeholt wurde.
+- **Ausfallzeit** ist der gestörte Zeitraum plus eine Kerze der Strategie. Es zählt der Zeitpunkt der
+  Ausführung, nicht die Laufzeit des Trades.
+
+Nichts erklären der Kurssturz (der Backtest sieht ihn ebenfalls) und die verspätete Kerze (sie verschiebt nur
+die Zeit innerhalb der Kerze). Am Ende offene Positionen werden auf beiden Seiten verglichen. Läuft eine
+Strategie allein (`--strategy`), muss auch die Menge exakt stimmen.
+
+Die Läufe A bis C wurden noch nach der alten, großzügigeren Regel ausgewertet: Erklärt war jeder Trade, dessen
+Laufzeit einen Störfall berührte. Lauf D gilt nach der neuen Regel.
 
 ## Grenzen der Probe
 
@@ -76,7 +99,8 @@ Befund. Der Kurssturz erklärt nichts, weil der Backtest ihn ebenfalls sieht.
 |---|---|---|---|
 | A | 9.6.2025 bis 4.6.2026 | 30 s | Abbruch am 19.1.2026, Neustart-Schleife (Befund 1). Alle Störfälle bis dahin bestanden. |
 | B | 20.1.2026 bis 4.6.2026 (zweiter Abschnitt) | 30 s | Abbruch am 6.2.2026, wieder Befund 1 |
-| C | 9.6.2025 bis 4.6.2026 | 0 s (genau zum Kerzenschluss) | **ganzes Jahr, alle Störfälle, 0 unerklärte Abweichungen** |
+| C | 9.6.2025 bis 4.6.2026 | 0 s (genau zum Kerzenschluss) | ganzes Jahr, alle Störfälle, 0 unerklärte Abweichungen (alte Regel) |
+| D | 9.6.2025 bis 4.6.2026, nach den Korrekturen | 30 s | **ganzes Jahr, alle Störfälle, kein Abbruch, 0 unerklärte Abweichungen (neue, strenge Regel)** |
 
 Im Betrieb läuft der Bot einige Sekunden nach Kerzenschluss, A und B sind also der realistische Fall. C zeigt,
 was das System ohne Befund 1 leistet: Wenn Kauf und Stop dieselbe Zeit tragen, tritt der Fehler nicht auf.
@@ -84,8 +108,20 @@ Der Ablauf war in allen drei Läufen gleich, bis zum jeweiligen Abbruch.
 
 ## Befunde
 
-Nichts davon ist behoben. Alles liegt am Order-Weg oder betrifft die Risikogrenzen und wartet auf die Prüfung und
-deine Entscheidung.
+Befund 1 und 2 sind seit dem 16.12.2026 behoben, siehe oben. Befund 3 und 4 betreffen die Risikogrenzen und
+warten auf deine Entscheidung. Die Beschreibungen unten zeigen den Stand vor der Korrektur.
+
+Der Prüfer hat Befund 1 in einem Punkt genauer gefasst: Der laufende Prozess gerät zuerst in eine
+Fehlerschleife mit einer Meldung alle 15 Sekunden, in der `/stop` noch ankommt. Die Neustart-Schleife entsteht
+erst nach dem ersten Neustart.
+
+Die Korrektur zu Befund 1 hat zwei Teile:
+
+- Eine Stop- oder Limit-Füllung trägt die spätere von Kerzenbeginn und Zeitpunkt der Order.
+- Eine nicht buchbare Ausführung pausiert den Handel und meldet einmal, statt den Bot lahmzulegen.
+
+Die Korrektur zu Befund 2: Jede Strategie wärmt nach einem Neustart ab demselben Punkt auf wie bei ihrem ersten
+Start.
 
 ### 1. Stop in derselben Stunde wie der Kauf: Der Bot bleibt in einer Neustart-Schleife stehen (schwer)
 
@@ -252,6 +288,28 @@ Woher die Trades kommen, die nur der Backtest hat:
 - die Pause per Kommandozeile;
 - die Störfälle.
 
+## Paper gegen Backtest (Lauf D, 30 s Abstand, strenge Regel)
+
+| Strategie | Paper | Backtest | exakt gleich | Rundung | abgelehnt (Risk Manager, Pause) | Ausfallzeit | unerklärt |
+|---|---|---|---|---|---|---|---|
+| sma_trend (1d) | 1 | 3 | 1 | 0 | 2 | 0 | 0 |
+| breakout (1d) | 11 | 16 | 11 | 0 | 5 | 0 | 0 |
+| rsi_reversion (1h) | 233 | 319 | 231 | 2 | 88 | 0 | 0 |
+
+- **Zeitversatz:** höchstens 30 s, also der Abstand des Durchlaufs.
+- **Ablehnungen:**
+  - 31 Mal „offenes Gesamtrisiko 1,5 %“;
+  - 63 Mal Drawdown-Pause (Befund 3);
+  - einmal die Pause per Kommandozeile.
+- **Störfälle:** Kein Trade musste über eine Ausfallzeit erklärt werden.
+- **Am Ende offen:** im Paper nichts. Im Backtest hielt rsi_reversion BTC und ETH. Beide Einstiege hatte der
+  Risk Manager am letzten Tag wegen der Drawdown-Pause abgelehnt.
+- **Übrige Prüfungen** wie in Lauf C:
+  - Abgleich ohne Abweichung nach jedem Neustart und vor dem Ende;
+  - keine doppelte Order-Kennung;
+  - nach `/stop` alles verkauft, 907,97 €;
+  - Dashboard 200.
+
 ## Handelsergebnis (nur zur Einordnung)
 
 1000 € → 907,97 € (−9,2 %) in einem Jahr. Der größte Teil kommt von rsi_reversion: Ihr Topf fiel von 233 € auf
@@ -270,4 +328,5 @@ rechnen gleich, das Ergebnis ist das der Strategien auf diesen Kerzen.
 TRADY_ENV=dev python scripts/generalprobe.py --admin <Server> --source <Kerzen-Datenbank> \
     --start 2025-06-09 --days 360 --report bericht.md                       # wie Lauf A
     ... --tick-offset 0 --name trady_generalprobe_c                         # wie Lauf C
+    ... --strategy rsi_reversion                                            # eine Strategie allein: Menge exakt
 ```

@@ -75,4 +75,5 @@ Die Vollprüfung startet erst auf Anweisung des Nutzers (nach Samstag 19 Uhr, mi
 | `7995020` | Korrektur T2-F01: Wächter wiederholt eine nicht zugestellte Meldung, startet nicht ohne Telegram, überlebt einen Ausfall der Datenbank | nein: `core/heartbeat.py`, Kommandozeile |
 | `67d0a75` | Korrektur T2-F02: `trady backup` protokolliert und meldet jeden Fehler, Text ohne Passwort | nein: Kommandozeile |
 | `e093272` | Korrektur T2-F03: Generalprobe erklärt eine Abweichung nur noch durch Ablehnung zur selben Kerze oder durch eine Ausführung in der Ausfallzeit; verspätete Kerze ohne Fenster; offene Positionen am Ende verglichen; mit einer Strategie allein auch die Menge exakt (`--strategy`) | nein: `apps/rehearsal.py`, Skript, Tests |
-| (dieser Commit) | Tests für die drei Lücken aus Teil 2 (Reihenfolge der Buchungen je Position, Startpunkt je Strategie, kein erneutes Abholen alter Kerzen); Fundnummer N7 statt N6 berichtigt | nein: Tests und Doku |
+| `6331793` | Tests für die drei Lücken aus Teil 2 (Reihenfolge der Buchungen je Position, Startpunkt je Strategie, kein erneutes Abholen alter Kerzen); Fundnummer N7 statt N6 berichtigt | nein: Tests und Doku |
+| (dieser Commit) | `docs/GENERALPROBE.md` nachgeführt: Stand nach der Prüfung, neue Vergleichsregel, Lauf D (ganzes Jahr mit 30 s Abstand nach den Korrekturen, kein Abbruch, kein Befund) | nein: nur Doku |
