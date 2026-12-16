@@ -1,0 +1,20 @@
+$ git diff --stat 6017708..e4bb46d -- portfolio.py osm.py killswitch.py risk/ core/sizing.py
+(leer = unveraendert)
+$ git diff --stat 8ccb307..e4bb46d -- (dieselben)
+ src/trady/core/sizing.py        | 160 ++++++++++++++++++++++++++++++++++++++++
+ src/trady/trading/osm.py        |  81 +++++++++++++++++++-
+ src/trady/trading/portfolio.py  |  29 ++------
+ src/trady/trading/risk/rules.py | 114 +++++++++++++---------------
+ 4 files changed, 301 insertions(+), 83 deletions(-)
+$ sha256sum
+2e549cc61f4c8c38f570ac6795f40252af6065be46a29e2e8617ab17261ccd51  src/trady/trading/risk/__init__.py
+f7812f69106ae10a0e5e735cdd41d17ad2a8307effdf986f1d902aae2ba3b1a3  src/trady/trading/risk/config.py
+b424bcc9aefdcb306f02c074bf3989f29bbf3efb8917b13a740c21c0c8507ad4  src/trady/trading/risk/limits.py
+aa596418b128e9733a9ba348fc9542d870539b201527866b61312db96c5691e3  src/trady/trading/risk/manager.py
+6b342f3be80d24248d2c9da36adb565af54f929cd7b06b2a045c9d9fe4965bc4  src/trady/trading/risk/rules.py
+377bbdb2c58165b07070fef1c0528cea872037f20826bfb939def192d851293e  src/trady/trading/portfolio.py
+35071e1d7a0956dfc21600239ab8dab567ff17c3b7e6ffdd2c49a6a0397fcdee  src/trady/trading/osm.py
+8058d61f2202998b8ccba70a4cdc06870c050f943d6a3d975279c7b2a9c752c2  src/trady/trading/killswitch.py
+3251305ce11b8a2b945957eedc445d9e982420723fdd06a0151559ad532ec3e0  src/trady/core/sizing.py
+$ pytest tests/test_cli.py::test_protected_modules_are_unchanged_since_phase3_build
+1 passed in 1.61s

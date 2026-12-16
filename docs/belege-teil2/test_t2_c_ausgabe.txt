@@ -1,0 +1,12 @@
+
+C1 nach dem Fehler: Stufe pause | Meldungen: 1 | Boerse BTC: 0.46904315 | Buch: [('ETH/EUR', '0.46904315')]
+C1 nach Freigabe und 6 Kerzen: Stufe none | Meldungen 'nicht buchbar': 1 | Kauf-Orders BTC: 1 | Boerse BTC vorher/nachher: 0.46904315 / 0.46904315 | ungebuchte Ausfuehrungen: 1
+C1 Abgleich: ['EUR: Bot 952.94080695, Boerse 905.88161390'] | Stufe danach: pause
+C1 alle Meldungen: [('fehler', 'Ausfuehrung nicht buchbar (scripted BTC/EUR, entry): Gebuehr in BNB statt EUR. Handel pausiert, Position im Bu'), ('trade', 'PAPER scripted: buy 0.469043 ETH/EUR zu 100.080 (erwartet 100, Abweichung +0.08%) - rein'), ('fehler', 'Abgleich mit der Boerse weicht ab: EUR: Bot 952.94080695, Boerse 905.88161390. Handel pausiert.')]
+.
+C2 Buch: [('BTC/EUR', '0.46904315')] | Stufe: pause | Merker in kv: 1 | Meldungen: [('fehler', 'Ausfuehrung nicht buchbar (scripted BTC/EUR, entry): voruebe'), ('trade', 'PAPER scripted: buy 0.469043 BTC/EUR zu 100.080 (erwartet 10')]
+.
+C3 Glattstellung bei nicht buchbarer Ausfuehrung: confirmed | Boerse: {'EUR': '999.3808630420000000'} | Buch: [] | Stufe: flatten
+C3 zwei weitere Kerzen: laufen durch
+C3 Meldungen: [('fehler', 'Ausfuehrung nicht buchbar (scripted BTC/EUR, entry): Gebuehr in BNB statt EUR. Handel paus'), ('trade', 'PAPER scripted: buy 0.469043 ETH/EUR zu 100.080 (erwartet 100, Abweichung +0.08%) - rein'), ('stopp', 'Glattstellung bestaetigt.'), ('trade', 'PAPER scripted: sell 0.469043 ETH/EUR zu 99.9200 (erwartet 99.9200, Abweichung +0.00%) - N')]
+.

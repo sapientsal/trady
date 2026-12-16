@@ -1,0 +1,6 @@
+
+erster Start: 0.06 s, Abrufe 2, Kerzen 130
+Neustart nach 500 h Betrieb: 0.07 s, Abrufe an der Boerse 2, geholte Kerzen 130, gespeichert 1130
+Neustart nach 1000 h Betrieb: 0.14 s, Abrufe an der Boerse 2, geholte Kerzen 130, gespeichert 2130
+Neustart nach 1500 h Betrieb: 0.19 s, Abrufe an der Boerse 2, geholte Kerzen 130, gespeichert 3130
+.

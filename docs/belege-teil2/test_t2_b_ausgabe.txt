@@ -1,0 +1,42 @@
+=== unveraendert ===
+Pause aktiv. 0 Einstiegs-Orders storniert, Positionen und Stops bleiben.
+Freigegeben. Der Bot handelt ab der naechsten Kerze wieder.
+
+Befunde: 0
+sma_trend {'timeframe': '1d', 'paper': 0, 'backtest': 0, 'exact': 0, 'exact_other_qty': 0, 'max_lag_s': 0, 'rounding': 0, 'explained': 0, 'unexplained': 0}
+breakout {'timeframe': '1d', 'paper': 1, 'backtest': 1, 'exact': 0, 'exact_other_qty': 0, 'max_lag_s': 0, 'rounding': 0, 'explained': 1, 'unexplained': 0}
+   erklaert: abweichend: BTC/EUR Einstieg 2024-08-02 08:00 zu 16623.178586289000 (Backtest 2024-08-02 00:00 zu 16751.363459715000), Ausstieg 2024-08-13 13:00 zu 14911.519808980276990200 (Backtest 2024-08-13 00:00 zu 15026.5057167223739370000), Ergebnis -10.2968% (Backtest 
+rsi_reversion {'timeframe': '1h', 'paper': 12, 'backtest': 13, 'exact': 11, 'exact_other_qty': 11, 'max_lag_s': 30, 'rounding': 0, 'explained': 2, 'unexplained': 0}
+   erklaert: abweichend: ETH/EUR Einstieg 2024-08-01 15:00 zu 1301.812236795600 (Backtest 2024-08-01 15:00 zu 1301.812236795600), Ausstieg 2024-08-02 08:00 zu 1339.733638223400 (Backtest 2024-08-02 01:00 zu 1339.733638223400), Ergebnis 2.9130% (Backtest 2.9130%) (Boerse 8 
+   erklaert: nur Backtest: ETH/EUR 2024-08-13 11:00 bis 2024-08-13 21:00, Ergebnis 0.1222% (abgelehnt: Risk Manager: offenes Gesamtrisiko erreicht (1.5% des Kapitals, Risikoblock BTC, ETH, XRP))
+.
+=== Mutation nur Paper: Kaufpreis mit doppelter Slippage ===
+ src/trady/trading/exchange/simulated.py | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+Pause aktiv. 0 Einstiegs-Orders storniert, Positionen und Stops bleiben.
+Freigegeben. Der Bot handelt ab der naechsten Kerze wieder.
+
+Befunde: 11
+  BEFUND: rsi_reversion: abweichend: ETH/EUR Einstieg 2024-08-04 14:00 zu 1287.095650840000 (Backtest 2024-08-04 14:00 zu 1286.067619170000), Ausstieg 2024-08-05 00:00 zu 1262.408301021000 (Backtest 2024-08-05 00:00 zu 1262.408301021000), E
+  BEFUND: rsi_reversion: abweichend: ETH/EUR Einstieg 2024-08-05 05:00 zu 1247.545199204800 (Backtest 2024-08-05 05:00 zu 1246.548757352400), Ausstieg 2024-08-05 15:00 zu 1264.686462782400 (Backtest 2024-08-05 15:00 zu 1264.686462782400), E
+  BEFUND: rsi_reversion: abweichend: XRP/EUR Einstieg 2024-08-06 09:00 zu 0.349829833600 (Backtest 2024-08-06 09:00 zu 0.349550416800), Ausstieg 2024-08-06 19:00 zu 0.359510411400 (Backtest 2024-08-06 19:00 zu 0.359510411400), Ergebnis 2.76
+  BEFUND: rsi_reversion: abweichend: ETH/EUR Einstieg 2024-08-08 11:00 zu 1206.626756280000 (Backtest 2024-08-08 11:00 zu 1205.662996890000), Ausstieg 2024-08-08 21:00 zu 1216.586820304800 (Backtest 2024-08-08 21:00 zu 1216.586820304800), E
+  BEFUND: rsi_reversion: abweichend: BTC/EUR Einstieg 2024-08-13 14:00 zu 17166.33449408772000 (Backtest 2024-08-13 14:00 zu 17152.62336430011000), Ausstieg 2024-08-13 15:00 zu 20339.910509877000 (Backtest 2024-08-13 15:00 zu 20339.91050987
+  BEFUND: rsi_reversion: abweichend: XRP/EUR Einstieg 2024-08-14 04:00 zu 0.339387152000 (Backtest 2024-08-14 04:00 zu 0.339116076000), Ausstieg 2024-08-14 14:00 zu 0.326021224200 (Backtest 2024-08-14 14:00 zu 0.326021224200), Ergebnis -3.9
+sma_trend {'timeframe': '1d', 'paper': 0, 'backtest': 0, 'exact': 0, 'exact_other_qty': 0, 'max_lag_s': 0, 'rounding': 0, 'explained': 0, 'unexplained': 0}
+breakout {'timeframe': '1d', 'paper': 1, 'backtest': 1, 'exact': 0, 'exact_other_qty': 0, 'max_lag_s': 0, 'rounding': 0, 'explained': 1, 'unexplained': 0}
+   erklaert: abweichend: BTC/EUR Einstieg 2024-08-02 08:00 zu 16636.466498828000 (Backtest 2024-08-02 00:00 zu 16751.363459715000), Ausstieg 2024-08-13 13:00 zu 14923.439489083378730400 (Backtest 2024-08-13 00:00 zu 15026.5057167223739370000), Ergebnis -10.2968% (Backtest 
+rsi_reversion {'timeframe': '1h', 'paper': 12, 'backtest': 13, 'exact': 0, 'exact_other_qty': 0, 'max_lag_s': 0, 'rounding': 0, 'explained': 2, 'unexplained': 11}
+   erklaert: abweichend: ETH/EUR Einstieg 2024-08-01 15:00 zu 1302.852854091200 (Backtest 2024-08-01 15:00 zu 1301.812236795600), Ausstieg 2024-08-02 08:00 zu 1339.733638223400 (Backtest 2024-08-02 01:00 zu 1339.733638223400), Ergebnis 2.8308% (Backtest 2.9130%) (Boerse 8 
+   erklaert: nur Backtest: ETH/EUR 2024-08-13 11:00 bis 2024-08-13 21:00, Ergebnis 0.1222% (abgelehnt: Risk Manager: offenes Gesamtrisiko erreicht (1.5% des Kapitals, Risikoblock BTC, ETH, XRP))
+.
+=== derselbe Stand: tests/test_rehearsal.py ===
+tests/test_rehearsal.py:109: AssertionError
+----------------------------- Captured stdout call -----------------------------
+Pause aktiv. 0 Einstiegs-Orders storniert, Positionen und Stops bleiben.
+Freigegeben. Der Bot handelt ab der naechsten Kerze wieder.
+=========================== short test summary info ============================
+FAILED tests/test_rehearsal.py::test_generalprobe_runs_the_whole_system_through_all_disturbances
+?? tests/test_t2_a.py
+?? tests/test_t2_b.py
+?? tests/test_t2_c.py

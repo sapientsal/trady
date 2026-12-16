@@ -1,0 +1,13 @@
+Gestoerte Zeit im Jahr: 85.3 Stunden von 8640 (1.0%)
+Zeitrahmen 1h, Haltedauer  0.5 Tage: jede beliebige Abweichung gilt als erklaert bei 2% aller moeglichen Einstiege
+Zeitrahmen 1h, Haltedauer    2 Tage: jede beliebige Abweichung gilt als erklaert bei 4% aller moeglichen Einstiege
+Zeitrahmen 1h, Haltedauer   10 Tage: jede beliebige Abweichung gilt als erklaert bei 15% aller moeglichen Einstiege
+Zeitrahmen 1h, Haltedauer   30 Tage: jede beliebige Abweichung gilt als erklaert bei 46% aller moeglichen Einstiege
+Zeitrahmen 1h, Haltedauer   60 Tage: jede beliebige Abweichung gilt als erklaert bei 61% aller moeglichen Einstiege
+Zeitrahmen 1d, Haltedauer  0.5 Tage: jede beliebige Abweichung gilt als erklaert bei 4% aller moeglichen Einstiege
+Zeitrahmen 1d, Haltedauer    2 Tage: jede beliebige Abweichung gilt als erklaert bei 6% aller moeglichen Einstiege
+Zeitrahmen 1d, Haltedauer   10 Tage: jede beliebige Abweichung gilt als erklaert bei 18% aller moeglichen Einstiege
+Zeitrahmen 1d, Haltedauer   30 Tage: jede beliebige Abweichung gilt als erklaert bei 48% aller moeglichen Einstiege
+Zeitrahmen 1d, Haltedauer   60 Tage: jede beliebige Abweichung gilt als erklaert bei 62% aller moeglichen Einstiege
+ETH/EUR 1d, Einstieg Tag 40, Ausstieg Tag 75, Preis weicht ab -> verspaetete Kerze
+XRP/EUR 1h, 2 Stunden nach Ende der Boersenstoerung eroeffnet -> Boerse 8 Stunden weg

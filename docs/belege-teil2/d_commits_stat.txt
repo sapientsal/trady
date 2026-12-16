@@ -1,0 +1,52 @@
+== a8e8d8b Phase 4, Schritt 1: Paper-Start nur nach Freigabe, Image startet nur db upgrade, Liste für die zweiteilige Prüfung
+ Dockerfile ; src/trady/apps/cli.py ; 2 files changed, 38 insertions(+), 2 deletions(-);
+== fc87b12 Fehlerbremse im Order State Manager (Punkt b vom 10.12.2026)
+ config/default.toml ; src/trady/apps/cli.py ; src/trady/trading/osm.py ; src/trady/trading/setup.py ; 4 files changed, 93 insertions(+), 6 deletions(-);
+== 8888061 Konto nur für Trady (Punkt c), Einträge zu den Entscheidungen 1 bis 4, Prüfliste nach Phase 3
+
+== a4874a7 WIP a): gemeinsame Groessenfunktion, Engine-Version 2, exakter Vergleich Paper/Backtest
+ src/trady/core/sizing.py ; src/trady/research/compare.py ; src/trady/research/engine.py ; src/trady/research/runs.py ; src/trady/trading/engine.py ; src/trady/trading/portfolio.py ; src/trady/trading/risk/rules.py ; src/trady/trading/setup.py ; 8 files changed, 356 insertions(+), 102 deletions(-);
+== 2a59fac WIP a): Kontrolltests und Research-Tests auf Groesse nach Risiko
+ src/trady/research/controls.py ; 1 file changed, 16 insertions(+), 4 deletions(-);
+== 2778d25 WIP a): Gebuehrentest Wechselkurs nach Zielgewicht
+
+== 6017708 WIP a): Pruefsummen der geschuetzten Module mit a), Abschlusspruefungstest
+
+== c3d3c35 a) fertig: gemeinsame Groessenfunktion fuer Backtest und Order-Weg, Engine-Version 2
+
+== ca76135 orjson aus den Abhaengigkeiten: bekannte Schwachstellen ohne reparierte Version
+ pyproject.toml ; 1 file changed, 5 insertions(+);
+== c4aacc9 DECISIONS 239: Richtung nach der Neurechnung (Entscheidung des Nutzers)
+
+== ab0675a P4-2: Lebenszeichen je Dienst, Waechter fuer alle Dienste, /health mit Diensten
+ config/default.toml ; src/trady/apps/cli.py ; src/trady/apps/dashboard/app.py ; src/trady/core/heartbeat.py ; src/trady/research/jobs.py ; 5 files changed, 129 insertions(+), 26 deletions(-);
+== 140c2fc P4-3: Taegliche verschluesselte Sicherung mit Wiederherstellungsprobe
+ Dockerfile ; config/default.toml ; pyproject.toml ; src/trady/apps/cli.py ; src/trady/core/backup.py ; 5 files changed, 434 insertions(+), 1 deletion(-);
+== d024fad P4-4: Dashboard V1 in fuenf Seiten, nur lesend
+ src/trady/apps/dashboard/app.py ; src/trady/apps/dashboard/pages.py ; 2 files changed, 507 insertions(+), 257 deletions(-);
+== b7618f2 P4-5 Zwischenstand: Agenten in eigenem Faden (AgentWorker), noch ohne Tests
+ src/trady/intelligence/agents/service.py ; src/trady/trading/setup.py ; 2 files changed, 61 insertions(+), 4 deletions(-);
+== 07fb7f4 P4-5: Agenten im Schattenmodus abgesichert
+ config/default.toml ; src/trady/apps/cli.py ; src/trady/core/db.py ; .../core/migrations/versions/0010_ki_aufrufe.py ; src/trady/intelligence/agents/llm.py ; src/trady/intelligence/agents/service.py ; 6 files changed, 108 insertions(+), 26 deletions(-);
+== e6034e4 Zeitgrenze der Agenten ohne float (Geld-Modul-Regel)
+ src/trady/intelligence/agents/llm.py ; 1 file changed, 2 insertions(+), 2 deletions(-);
+== e56be7b Generalprobe: ganzer Paper-Betrieb im Zeitraffer mit Stoerfaellen (Werkzeug und Test)
+ src/trady/apps/rehearsal.py ; 1 file changed, 652 insertions(+);
+== 965951b Generalprobe: Quelle nur lesend, strengste Holdout-Grenze
+ src/trady/apps/rehearsal.py ; 1 file changed, 17 insertions(+), 13 deletions(-);
+== 104a7e0 Generalprobe: Abbruch eines Durchlaufs als Befund, Neustart wie Docker
+ src/trady/apps/rehearsal.py ; 1 file changed, 35 insertions(+), 1 deletion(-);
+== 954c870 Generalprobe: Auswertung nach Neustart-Schleife, Stops je Position, Rundung eigens gezaehlt
+ src/trady/apps/rehearsal.py ; 1 file changed, 34 insertions(+), 9 deletions(-);
+== 314999d Generalprobe: Abstand des Durchlaufs zum Kerzenschluss einstellbar
+ src/trady/apps/rehearsal.py ; 1 file changed, 4 insertions(+), 3 deletions(-);
+== 3519dc4 Generalprobe: Bericht ueber ein Jahr echter Kerzen mit Stoerfaellen
+
+== a4e5822 Agenten auf dem kleinen Modell, Critic bleibt auf dem groesseren
+ config/default.toml ; src/trady/apps/cli.py ; src/trady/intelligence/agents/llm.py ; src/trady/intelligence/agents/service.py ; 4 files changed, 43 insertions(+), 11 deletions(-);
+== fbe965d Pruefung Phase 3, Teil 1, Runde 1: Bericht und Belege
+
+== 19a6780 P3-F01: Stop in der Einstiegskerze legt den Bot nicht mehr lahm
+ src/trady/trading/engine.py ; src/trady/trading/exchange/paper_venue.py ; src/trady/trading/exchange/simulated.py ; 3 files changed, 47 insertions(+), 5 deletions(-);
+== e4bb46d P3-F11: Neustart waermt ab demselben Punkt auf wie der erste Start
+ src/trady/trading/engine.py ; src/trady/trading/runner.py ; 2 files changed, 34 insertions(+), 5 deletions(-);

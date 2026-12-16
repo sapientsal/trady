@@ -1,0 +1,33 @@
+Kontrolle ohne Mutation:
+/tmp/claude-0/s/999930087801/scratchpad/review2-t2/mut/src/trady/__init__.py
+........                                                                 [100%]
+== M1 F01 Ursache: Fuellung wieder zum Kerzenbeginn
+   FAILED tests/test_review_phase3.py::test_p3_f01_paper_venue_never_fills_before_the_order_existed
+   FAILED tests/test_review_phase3.py::test_p3_f01_stop_in_the_entry_candle_is_booked_when_the_tick_is_late[1000] FAILED tests/test_review_phase3.py::test_p3_f01_stop_in_the_entry_candle_is_booked_when_the_tick_is_late[30000] FAILED tests/test_review_phase3.py::test_p3_f01_stop_in_the_entry_candle_is_booked_when_the_tick_is_late[3540000] FAILED tests/test_review_phase3.py::test_p3_f01_paper_venue_never_fills_before_the_order_existed 
+== M2 F01: nicht buchbare Ausfuehrung bricht wieder ab
+   FAILED tests/test_review_phase3.py::test_p3_f01_an_unbookable_fill_pauses_and_reports_instead_of_stalling_the_bot
+   FAILED tests/test_review_phase3.py::test_p3_f01_an_unbookable_fill_pauses_and_reports_instead_of_stalling_the_bot 
+== M3 F01: keine Pause bei nicht buchbarer Ausfuehrung
+   FAILED tests/test_review_phase3.py::test_p3_f01_an_unbookable_fill_pauses_and_reports_instead_of_stalling_the_bot
+   FAILED tests/test_review_phase3.py::test_p3_f01_an_unbookable_fill_pauses_and_reports_instead_of_stalling_the_bot 
+== M4 F01: Reihenfolge je Position nicht mehr gehalten (blocked wirkungslos)
+   ...................................................                      [100%]
+   GRUEN (Mutation nicht bemerkt)
+== M5 F01: Meldung bei jedem Durchlauf (kein Merker)
+   FAILED tests/test_review_phase3.py::test_p3_f01_an_unbookable_fill_pauses_and_reports_instead_of_stalling_the_bot
+   FAILED tests/test_review_phase3.py::test_p3_f01_an_unbookable_fill_pauses_and_reports_instead_of_stalling_the_bot 
+== M6 F11 Ursache: gespeicherter Startpunkt wird ignoriert
+   FAILED tests/test_review_phase3.py::test_p3_f11_the_warm_up_anchor_is_kept_until_the_strategy_changes
+   FAILED tests/test_review_phase3.py::test_p3_f11_restarts_do_not_change_the_trades_of_rsi_reversion FAILED tests/test_review_phase3.py::test_p3_f11_the_warm_up_anchor_is_kept_until_the_strategy_changes 
+== M7 F11: Parameter gehen nicht in die Kennung ein
+   FAILED tests/test_review_phase3.py::test_p3_f11_the_warm_up_anchor_is_kept_until_the_strategy_changes
+   FAILED tests/test_review_phase3.py::test_p3_f11_the_warm_up_anchor_is_kept_until_the_strategy_changes 
+== M8 F11: beim Neustart alles ab Startpunkt neu holen (Speicher ueberschrieben)
+   ................                                                         [100%]
+   GRUEN (Mutation nicht bemerkt)
+== M9 F11: Runner uebergibt since nicht (alle Strategien ab fruehestem Punkt)
+   ................                                                         [100%]
+   GRUEN (Mutation nicht bemerkt)
+== M10 F01: Zeitpunkt der Order wird nicht gespeichert (Neustart verliert ihn)
+   FAILED tests/test_review_phase3.py::test_p3_f01_saved_state_without_order_time_fills_at_candle_start
+   FAILED tests/test_review_phase3.py::test_p3_f01_stop_in_the_entry_candle_is_booked_when_the_tick_is_late[1000] FAILED tests/test_review_phase3.py::test_p3_f01_stop_in_the_entry_candle_is_booked_when_the_tick_is_late[30000] FAILED tests/test_review_phase3.py::test_p3_f01_stop_in_the_entry_candle_is_booked_when_the_tick_is_late[3540000] FAILED tests/test_review_phase3.py::test_p3_f01_paper_venue_never_fills_before_the_order_existed FAILED tests/test_review_phase3.py::test_p3_f01_saved_state_without_order_time_fills_at_candle_start 
