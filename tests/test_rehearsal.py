@@ -122,3 +122,57 @@ def test_generalprobe_runs_the_whole_system_through_all_disturbances(source, pg_
     assert res.agent_late == 0
     text = report_markdown(res)
     assert "## Befunde" in text and "- keine" in text
+
+
+# --- T2-F03: erklaert ist nur, was der Stoerfall wirklich erzeugen kann ------------------------------------
+
+def _bare(**kw):
+    return Rehearsal(admin_url="postgresql://x/y", source_url="postgresql://x/z", start=T, end=T + 360 * DAY,
+                     log=lambda line: None, **kw)
+
+
+def test_t2_f03_a_trade_that_merely_spans_a_disturbance_is_not_explained():
+    """Vorher erklaerte jeder Stoerfall jeden Trade, dessen Laufzeit ihn beruehrte, in jedem Markt: ein Tages-Trade
+    ueber 35 Tage mit falschem Preis galt durch eine 20 Minuten verspaetete Stundenkerze als erklaert."""
+    r = _bare()
+    outage = (T + 30 * DAY, T + 30 * DAY + 8 * HOUR, "Boerse 8 Stunden weg")
+    r.windows.append(outage)
+    entry, exit_ = T + 20 * DAY, T + 55 * DAY                       # laeuft ueber den Ausfall hinweg
+    assert r._downtime_at([entry], DAY) is None and r._downtime_at([exit_], DAY) is None
+    assert r._downtime_at([entry, exit_], DAY) is None
+    # erklaert ist nur eine Ausfuehrung IM Ausfall oder in der Kerze danach
+    assert r._downtime_at([T + 30 * DAY], DAY) == "Ausfallzeit: Boerse 8 Stunden weg"
+    assert r._downtime_at([T + 31 * DAY + 8 * HOUR], DAY) is not None
+    assert r._downtime_at([T + 31 * DAY + 9 * HOUR], DAY) is None
+    assert r._downtime_at([T + 30 * DAY + 9 * HOUR], HOUR) is not None        # Stundenstrategie: eine Stunde danach
+    assert r._downtime_at([T + 30 * DAY + 10 * HOUR], HOUR) is None
+
+
+def test_t2_f03_the_late_candle_explains_nothing(source, pg_admin_url):
+    """Die verspaetete Kerze bekommt kein Fenster mehr, und ein voller Lauf bleibt trotzdem ohne Befund: was sie
+    bewirkt (Zeit innerhalb der Kerze), laesst der Vergleich ohnehin zu."""
+    start = T + WARM_DAYS * DAY
+    plan = Plan(outage_day=100, late_day=2, restart_day=100, db_loss_day=100, backup_day=100, telegram_day=100,
+                pause_day=100, crash_day=12)
+    rehearsal = Rehearsal(admin_url=pg_admin_url, source_url=source, start=start, end=start + RUN_DAYS * DAY, plan=plan,
+                          hang_seconds=0.05, agent_wait=10.0, warm_days=WARM_DAYS, name=f"t_probe_{uuid.uuid4().hex[:8]}",
+                          strategies=["rsi_reversion"], log=lambda line: None)
+    try:
+        res = rehearsal.run()
+    finally:
+        rehearsal.drop_databases()
+    assert not [w for w in rehearsal.windows if "Kerze" in w[2]]
+    assert [e for e in res.events if "zu spaet" in e.detail]
+    assert res.findings == [], res.findings
+    t = res.trades["rsi_reversion"]
+    # Eine Strategie allein: auch die Menge jedes Trades ist exakt die des Backtests, nichts musste erklaert werden
+    assert list(res.trades) == ["rsi_reversion"] and t["qty_strict"]
+    assert t["paper"] == t["backtest"] == t["exact"] > 5 and t["exact_other_qty"] == 0
+    assert t["explained"] == [] and t["open_paper"] == t["open_backtest"]
+
+
+def test_t2_f03_unknown_strategies_are_refused():
+    with pytest.raises(RehearsalError, match="Strategien"):
+        _bare(strategies=["gibt_es_nicht"])
+    with pytest.raises(RehearsalError, match="Strategien"):
+        _bare(strategies=[])

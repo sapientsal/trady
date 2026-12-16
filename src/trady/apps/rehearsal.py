@@ -16,8 +16,10 @@ Der unberuehrte Datensatz (Holdout) wird nie benutzt: die Probe endet vor seinem
 
 from __future__ import annotations
 
+import copy
 import json
 import os
+import re
 import tempfile
 import time
 from dataclasses import dataclass, field
@@ -37,7 +39,8 @@ from trady.apps.dashboard.pages import PAGES
 from trady.core import backup, db, heartbeat
 from trady.core.config import Config, load_config
 from trady.core.costs import CostModel
-from trady.core.models import Candle, iso, timeframe_ms
+from trady.core.models import Candle, Side, iso, timeframe_ms
+from trady.core.money import dec
 from trady.core.notify import Notifier
 from trady.intelligence.agents.agents import REJECT, AnalyseAgent, SentimentAgent
 from trady.intelligence.agents.llm import AgentUnavailable, MeteredLLM, MockLLM
@@ -238,11 +241,22 @@ class Result:
 class Rehearsal:
     def __init__(self, *, admin_url: str, source_url: str, start: int, end: int, plan: Plan | None = None,
                  cfg: Config | None = None, exchange: str = "bitvavo", hang_seconds: float = 2.0,
-                 name: str = "trady_generalprobe", agent_wait: float = 30.0, warm_days: int = 420, tick_offset_ms: int = 30_000, log: Callable[[str], None] = print) -> None:
+                 name: str = "trady_generalprobe", agent_wait: float = 30.0, warm_days: int = 420, tick_offset_ms: int = 30_000, strategies: list[str] | None = None,
+                 log: Callable[[str], None] = print) -> None:
         self.admin_url, self.source_url = admin_url, source_url
         self.start, self.end = (start // HOUR) * HOUR, (end // HOUR) * HOUR
         self.plan = plan or Plan()
         self.cfg = cfg or load_config()
+        if strategies is not None:
+            # Nur diese Strategien. Mit genau einer teilt niemand Kapital und Grenzen: dann muss auch die Menge
+            # jedes Trades exakt die des Backtests sein (T2-F03).
+            raw = copy.deepcopy(self.cfg.raw)
+            unknown = set(strategies) - set(raw["paper"]["strategies"])
+            if unknown or not strategies:
+                raise RehearsalError(f"Unbekannte oder keine Strategien: {sorted(unknown)}")
+            raw["paper"]["strategies"] = {k: v for k, v in raw["paper"]["strategies"].items() if k in strategies}
+            self.cfg = Config(raw)
+        self.single = len(self.cfg.require("paper.strategies")) == 1
         self.exchange, self.hang_seconds, self.name, self.log = exchange, hang_seconds, name, log
         self.agent_wait, self.warm_days = agent_wait, warm_days
         self.tick_offset_ms = tick_offset_ms      # Durchlauf so lange nach Kerzenschluss (im Betrieb einige Sekunden)
@@ -338,7 +352,8 @@ class Rehearsal:
                                  max_age=float(self.cfg.require("monitoring.services.bot")))
 
         self.windows.append((self.world.outages[0][0], self.world.outages[0][1], f"Boerse {p.outage_hours} Stunden weg"))
-        self.windows.append((late_ts + HOUR, late_ts + HOUR + p.late_minutes * 60_000, "verspaetete Kerze"))
+        # Die verspaetete Kerze bekommt kein Fenster: sie verschiebt nur die Zeit innerhalb der Kerze, und das laesst
+        # der Vergleich ohnehin zu. Jede andere Abweichung dort waere ein Befund.
         done = set()
         t = self.start + self.tick_offset_ms
         while t <= self.end:
@@ -578,9 +593,18 @@ class Rehearsal:
 
         Gleich heisst: Markt, Einstiegs- und Ausstiegspreis und Ergebnis in Prozent exakt gleich (Decimal). Die Zeit
         darf nur innerhalb derselben Kerze liegen: der Bot bucht zur Fuellzeit (ein Durchlauf nach Kerzenschluss),
-        der Backtest zum Kerzenbeginn; ein Stop fuellt im Betrieb innerhalb der Kerze. Die Menge darf abweichen, weil
-        sich im Betrieb drei Strategien Kapital und Grenzen teilen (gezaehlt). Alles andere muss ein Stoerfall oder
-        eine Ablehnung durch Portfolio oder Risk Manager erklaeren, sonst ist es ein Befund."""
+        der Backtest zum Kerzenbeginn; ein Stop fuellt im Betrieb innerhalb der Kerze. Die Menge muss exakt gleich
+        sein, wenn nur eine Strategie laeuft; teilen sich mehrere Kapital und Grenzen, wird sie gezaehlt.
+
+        Erklaert ist eine Abweichung nur so (T2-F03, alles andere ist ein Befund):
+        * Fehlender Paper-Trade: Portfolio oder Risk Manager haben den Einstieg zu genau dieser Kerze abgelehnt
+          (Grund steht dabei), oder die Ausfuehrung des Einstiegs fiel in eine Ausfallzeit.
+        * Anderer Ausstieg bei gleichem Einstieg: die Ausfuehrung des Ausstiegs (Backtest oder Paper) fiel in eine
+          Ausfallzeit. Ein anderer Einstiegspreis ist nur erklaert, wenn der Einstieg genau waehrend eines Ausfalls
+          faellig war und danach in derselben Kerze nachgeholt wurde.
+        * Trade nur im Paper: sein Einstieg fiel in eine Ausfallzeit.
+        Ausfallzeit ist der gestoerte Zeitraum plus eine Kerze der Strategie. Dass ein Trade irgendwann waehrend
+        seiner Laufzeit einen Stoerfall beruehrt, erklaert nichts. Am Ende offene Positionen werden ebenso verglichen."""
         r, conn = self.result, self.conn
         factories = strategy_factories(self.cfg, conn)
         costs = CostModel.from_config(self.cfg, self.cfg.require("paper.quote"))
@@ -598,8 +622,10 @@ class Rehearsal:
             gap = allowed_gap_bars(timeframe, float(self.cfg.require("data.max_no_trade_hours")))
             data = {m: fill_small_gaps([c for c in self.candles[(m, timeframe)] if c.ts + step <= cutoff], timeframe, gap)[0]
                     for m in strategy.markets}
-            allocated = self.engine._sleeve(name)["allocated"]
-            bt = run_backtest(strategy, Dataset(self.exchange, timeframe, data, "paper"), costs, initial_capital=allocated,
+            # Der Order-Weg rechnet die Groesse auf das ganze Kapital. Laeuft die Strategie allein, rechnet der Backtest
+            # darum ebenfalls mit dem ganzen Kapital und die Menge muss stimmen; sonst mit ihrem Anteil (Menge frei).
+            capital = dec(self.cfg.require("paper.capital_eur")) if self.single else self.engine._sleeve(name)["allocated"]
+            bt = run_backtest(strategy, Dataset(self.exchange, timeframe, data, "paper"), costs, initial_capital=capital,
                               eval_start=eval_start, protective_stop=strategy.stop_distance(), sizing=sizing)
             back = [t for t in bt.trades if t.exit_ts + step <= cutoff]     # im Backtest abgeschlossen
             paper = conn.execute("SELECT market, entry_ts, exit_ts, entry_price, exit_price, qty, pnl_pct, exit_reason"
@@ -609,64 +635,103 @@ class Rehearsal:
             same = other_qty = rounding = 0
             lag = 0
             explained, unexplained = [], []
+            reasons: dict[str, int] = {}
 
             def sort(text: str, why: str | None) -> None:
                 (explained if why else unexplained).append(f"{text} ({why or 'unerklaert'})")
+                if why:
+                    reasons[why] = reasons.get(why, 0) + 1
 
             for e in paper:
                 if e["exit_ts"] + step > cutoff:      # Ausstieg in der Kerze, die zum Ende der Probe noch laeuft
-                    explained.append(f"Ende der Probe: {e['market']} {iso(e['entry_ts'])} bis {iso(e['exit_ts'])}, "
-                                     f"im Backtest ist die Kerze noch offen")
+                    sort(f"{e['market']} {iso(e['entry_ts'])} bis {iso(e['exit_ts'])}",
+                         "Ende der Probe: im Backtest ist die Kerze noch offen")
                     continue
                 k = next((i for i, t in enumerate(back) if i not in used and t.market == e["market"]
                           and 0 <= e["entry_ts"] - t.entry_ts < step), None)
                 if k is None:
                     sort(f"nur Paper: {e['market']} {iso(e['entry_ts'])} bis {iso(e['exit_ts'])}",
-                         self._explain(e["entry_ts"], e["exit_ts"], step))
+                         self._downtime_at([e["entry_ts"]], step))
                     continue
                 used.add(k)
                 t = back[k]
                 in_bar = 0 <= e["exit_ts"] - t.exit_ts < step
-                if in_bar and (e["entry_price"], e["exit_price"], e["pnl_pct"]) != (t.entry_price, t.exit_price, t.pnl_pct) \
-                        and all(abs(x - y) <= abs(y) * TINY for x, y in ((e["entry_price"], t.entry_price),
-                                (e["exit_price"], t.exit_price), (e["pnl_pct"], t.pnl_pct))):
+                prices = (e["entry_price"], e["exit_price"], e["pnl_pct"]) == (t.entry_price, t.exit_price, t.pnl_pct)
+                if in_bar and not prices and all(abs(x - y) <= abs(y) * TINY for x, y in (
+                        (e["entry_price"], t.entry_price), (e["exit_price"], t.exit_price), (e["pnl_pct"], t.pnl_pct))):
                     rounding += 1          # gleich bis auf die letzte der 28 Stellen: eigens gezaehlt, nicht als gleich
-                    explained.append(f"Rundung: {e['market']} {iso(e['entry_ts'])}, Ausstieg {e['exit_price']} gegen "
-                                     f"{t.exit_price}, Ergebnis {e['pnl_pct']} gegen {t.pnl_pct}")
+                    sort(f"{e['market']} {iso(e['entry_ts'])}, Ausstieg {e['exit_price']} gegen {t.exit_price}, "
+                         f"Ergebnis {e['pnl_pct']} gegen {t.pnl_pct}", "Rundung in der letzten Stelle")
                     continue
-                if (e["entry_price"], e["exit_price"], e["pnl_pct"]) == (t.entry_price, t.exit_price, t.pnl_pct) and in_bar:
+                if prices and in_bar:
+                    if e["qty"] != t.qty:
+                        other_qty += 1
+                        if self.single:        # allein: niemand teilt Kapital und Grenzen, die Menge muss stimmen
+                            sort(f"andere Menge: {e['market']} {iso(e['entry_ts'])}, {e['qty']} gegen {t.qty}", None)
+                            continue
                     same += 1
-                    other_qty += e["qty"] != t.qty
                     lag = max(lag, e["entry_ts"] - t.entry_ts, e["exit_ts"] - t.exit_ts if "stop" not in e["exit_reason"].lower() else 0)
                     continue
+                # Anderer Einstiegspreis in derselben Kerze: nur erklaert, wenn der Einstieg genau waehrend eines Ausfalls
+                # faellig war (er wird danach zum dann aktuellen Kurs nachgeholt; der Stop haengt am Einstand).
+                # Gleicher Einstieg, anderer Ausstieg: nur erklaert, wenn die Ausfuehrung des Ausstiegs in eine
+                # Ausfallzeit fiel.
+                if e["entry_price"] != t.entry_price:
+                    why = self._downtime_at([t.entry_ts], 0)
+                    why = why and why + " (Einstieg nach dem Ausfall zum aktuellen Kurs nachgeholt)"
+                else:
+                    why = self._downtime_at([t.exit_ts, e["exit_ts"]], step)
                 sort(f"abweichend: {e['market']} Einstieg {iso(e['entry_ts'])} zu {e['entry_price']} (Backtest {iso(t.entry_ts)} zu "
                      f"{t.entry_price}), Ausstieg {iso(e['exit_ts'])} zu {e['exit_price']} (Backtest {iso(t.exit_ts)} zu "
-                     f"{t.exit_price}), Ergebnis {e['pnl_pct']:.4%} (Backtest {t.pnl_pct:.4%})",
-                     self._explain(min(e["entry_ts"], t.entry_ts), max(e["exit_ts"], t.exit_ts), step))
+                     f"{t.exit_price}), Ergebnis {e['pnl_pct']:.4%} (Backtest {t.pnl_pct:.4%})", why)
             for i, t in enumerate(back):
                 if i in used:
                     continue
-                why = self._explain(t.entry_ts, t.exit_ts + step, step) or self._refused(name, t.market, t.entry_ts, step)
+                why = self._refused(name, t.market, t.entry_ts, step) or self._downtime_at([t.entry_ts], step)
                 sort(f"nur Backtest: {t.market} {iso(t.entry_ts)} bis {iso(t.exit_ts)}, Ergebnis {t.pnl_pct:.4%}", why)
+
+            # Am Ende offene Positionen: dieselben Maerkte auf beiden Seiten, sonst gelten dieselben Regeln
+            held = {row["market"]: row for row in conn.execute(
+                "SELECT market, entry_ts, qty FROM positions WHERE strategy = ? AND mode = 'paper' AND qty > 0", (name,))}
+            for market in sorted(set(held) | set(bt.open_positions)):
+                if market in held and market in bt.open_positions:
+                    if self.single and held[market]["qty"] != bt.open_positions[market]:
+                        sort(f"offene Position mit anderer Menge: {market}, {held[market]['qty']} gegen "
+                             f"{bt.open_positions[market]}", None)
+                    continue
+                if market in held:
+                    opened = int(held[market]["entry_ts"])
+                    why = ("Ende der Probe: im Backtest ist die Kerze noch offen" if opened + step > cutoff
+                           else self._downtime_at([opened], step))
+                    sort(f"offene Position nur im Paper: {market} seit {iso(opened)}", why)
+                else:
+                    opened = max(f.ts for f in bt.fills if f.market == market and f.side is Side.BUY)
+                    why = self._refused(name, market, opened, step) or self._downtime_at([opened], step)
+                    sort(f"offene Position nur im Backtest: {market} seit {iso(opened)}", why)
             r.trades[name] = {"timeframe": timeframe, "paper": len(paper), "backtest": len(back), "exact": same,
                               "exact_other_qty": other_qty, "max_lag_s": lag // 1000, "rounding": rounding,
-                              "explained": explained, "unexplained": unexplained}
+                              "explained": explained, "unexplained": unexplained, "reasons": reasons,
+                              "qty_strict": self.single, "open_paper": sorted(held), "open_backtest": sorted(bt.open_positions)}
             for u in unexplained:
                 self.finding(f"{name}: {u}")
 
-    def _explain(self, start: int, end: int, step: int) -> str | None:
-        """Ein Stoerfall erklaert einen Trade, wenn der Trade (Einstieg bis Ausstieg) den gestoerten Zeitraum oder
-        die Kerze danach beruehrt."""
-        hits = [label for a, b, label in self.windows if start <= b + step and end >= a]
-        return ", ".join(sorted(set(hits))) if hits else None
+    def _downtime_at(self, points: list[int], step: int) -> str | None:
+        """Ausfallzeit, in die eine Ausfuehrung fiel: der gestoerte Zeitraum plus eine Kerze der Strategie (die erste
+        Kerze nach dem Ausfall gilt als veraltet). Nur Zeitpunkte von Ausfuehrungen zaehlen, nie die Laufzeit."""
+        hits = [label for a, b, label in self.windows if any(a <= p <= b + step for p in points)]
+        return "Ausfallzeit: " + ", ".join(sorted(set(hits))) if hits else None
 
     def _refused(self, name: str, market: str, ts: int, step: int) -> str | None:
-        """Ein fehlender Paper-Trade ist erklaert, wenn Portfolio oder Risk Manager den Einstieg zu dieser Kerze
-        abgelehnt haben (z. B. weil andere Strategien das Kapital oder die Grenze je Coin schon belegten)."""
+        """Ein fehlender Paper-Trade ist erklaert, wenn Portfolio oder Risk Manager den Einstieg zu genau dieser Kerze
+        abgelehnt haben: die Entscheidung faellt zum Schluss der Signalkerze, das ist die Eroeffnung ``ts`` des
+        Einstiegs im Backtest. Der Grund steht dabei und wird im Bericht je Strategie gezaehlt."""
         row = self.conn.execute("SELECT reason FROM portfolio_decisions WHERE strategy = ? AND market = ? AND NOT approved"
-                                " AND action = 'entry' AND ts BETWEEN ? AND ? ORDER BY ts LIMIT 1",
-                                (name, market, ts - step, ts + step)).fetchone()
-        return None if row is None else f"abgelehnt: {row[0]}"
+                                " AND action = 'entry' AND ts > ? AND ts <= ? ORDER BY ts DESC LIMIT 1",
+                                (name, market, ts - step, ts)).fetchone()
+        if row is None:
+            return None
+        reason = row[0]
+        return "abgelehnt: " + re.sub(r"\d+(\.\d+)?% vom", "… vom", reason)
 
     def _stats(self) -> None:
         r, conn = self.result, self.conn
@@ -708,7 +773,11 @@ def report_markdown(res: Result, *, title: str = "Generalprobe") -> str:
                      f"{t['exact_other_qty']}; nur in der letzten Stelle verschieden (Rundung): {t['rounding']}; groesster "
                      f"Zeitversatz {t['max_lag_s']} s. Durch Stoerfall, Ablehnung oder Ende der Probe erklaert: "
                      f"{len(t['explained'])}, unerklaert: {len(t['unexplained'])}")
-        lines += [f"  - {x}" for x in t["explained"] + t["unexplained"]]
+        lines.append(f"  - Menge: {'muss exakt stimmen (Strategie laeuft allein)' if t['qty_strict'] else 'frei (geteiltes Kapital)'}. "
+                     f"Am Ende offen: Paper {t['open_paper'] or 'nichts'}, Backtest {t['open_backtest'] or 'nichts'}.")
+        lines += [f"  - erklaert, {n} mal: {why}" for why, n in sorted(t["reasons"].items(), key=lambda kv: -kv[1])]
+        lines += [f"  - UNERKLAERT: {x}" for x in t["unexplained"]]
+        lines += [f"  - {x}" for x in t["explained"]]
     lines += ["", "## Waechter", ""] + ([f"- {iso(a)}: {x}" for a, x in res.watchdog] or ["- keine Meldung"])
     lines += ["", "## Meldungen (Telegram)", ""]
     lines += [f"- {iso(a)}: {x.splitlines()[0][:160]}" for a, x in res.notifications]
