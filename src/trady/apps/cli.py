@@ -21,6 +21,7 @@ Beispiele::
 from __future__ import annotations
 
 import argparse
+import logging
 import os
 import sys
 import time
@@ -759,13 +760,36 @@ def cmd_watchdog(args, cfg: Config) -> int:
     """Waechter: schlaegt per Telegram Alarm, wenn das Lebenszeichen eines Dienstes ausbleibt."""
     conn = _conn(args, cfg)
     notifier = Notifier.from_env(conn)
+    if not (notifier.enabled or args.once or args.no_telegram):
+        # Ein Waechter, der niemanden erreicht, taeuscht Sicherheit vor (T2-F01)
+        print("Der Waechter braucht Telegram (TELEGRAM_BOT_TOKEN und TELEGRAM_CHAT_ID). Ohne Telegram nur mit "
+              "--no-telegram: Alarme stehen dann nur in der Datenbank.")
+        return 2
+
+    def tell(kind: str, text: str) -> bool:
+        # Ist die Datenbank weg (oft der Grund des Alarms), geht die Meldung direkt an Telegram und ins Log
+        if conn.lost:
+            return notifier.send_direct(kind, text)
+        try:
+            return notifier.send(kind, text)
+        except Exception:
+            if not conn.lost:
+                raise
+            # Verbindung genau beim Speichern verloren: lieber eine Meldung doppelt als keine
+            return notifier.send_direct(kind, text)
+
     token = os.environ.get("TRADY_HEALTH_TOKEN", "")
     # Eigener Ping-Dienst fuer den Waechter (nicht HEALTHCHECK_URL des Bots: sonst verdeckte er einen Bot-Ausfall).
     # Bleibt der Ping aus, ist der Waechter oder der ganze Server weg.
     ping_url = os.environ.get("WATCHDOG_HEALTHCHECK_URL")
     dogs: dict[str, heartbeat.Watchdog] = {}
+    services: dict[str, float] = {}
     while True:
-        services = watched_services(conn, cfg, args.service)
+        try:
+            services = watched_services(conn, cfg, args.service)
+        except Exception:
+            if not conn.lost or not services:     # ohne Datenbank gilt die zuletzt gelesene Liste weiter
+                raise
         for name, max_age in services.items():
             if name not in dogs:
                 if args.url:
@@ -775,9 +799,16 @@ def cmd_watchdog(args, cfg: Config) -> int:
                 else:
                     read = lambda n=name: heartbeat.service_age(conn, n)
                 label = "Der Bot" if name == "bot" else f"Dienst {name}"
-                dogs[name] = heartbeat.Watchdog(read, notifier.send, max_age=max_age, name=label)
+                dogs[name] = heartbeat.Watchdog(read, tell, max_age=max_age, name=label)
         results = {name: dogs[name].check() for name in services}
-        if ping_url:
+        if conn.lost:
+            # Der Waechter ueberlebt einen Ausfall der Datenbank: neu verbinden, sobald sie wieder da ist
+            try:
+                conn = _conn(args, cfg)
+                notifier.conn = conn
+            except Exception as exc:
+                logging.getLogger("trady").critical("Waechter: Datenbank nicht erreichbar: %s", type(exc).__name__)
+        elif ping_url:
             heartbeat.external_ping(conn, heartbeat.url_ping(ping_url), "watchdog_ping_error", "watchdog")
         if args.once:
             for name, alive in results.items():
@@ -1225,6 +1256,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("watchdog", help="Waechter: Alarm, wenn sich ein Dienst nicht mehr meldet")
     p.add_argument("--url", help="/health-Adresse des Dashboards (fuer einen Waechter auf einem anderen Rechner)")
     p.add_argument("--service", action="append", help="nur diesen Dienst pruefen (mehrfach moeglich); ohne: alle")
+    p.add_argument("--no-telegram", action="store_true", help="ohne Telegram laufen (Alarme nur in der Datenbank)")
     p.add_argument("--interval", type=float, default=60)
     p.add_argument("--once", action="store_true")
     p.set_defaults(func=cmd_watchdog)

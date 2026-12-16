@@ -94,15 +94,40 @@ def is_alive(conn: Connection, *, max_age: float = MAX_AGE_S, clock: Callable[[]
 
 
 class Watchdog:
-    """Externer Waechter. Meldet einmal beim Ausfall und einmal bei der Rueckkehr, nicht in Dauerschleife."""
+    """Externer Waechter. Meldet einmal beim Ausfall und einmal bei der Rueckkehr, nicht in Dauerschleife.
+
+    Eine Meldung gilt erst als erledigt, wenn sie zugestellt ist: liefert ``notify`` ``False`` oder wirft es, wird
+    sie im Abstand ``retry_every`` Sekunden wiederholt, bis sie ankommt (T2-F01: Server- und Netzstoerungen treffen
+    oft Bot und Telegram zugleich). Hat der Nutzer vom Ausfall nie erfahren und der Dienst lebt wieder, entfaellt
+    auch die Entwarnung."""
 
     def __init__(self, read_age: Callable[[], float | None], notify: Callable[[str, str], object],
-                 max_age: float = MAX_AGE_S, name: str = "Der Bot") -> None:
+                 max_age: float = MAX_AGE_S, name: str = "Der Bot", retry_every: float = 300.0,
+                 monotonic: Callable[[], float] = time.monotonic) -> None:
         self.read_age = read_age
         self.notify = notify
         self.max_age = max_age
         self.name = name
-        self.down = False
+        self.retry_every, self._monotonic = retry_every, monotonic
+        self.down = False                 # letzter gemessener Stand
+        self.told_down = False            # der Nutzer hat die Ausfallmeldung bekommen
+        self._pending: str | None = None  # Meldung, die noch nicht zugestellt ist
+        self._last_try: float | None = None
+
+    def _deliver(self) -> bool:
+        if self._pending is None:
+            return True
+        now = self._monotonic()
+        if self._last_try is not None and now - self._last_try < self.retry_every:
+            return False
+        self._last_try = now
+        try:
+            delivered = self.notify("alarm", self._pending) is not False
+        except Exception:                 # Versand selbst gestoert: bleibt offen und wird wiederholt
+            delivered = False
+        if delivered:
+            self._pending, self._last_try = None, None
+        return delivered
 
     def check(self) -> bool:
         """True, wenn der Bot lebt."""
@@ -114,10 +139,20 @@ class Watchdog:
         if not alive and not self.down:
             self.down = True
             detail = "kein Lebenszeichen" if age is None else f"letztes Lebenszeichen vor {age / 60:.0f} Minuten"
-            self.notify("alarm", f"{self.name} meldet sich nicht ({detail}). Bitte pruefen.")
+            self._pending, self._last_try = f"{self.name} meldet sich nicht ({detail}). Bitte pruefen.", None
+            self.told_down = self._deliver()
         elif alive and self.down:
             self.down = False
-            self.notify("alarm", f"{self.name} meldet sich wieder.")
+            if self.told_down:
+                self._pending, self._last_try = f"{self.name} meldet sich wieder.", None
+                self.told_down = False
+            else:                         # vom Ausfall hat niemand erfahren: keine Entwarnung ohne Alarm
+                self._pending, self._last_try = None, None
+            self._deliver()
+        elif self._pending is not None:
+            delivered = self._deliver()
+            if delivered and self.down:
+                self.told_down = True
         return alive
 
 
