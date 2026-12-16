@@ -1,0 +1,8 @@
+
+[F01] 10 Minuten im Fehlerzustand: 40 Meldungen 'Fehler im Durchlauf' (eine je Durchlauf)
+[F01] Beispiel: [fehler] Fehler im Durchlauf: CheckViolation('new row for relation "transaction_lots" violates check constraint "transaction_lots_check"\nDETAIL:  Fai
+[F01] Meldungen nach /stop: ['[stopp] Glattstellung bestaetigt.', '[stopp] Glattstellung bestaetigt.', '[stopp] Glattstellung bestaetigt.', '[stopp] Glattstellung bestaetigt.', '[stopp] Glattstellung bestaetigt.', '[stopp] Glattstellung bestaetigt.', '[stopp] Glattstellung bestaetigt.', '[stopp] Glattstellung bestaetigt.', '[stopp] Glattstellung bestaetigt.', '[stopp] Glattstellung bestaetigt.', '[stopp] Glattstellung bestaetigt.', '[stopp] Glattstellung bestaetigt.', '[stopp] Glattstellung bestaetigt.', '[stopp] Glattstellung bestaetigt.', '[stopp] Glattstellung bestaetigt.', '[stopp] Glattstellung bestaetigt.', '[stopp] Glattstellung bestaetigt.', '[stopp] Glattstellung bestaetigt.', '[stopp] Glattstellung bestaetigt.', '[stopp] Glattstellung bestaetigt.']
+[F01] Kennzeichen: flatten | Boerse BTC: 0 | Position im Buch: [('BTC/EUR', '0.46904315')] | letzte verarbeitete Kerze: 52
+[F01] Neustart: runner.start() bricht ab (CheckViolation) -> Prozess endet, Docker startet neu, wieder Abbruch
+.
+1 passed in 2.03s

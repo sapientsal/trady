@@ -1,0 +1,25 @@
+
+[F02] Orders: [('entry', 'filled'), ('stop', 'cancelled'), ('exit', 'unknown')]
+[F02] je Tag (Positionen, Stops an der Boerse, Abgleich, Kennzeichen): [(1, 0, [], 'none'), (1, 0, [], 'none'), (1, 0, [], 'none'), (1, 0, [], 'none'), (1, 0, [], 'none'), (1, 0, [], 'none'), (1, 0, [], 'none')]
+[F02] Boerse haelt: 0.46904315 | Meldungen: ['Order a7e7f638-ad80-5ddc-b99b-d3ee2ed2e43e (BTC/EUR): Ergebnis unbekan']
+[F02] nach osm.start (nur bei Neustart): [('exit', 'rejected'), ('stop', 'acknowledged'), ('exit', 'created')] Stops: 1
+.
+[F02b] Orders: [('entry', 'unknown')] | Boerse haelt BTC: 0.46904315
+[F02b] je Tag (Positionen im Buch, Stops, Abgleich weicht ab, Kennzeichen): [(0, 0, True, 'pause'), (0, 0, True, 'pause'), (0, 0, True, 'pause'), (0, 0, True, 'pause'), (0, 0, True, 'pause'), (0, 0, True, 'pause')]
+.
+[F03] Position: 0.469043150 | Stop an der Boerse: [(Decimal('0.23452157'), Decimal('90.13500'))] | Orders: [('entry', 'filled'), ('stop', 'acknowledged')]
+.
+[F04a] Einstieg entschieden bei 100, ausgefuehrt 5 Tage spaeter zu 116.09 (+16.1%); Entscheidungen des Portfolio Managers: 1; Positionswert 54.45 EUR
+.
+[F04b] Pause durch Abgleich: vor der Freigabe [('entry', 'created')], danach [('entry', 'filled'), ('stop', 'acknowledged')]; Kauf 4 Tage nach dem geplanten Zeitpunkt zu 112.09 statt ~100
+.
+[F04b] Glattstellung /stop: vor der Freigabe [('entry', 'created')], danach [('entry', 'filled'), ('stop', 'acknowledged')]; Kauf 4 Tage nach dem geplanten Zeitpunkt zu 112.09 statt ~100
+.
+[F06] Pause nach 3 Durchlaeufen (45 s); Ausfuehrungen: 0; Orders: [('entry', 'created'), ('entry', 'created')]
+[F06] Meldung: ['Fehlerbremse: 10 Orders in 60 Sekunden erreicht. Vermutlich ein Programmfehler. Handel pausiert; Stops und Glattstellung']
+.
+[F05] Orders: [('entry', 'filled'), ('stop', 'filled'), ('exit', 'created')] | Kennzeichen: pause | Positionen: 0
+[F05] Meldungen: ['Verkauf 09fc8afb-983c-5660-ada7-9026b4a8738a (scripted BTC/EUR) nicht gesendet: offene Verkaeufe 0 plus 0.4690']
+[F05] wartende Market-Order fuer immer: True
+.
+8 passed in 4.47s

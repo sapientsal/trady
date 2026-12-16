@@ -1,0 +1,6 @@
+rsi_reversion 1h: Vorlauf 65 Kerzen, 146 Neustart-Zeitpunkte, davon 14 mit anderem Ziel in den 48 Kerzen danach (77 abweichende Kerzen)
+   Neustart bei Kerze 611: erste Abweichung 0 Kerzen spaeter, (durchgehend, nach Neustart) = {'BTC/EUR': (Decimal('0.0'), Decimal('0.3333333333333333'))}
+   Neustart bei Kerze 944: erste Abweichung 27 Kerzen spaeter, (durchgehend, nach Neustart) = {'ETH/EUR': (Decimal('0.0'), Decimal('0.3333333333333333'))}
+   Neustart bei Kerze 1314: erste Abweichung 7 Kerzen spaeter, (durchgehend, nach Neustart) = {'XRP/EUR': (Decimal('0.3333333333333333'), Decimal('0.0'))}
+sma_trend 1d: Vorlauf 250 Kerzen, 158 Neustart-Zeitpunkte, davon 0 mit anderem Ziel in den 48 Kerzen danach (0 abweichende Kerzen)
+breakout 1d: Vorlauf 70 Kerzen, 158 Neustart-Zeitpunkte, davon 0 mit anderem Ziel in den 48 Kerzen danach (0 abweichende Kerzen)

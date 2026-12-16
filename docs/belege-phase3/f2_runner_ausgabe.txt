@@ -1,0 +1,12 @@
+
+Stunden mit anderem Ziel nach frischem Aufwaermen: 52 von 1500 | erste: [88, 90, 91, 92, 95, 96, 229, 240, 250, 252]
+ohne Neustart: Trades 29 | Backtest 29 | gleich: True
+  nur Paper: []
+  nur Backtest: []
+  Ablehnungen Paper: [] 0
+  Ablehnungen Backtest: [] 0
+mit Neustart in Stunde 87: Trades 28
+  nur ohne Neustart (= Backtest): [('ETH/EUR', 89, 98, 2.16)]
+  nur mit Neustart: []
+.
+1 passed in 106.40s (0:01:46)

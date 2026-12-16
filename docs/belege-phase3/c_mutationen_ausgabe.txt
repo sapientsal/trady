@@ -1,0 +1,21 @@
+== K1 nur Paper: Stop ohne Kaufgebuehr im Einstand (engine._book)
+   Vergleichstests: FAILED tests/test_trading.py::test_paper_trades_match_the_backtest_exactly[<lambda>0] FAILED tests/test_trading.py::test_paper_trades_match_the_backtest_exactly[<lambda>1] FAILED tests/test_trading.py::test_exchange_stop_fills_like_the_backtest FAILED tests/test_review_phase0.py::test_backtest_survives_stop_on_entry_candle_and_matches_paper 
+   uebrige Tests:   tests/test_trading.py::test_paper_trades_match_the_backtest_exactly[<lambda>0] tests/test_trading.py::test_paper_trades_match_the_backtest_exactly[<lambda>1] tests/test_trading.py::test_exchange_stop_fills_like_the_backtest tests/test_trading.py::test_position_size_is_risk_over_stop_distance_and_stop_lies_at_the_exchange 
+== K2 nur Backtest: Market-Preis ohne Slippage (research/engine.py)
+   Vergleichstests: FAILED tests/test_trading.py::test_paper_trades_match_the_backtest_exactly[<lambda>0] FAILED tests/test_trading.py::test_paper_trades_match_the_backtest_exactly[<lambda>1] FAILED tests/test_trading.py::test_exchange_stop_fills_like_the_backtest FAILED tests/test_runner.py::test_live_loop_matches_backtest_over_the_same_period FAILED tests/test_no_trade.py::test_paper_on_a_thin_market_matches_the_backtest_on_filled_candles FAILED tests/test_review_phase0.py::test_backtest_survives_stop_on_entry_candle_and_matches_paper 
+   uebrige Tests:   tests/test_trading.py::test_paper_trades_match_the_backtest_exactly[<lambda>0] tests/test_trading.py::test_paper_trades_match_the_backtest_exactly[<lambda>1] tests/test_trading.py::test_exchange_stop_fills_like_the_backtest tests/test_engine.py::test_costs_are_charged_exactly tests/test_engine.py::test_limit_order_fills_at_limit_with_maker_fee_when_traded_through 
+== B1 nur Paper: Stop bei Kursluecke zum Stop-Kurs statt zur schlechteren Eroeffnung (paper_venue.apply_bar)
+   Vergleichstests: GRUEN (Mutation nicht bemerkt)
+   uebrige Tests:   tests/test_paper_venue.py::test_stop_fills_like_the_backtest_including_gap 
+== B2 nur Paper: Limit gilt schon bei Beruehrung als gefuellt (paper_venue.apply_bar)
+   Vergleichstests: GRUEN (Mutation nicht bemerkt)
+   uebrige Tests:   tests/test_paper_venue.py::test_limit_needs_to_trade_through 
+== G1 gemeinsam: Groesse ohne Kosten im Risiko je Stueck (core/sizing.py)
+   Vergleichstests: GRUEN (Mutation nicht bemerkt)
+   uebrige Tests:   tests/test_trading.py::test_position_size_is_risk_over_stop_distance_and_stop_lies_at_the_exchange tests/test_trading.py::test_orders_below_exchange_minimum_are_refused_with_reason tests/test_risk_v11.py::test_size_is_risk_divided_by_stop_distance_including_costs tests/test_risk_v11.py::test_day_trading_risks_a_quarter_percent tests/test_risk_v11.py::test_open_risk_in_the_block_shrinks_the_new_trade tests/test_risk_v11.py::test_exchange_limit_caps_the_capital_and_reports_the_amount tests/test_portfolio.py::test_entry_goes_through_the_risk_manager_and_is_journaled tests/test_portfolio.py::test_live_only_approved_and_champions_trade_approved_with_small_fixed_amount 
+== G2 gemeinsam: Stop fuellt nie zur schlechteren Eroeffnung (core/costs.stop_fill_price)
+   Vergleichstests: GRUEN (Mutation nicht bemerkt)
+   uebrige Tests:   tests/test_paper_venue.py::test_stop_fills_like_the_backtest_including_gap tests/test_engine.py::test_protective_stop_fills_at_open_when_price_gaps_below 
+== G3 gemeinsam: offenes Gesamtrisiko wird nicht mehr begrenzt (core/sizing.py)
+   Vergleichstests: FAILED tests/test_trading.py::test_paper_trades_match_the_backtest_exactly[<lambda>0] FAILED tests/test_trading.py::test_paper_trades_match_the_backtest_exactly[<lambda>1] 
+   uebrige Tests:   tests/test_trading.py::test_paper_trades_match_the_backtest_exactly[<lambda>0] tests/test_trading.py::test_paper_trades_match_the_backtest_exactly[<lambda>1] tests/test_trading.py::test_open_risk_limit_shrinks_the_third_entry_and_refuses_the_fourth tests/test_sizing.py::test_every_limit_shrinks_the_size[kw5-exposures5-qty5-offenes Gesamtrisiko] tests/test_risk_v11.py::test_open_risk_in_the_block_shrinks_the_new_trade tests/test_risk_v11.py::test_open_risk_used_up_refuses tests/test_portfolio.py::test_fixed_ranking_decides_who_gets_the_room 

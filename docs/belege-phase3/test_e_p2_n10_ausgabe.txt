@@ -1,0 +1,6 @@
+
+Punkt 10 der aelteren Version: False | offener Einwand 2/0 [hoch]: Gewinn haengt an einer Regelmaessigkeit der Daten.; offener Einwand 3/0 [hoch]: Misstrauens-Alarm: ERST PRUEFEN:
+.
+nach dem Schliessen durch den Nutzer: False | offener Einwand 5/0 [hoch]: Misstrauens-Alarm: ERST PRUEFEN: Sharpe Ratio 12.86 ueber 2.0; offener Einwand 5/1 [hoch]: Misstrauens-Alarm: ERST PRUEFEN: auffaell
+.
+2 passed in 19.64s

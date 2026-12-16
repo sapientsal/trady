@@ -1,0 +1,13 @@
+
+OFFSET 0: journal [(1640998800000, 1640998800000, 'Stop-Loss an der Boerse')]
+.
+OFFSET 30 s: Abbruch in on_close: new row for relation "transaction_lots" violates check constraint "transaction_lots_check"
+Ausfuehrungen (Zweck, ms nach T0): [('entry', 3630000, Decimal('0.46904315'), Decimal('100.0800')), ('stop', 3600000, Decimal('0.46904315'), Decimal('90.2249422560000'))]
+Boerse: {'EUR': Decimal('995.1543995983815405340000000')}
+Buch: Positionen [('scripted', 'BTC/EUR', Decimal('0.46904315'), Decimal('90.297180000'))]
+offene Orders an der Boerse: []
+trades gebucht: 1 | last_close: 0
+Stopp-Kennzeichen nach /stop: flatten | flatten_runs: [('confirmed',)]
+Neustart: engine.reconcile() (Teil von LiveRunner.start) bricht ebenfalls ab -> Neustart-Schleife
+.
+2 passed in 1.78s

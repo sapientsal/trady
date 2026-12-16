@@ -67,4 +67,5 @@ Die Vollprüfung startet erst auf Anweisung des Nutzers (nach Samstag 19 Uhr, mi
 | `954c870` | Generalprobe: Auswertung auch nach Neustart-Schleife (Nur-Lese-Sicht), Stops je Position, Rundung in der letzten Stelle eigens gezählt, Ende der Probe im Vergleich, Plan und Name im Skript | nein |
 | `314999d` | Generalprobe: Abstand des Durchlaufs zum Kerzenschluss einstellbar (`--tick-offset`) | nein |
 | `3519dc4` | Generalprobe: Bericht `docs/GENERALPROBE.md` (drei Läufe, vier Befunde am Order-Weg und an den Risikogrenzen als Vorschläge), DECISIONS 244 | nein: nur Doku |
-| (dieser Commit) | Agenten auf dem kleinen Modell, Critic mit eigener Einstellung auf dem größeren, zweite Preisstufe für lange Prompts im Kostenprotokoll (DECISIONS.md 245) | nein: Agenten, Konfiguration, Kommandozeile (Critic) |
+| `a4e5822` | Agenten auf dem kleinen Modell, Critic mit eigener Einstellung auf dem größeren, zweite Preisstufe für lange Prompts im Kostenprotokoll (DECISIONS.md 245) | nein: Agenten, Konfiguration, Kommandozeile (Critic) |
+| (dieser Commit) | Bericht der unabhängigen Prüfung Teil 1, Runde 1 (`REVIEW-PHASE3.md`, Belege in `docs/belege-phase3/`): nicht bestanden, 3 hoch, 10 mittel | nein: nur Bericht und Belege |

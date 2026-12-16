@@ -1,0 +1,5 @@
+
+[D] Kerzenrendite der Signalkerze -50 %; Entscheidung: freigegeben (Risiko 5.00 EUR (0.50% von 1000.00))
+[D] gekauft 0.93808630 zu 100.08; Verlust bis zum Stop 9.41 EUR = 0.94% des Kapitals (Grenze je Trade 0,50 %), Positionswert 93.88 EUR
+.
+1 passed in 1.51s

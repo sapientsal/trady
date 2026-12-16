@@ -1,0 +1,6 @@
+
+[C] Abstand 0 s: Trades Paper 28 / Backtest 28; Menge, Preis, Ergebnis gleich: 28; Zeiten gleich: 28; Stop-Ausstieg mit Zeit < Folgekerze (auf Kerzenbeginn gebucht): 5; Ausstieg vor Einstieg: 0
+.
+[C] Abstand 30 s: Trades Paper 28 / Backtest 28; Menge, Preis, Ergebnis gleich: 28; Zeiten gleich: 0; Stop-Ausstieg mit Zeit < Folgekerze (auf Kerzenbeginn gebucht): 5; Ausstieg vor Einstieg: 0
+.
+2 passed in 27.63s
