@@ -194,10 +194,21 @@ def build_agents(conn: Connection, cfg: Config, *, llm: LLM | None = None, env: 
         refresh_every=float(cfg.require("agents.refresh_minutes")) * 60, clock=clock, notify=notify)
 
 
-def anthropic_from_config(cfg: Config) -> AnthropicLLM:
-    return AnthropicLLM(cfg.require("agents.model"), effort=cfg.require("agents.effort"),
-                        input_price=cfg.require("agents.prices.input_per_mtok"),
-                        output_price=cfg.require("agents.prices.output_per_mtok"),
+def anthropic_from_config(cfg: Config, section: str = "agents") -> AnthropicLLM:
+    """Modell und Preise aus ``[agents]`` (die vier Agenten) oder ``[critic]``. Zeitgrenze und Wiederholungen gelten
+    fuer beide. Eine zweite Preisstufe fuer lange Prompts ist Pflicht, sobald einer ihrer drei Werte gesetzt ist."""
+    if section not in ("agents", "critic"):
+        raise ValueError(f"Unbekannter Abschnitt {section!r}")
+    prices = cfg.require(f"{section}.prices")
+    long_keys = ("long_prompt_tokens", "long_input_per_mtok", "long_output_per_mtok")
+    unknown = set(prices) - {"input_per_mtok", "output_per_mtok", *long_keys}
+    if unknown:
+        raise ValueError(f"[{section}.prices]: unbekannte Eintraege {sorted(unknown)}")
+    return AnthropicLLM(cfg.require(f"{section}.model"), effort=cfg.require(f"{section}.effort"),
+                        input_price=prices["input_per_mtok"], output_price=prices["output_per_mtok"],
+                        long_prompt_tokens=prices.get("long_prompt_tokens"),
+                        long_input_price=prices.get("long_input_per_mtok"),
+                        long_output_price=prices.get("long_output_per_mtok"),
                         timeout=cfg.require("agents.timeout_seconds"), max_retries=cfg.require("agents.max_retries"))
 
 

@@ -256,7 +256,7 @@ def _critic_llm(conn, cfg: Config):
     """Sprachmodell fuer den Critic. Der Schluessel kommt nur aus der Umgebung; ohne ihn laeuft der Critic nicht."""
     if not os.environ.get("ANTHROPIC_API_KEY"):
         return NoKeyLLM()
-    return metered_from_config(conn, cfg, anthropic_from_config(cfg), "critic")
+    return metered_from_config(conn, cfg, anthropic_from_config(cfg, "critic"), "critic")
 
 
 def _venue_market(cfg: Config, version: registry.Version) -> tuple[str, str]:

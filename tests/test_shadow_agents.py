@@ -219,3 +219,42 @@ def test_config_sets_budget_timeout_and_switches(conn, monkeypatch):
     monkeypatch.setitem(sys.modules, "anthropic", SimpleNamespace(Anthropic=FakeAnthropic))
     AnthropicLLM("m", effort="low", input_price=1, output_price=1, timeout=60, max_retries=1)
     assert seen == {"timeout": 60, "max_retries": 1}        # nie die zehn Minuten Standard des SDK
+
+
+def test_agents_run_on_the_small_model_and_the_critic_on_the_large_one(monkeypatch):
+    """Entscheidung des Nutzers (16.12.2026): News, Sentiment, Makro und Analyse auf dem kleinen Modell, der Critic
+    bleibt auf dem groesseren. Das Monatsbudget gilt fuer beide zusammen."""
+    from trady.core.config import load_config
+    from trady.intelligence.agents.service import anthropic_from_config
+
+    monkeypatch.setitem(sys.modules, "anthropic", SimpleNamespace(Anthropic=lambda **kw: None))
+    cfg = load_config()
+    agents, critic = anthropic_from_config(cfg), anthropic_from_config(cfg, "critic")
+    assert agents.model == "claude-haiku-5-5" and critic.model == "claude-opus-5-5"
+    assert (agents._in, agents._out, agents._long) == (D("0.10"), D("0.50"), (100000, D("0.50"), D("2.50")))
+    assert (critic._in, critic._out, critic._long) == (D("4"), D("20"), None)
+    assert D(str(cfg.require("agents.max_cost_usd_per_month"))) == D("10")
+    with pytest.raises(ValueError, match="Abschnitt"):
+        anthropic_from_config(cfg, "live")
+
+
+def test_long_prompts_cost_the_higher_rate_for_the_whole_call():
+    def client(tokens_in, cached=0):
+        create = lambda **kw: SimpleNamespace(stop_reason="end_turn", model="claude-haiku-5-5",
+                                              content=[SimpleNamespace(type="text", text="{}")],
+                                              usage=SimpleNamespace(input_tokens=tokens_in, cache_read_input_tokens=cached,
+                                                                    cache_creation_input_tokens=0, output_tokens=1000))
+        return SimpleNamespace(beta=SimpleNamespace(messages=SimpleNamespace(create=create)))
+
+    def cost(tokens_in, cached=0):
+        llm = AnthropicLLM("claude-haiku-5-5", effort="low", input_price="0.10", output_price="0.50", timeout=60,
+                           max_retries=1, client=client(tokens_in, cached), long_prompt_tokens=100000,
+                           long_input_price="0.50", long_output_price="2.50")
+        return llm.ask("sys", "frage", {}).cost_usd
+
+    assert cost(100_000) == D("0.0105")              # genau an der Schwelle: 100000 * 0.10 + 1000 * 0.50, je Million
+    assert cost(100_001) == D("0.0525005")           # darueber: Eingabe UND Ausgabe zur hoeheren Stufe
+    assert cost(60_000, cached=50_000) == D("0.0575")    # die Prompt-Laenge zaehlt auch Token aus dem Cache
+    with pytest.raises(ValueError, match="Preisstufe"):
+        AnthropicLLM("m", effort="low", input_price=1, output_price=1, timeout=60, max_retries=1, client=object(),
+                     long_prompt_tokens=100000)

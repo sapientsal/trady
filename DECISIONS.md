@@ -688,3 +688,18 @@ alte Weg (PaperExecutor, alter RiskManager, Tabelle `orders`) wird vom Handelspr
   4. Börsenlimit gleich Startkapital.
 - **Vergleich:** „Gleich“ heißt Preise und Ergebnis exakt gleich, die Zeit in derselben Kerze. Abweichungen in
   der letzten der 28 Stellen werden eigens gezählt, nicht als gleich.
+
+## 245. Modelle der Agenten (Entscheidung des Nutzers, 16.12.2026)
+
+- **Agenten:** News, Sentiment, Makro/Politik und Analyse laufen auf `claude-haiku-5-5`, sobald der Schlüssel da
+  ist (`[agents] model`). Der Sentiment-Agent ist regelbasiert und ruft kein Modell auf.
+- **Critic:** bleibt auf dem größeren Modell `claude-opus-5-5`, eigene Einstellung `[critic]`.
+- **Budget:** unverändert. `max_cost_usd_per_month = 10.0` gilt für Agenten und Critic zusammen (10 USD liegt
+  etwas unter 10 EUR), dazu das Tagesbudget von 2 USD.
+- **Preise** aus der offiziellen Preisliste, gelesen am 16.12.2026, je Million Token:
+  - Haiku 5.5: 0,10 USD Eingabe und 0,50 USD Ausgabe bei Prompts bis 100 000 Token; darüber 0,50 und 2,50 USD
+    für den ganzen Aufruf. Beide Stufen stehen in `[agents.prices]`, das Kostenprotokoll wählt je Aufruf.
+  - Opus 5.5: 4 USD Eingabe und 20 USD Ausgabe.
+- **Vereinfachung auf der sicheren Seite:** Token aus dem Cache rechnet das Protokoll zum vollen Eingabepreis.
+  Die protokollierten Kosten liegen damit nie unter den echten.
+- Ersetzt die Modellangabe in Eintrag 91 und schließt die offene Frage aus Eintrag 243.

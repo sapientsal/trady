@@ -62,7 +62,10 @@ class AnthropicLLM:
     """Claude ueber das offizielle SDK (``pip install trady[agents]``)."""
 
     def __init__(self, model: str, *, effort: str, input_price: Decimal | str, output_price: Decimal | str,
-                 timeout: int, max_retries: int, client: Any = None) -> None:
+                 timeout: int, max_retries: int, client: Any = None, long_prompt_tokens: int | None = None,
+                 long_input_price: Decimal | str | None = None, long_output_price: Decimal | str | None = None) -> None:
+        if (long_prompt_tokens is None) != (long_input_price is None) or (long_input_price is None) != (long_output_price is None):
+            raise ValueError("Preisstufe fuer lange Prompts: Schwelle und beide Preise angeben oder keines davon")
         if client is None:
             import anthropic  # spaet importiert: nur noetig, wenn die Agenten wirklich laufen
 
@@ -72,6 +75,8 @@ class AnthropicLLM:
         self._client = client
         self.model, self.effort = model, effort
         self._in, self._out = dec(input_price), dec(output_price)    # USD je Million Token
+        # Zweite Preisstufe (Haiku 5.5): ueber der Schwelle zahlt der ganze Aufruf die hoeheren Preise
+        self._long = None if long_prompt_tokens is None else (int(long_prompt_tokens), dec(long_input_price), dec(long_output_price))
 
     def ask(self, system: str, user: str, schema: dict[str, Any]) -> LLMResult:
         try:
@@ -88,7 +93,10 @@ class AnthropicLLM:
         tokens_in = int(getattr(usage, "input_tokens", 0) or 0) + int(getattr(usage, "cache_read_input_tokens", 0) or 0) \
             + int(getattr(usage, "cache_creation_input_tokens", 0) or 0)
         tokens_out = int(getattr(usage, "output_tokens", 0) or 0)
-        cost = (tokens_in * self._in + tokens_out * self._out) / 1_000_000
+        price_in, price_out = self._in, self._out
+        if self._long is not None and tokens_in > self._long[0]:     # Prompt-Laenge zaehlt alle Eingabe-Token, auch Cache
+            price_in, price_out = self._long[1], self._long[2]
+        cost = (tokens_in * price_in + tokens_out * price_out) / 1_000_000
         answered = getattr(response, "model", self.model)
         if answered != self.model:
             raise _Costly(f"Antwort kam von {answered!r} statt {self.model!r}", LLMResult({}, answered, tokens_in, tokens_out, cost))

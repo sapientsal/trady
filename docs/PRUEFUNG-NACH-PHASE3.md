@@ -66,4 +66,5 @@ Die Vollprüfung startet erst auf Anweisung des Nutzers (nach Samstag 19 Uhr, mi
 | `104a7e0` | Generalprobe: abgebrochener Durchlauf wird Befund, Neustart wie Docker, nach drei Abbrüchen in Folge geordnetes Ende mit Teilbericht | nein |
 | `954c870` | Generalprobe: Auswertung auch nach Neustart-Schleife (Nur-Lese-Sicht), Stops je Position, Rundung in der letzten Stelle eigens gezählt, Ende der Probe im Vergleich, Plan und Name im Skript | nein |
 | `314999d` | Generalprobe: Abstand des Durchlaufs zum Kerzenschluss einstellbar (`--tick-offset`) | nein |
-| (dieser Commit) | Generalprobe: Bericht `docs/GENERALPROBE.md` (drei Läufe, vier Befunde am Order-Weg und an den Risikogrenzen als Vorschläge), DECISIONS 244 | nein: nur Doku |
+| `3519dc4` | Generalprobe: Bericht `docs/GENERALPROBE.md` (drei Läufe, vier Befunde am Order-Weg und an den Risikogrenzen als Vorschläge), DECISIONS 244 | nein: nur Doku |
+| (dieser Commit) | Agenten auf dem kleinen Modell, Critic mit eigener Einstellung auf dem größeren, zweite Preisstufe für lange Prompts im Kostenprotokoll (DECISIONS.md 245) | nein: Agenten, Konfiguration, Kommandozeile (Critic) |
