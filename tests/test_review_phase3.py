@@ -602,3 +602,48 @@ def test_p3_f08_flags_only_rise(conn):
     assert flags.level() == "flatten"
     flags.set("none", actor="admin", reason="geprueft")
     assert flags.level() == "none"
+
+
+# --- P3-F09: die Glattstellung haengt nicht mehr endlos an einer Order, die sich nicht stornieren laesst --------
+
+def test_p3_f09_flatten_sells_the_holdings_even_if_one_order_cannot_be_cancelled():
+    """Vorher: lehnte die Boerse eine Stornierung dauerhaft ab, wiederholte Schritt 3 ohne Ende und ohne Meldung. Der
+    Verkauf begann nie, ``trady kill flatten`` kehrte nicht zurueck, das Protokoll nannte jede Runde 'storniert'."""
+    from trady.core.models import OrderType
+    from trady.trading.killswitch import KillSwitch
+
+    conn, engine = T.setup(limit_ttl_bars=50)
+    lim = Signal(E, 0.5, order_type=OrderType.LIMIT, limit_price=D(40))
+    engine.add_strategy(T.Scripted([M, E], {0: [Signal(M, 0.5), lim]}), timeframe="1d", capital=D(1000))
+    engine.set_reserve("EUR", D(0))
+    btc, eth = make_candles([100] * 4), make_candles([50] * 4)
+    for i in range(3):
+        engine.clock.t = btc[i].ts / 1000
+        engine.on_open("1d", btc[i].ts, {M: btc[i].open, E: eth[i].open})
+        engine.clock.t = (btc[i].ts + DAY) / 1000
+        engine.on_close("1d", btc[i].ts, {M: btc[i], E: eth[i]})
+    assert engine._positions() and [o.order_type for o in engine.venue.open_orders(E)] == ["limit"]
+    # die Boerse lehnt die Stornierung der ETH-Order ab, so oft die Glattstellung es versucht (20 Runden)
+    engine.venue.fail_next("cancel", "reject", times=20)
+
+    class Endless(Exception):
+        pass
+
+    rounds = {"n": 0}
+
+    def sleep(seconds):
+        rounds["n"] += 1
+        if rounds["n"] > 200:
+            raise Endless
+
+    alerts = []
+    ks = KillSwitch(engine.osm, quote="EUR", actor="admin (cli)", alert=alerts.append, sleep=sleep, price=engine.venue.price)
+    result = ks.flatten("Notfall")                                    # kehrt zurueck
+    assert rounds["n"] <= 40
+    assert result.status == "incomplete" and "nicht storniert" in result.detail
+    assert engine.venue.balances().get("BTC", D(0)) == 0              # die Bestaende sind trotzdem verkauft
+    stuck = [a for a in alerts if "nicht storniert" in a]
+    assert stuck and E in stuck[0]
+    steps = [tuple(r) for r in conn.execute("SELECT step, ok FROM flatten_steps WHERE step = 3 ORDER BY id")]
+    assert steps and not any(ok for _, ok in steps)                   # nichts als 'storniert' protokolliert, was es nicht ist
+    assert engine.osm.flags.level() == "flatten"

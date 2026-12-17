@@ -30,7 +30,7 @@ from typing import Callable
 from trady.core.db import audit
 from trady.core.models import Side
 from trady.core.money import ONE, ZERO, dec
-from trady.trading.exchange.venue import STOP_LOSS, VenueRateLimited, VenueTimeout, VenueUnavailable
+from trady.trading.exchange.venue import STOP_LOSS, VenueRateLimited, VenueRejected, VenueTimeout, VenueUnavailable
 from trady.trading.osm import OPEN, OrderSpec, OrderStateManager, QueueBusy
 
 UNREACHABLE = (VenueUnavailable, VenueTimeout, VenueRateLimited)
@@ -48,7 +48,10 @@ class KillSwitch:
     def __init__(self, osm: OrderStateManager, *, quote: str, actor: str, alert: Callable[[str], None],
                  clock: Callable[[], int] | None = None, sleep: Callable[[float], None] | None = None,
                  quiet_ms: int = 3_000, poll_ms: int = 1_000, takeover_ms: int = 30_000,
-                 price: Callable[[str], Decimal] | None = None) -> None:
+                 price: Callable[[str], Decimal] | None = None, cancel_rounds: int = 20) -> None:
+        if cancel_rounds < 1:
+            raise ValueError("cancel_rounds muss mindestens 1 sein")
+        self.cancel_rounds = cancel_rounds                  # so oft wird das Stornieren offener Orders versucht
         self.osm, self.conn, self.venue = osm, osm.conn, osm.venue
         self.account_id = osm.account_id
         self.quote, self.actor, self.alert = quote, actor, alert
@@ -124,7 +127,7 @@ class KillSwitch:
         try:
             self.venue.status()                         # erreichbar? Sonst nichts stornieren, Stops bleiben
             # 3. offene Orders (ausser Stops) stornieren, bis Ruhe
-            self._cancel_until_quiet(run_id)
+            stuck = self._cancel_until_quiet(run_id)
             # 4. Bestand von der Boerse
             balances = self.venue.balances()
         except UNREACHABLE as exc:
@@ -152,8 +155,10 @@ class KillSwitch:
             left = self._sellable(market, after.get(market.split("/")[0], ZERO))
             if left > 0:
                 remaining[market] = left
-        if remaining:
-            text = "Glattstellung unvollstaendig: " + ", ".join(f"{m} Rest {q}" for m, q in sorted(remaining.items()))
+        if remaining or stuck:
+            parts = [f"{m} Rest {q}" for m, q in sorted(remaining.items())]
+            parts += [f"{m}: Order {cid} nicht storniert" for m, cid in stuck]
+            text = "Glattstellung unvollstaendig: " + ", ".join(parts)
             self._step(run_id, 6, False, text)
             self._finish(run_id, "incomplete")
             self.alert(text + ". Weitere Versuche; Alarm bis zu deiner Bestaetigung.")
@@ -170,7 +175,11 @@ class KillSwitch:
         self.alert(text)
         return FlattenResult(run_id, "waiting_exchange", {}, text)
 
-    def _cancel_until_quiet(self, run_id: int) -> None:
+    def _cancel_until_quiet(self, run_id: int) -> list[tuple[str, str]]:
+        """Storniert offene Orders (ausser Stops), bis an der Boerse Ruhe ist. Laesst sich eine Order nach
+        ``cancel_rounds`` Runden nicht stornieren, wird das gemeldet und die Glattstellung geht trotzdem weiter zum
+        Verkauf der Bestaende (P3-F09); das Ergebnis ist dann 'unvollstaendig'. Liefert die nicht stornierten Orders
+        als (Markt, eigene ID). Ein Schritt gilt nur als gelungen, wenn die Order wirklich nicht mehr offen ist."""
         need = max(1, -(-self.quiet_ms // self.poll_ms))           # so viele leere Abfragen hintereinander = Ruhe
         empty = 0
         rounds = 0
@@ -182,18 +191,33 @@ class KillSwitch:
                 empty += 1
                 if empty > need:
                     self._step(run_id, 3, True, f"keine offene Order mehr (nach {rounds} Runden)")
-                    return
+                    return []
+            elif rounds >= self.cancel_rounds:
+                stuck = sorted((o.market, o.client_order_id) for o in open_now)
+                text = (f"Glattstellung: {len(stuck)} Order(s) nach {rounds} Versuchen nicht storniert ("
+                        + ", ".join(f"{m} {cid}" for m, cid in stuck) + "). Die Bestaende werden trotzdem verkauft. "
+                        "Bitte die Order an der Boerse von Hand stornieren.")
+                self._step(run_id, 3, False, text)
+                self.alert(text)
+                return stuck
             else:
                 empty = 0
                 rounds += 1
                 for o in open_now:
                     row = self.conn.execute("SELECT id FROM osm_orders WHERE client_order_id = ?",
                                             (o.client_order_id,)).fetchone()
-                    if row is not None:
-                        self.osm.cancel(int(row[0]))
-                    else:                                  # an der Boerse, aber nicht vom Bot: trotzdem stornieren
-                        self.venue.cancel(o.market, o.client_order_id, operator_id=self.osm.operator_id)
-                    self._step(run_id, 3, True, f"storniert: {o.client_order_id}", o.market)
+                    try:
+                        if row is not None:
+                            self.osm.cancel(int(row[0]))
+                        else:                              # an der Boerse, aber nicht vom Bot: trotzdem stornieren
+                            self.venue.cancel(o.market, o.client_order_id, operator_id=self.osm.operator_id)
+                    except VenueRejected as exc:
+                        self._step(run_id, 3, False, f"Stornierung abgelehnt: {o.client_order_id}: {str(exc)[:200]}", o.market)
+                        continue
+                    after = self.venue.get_order(o.market, o.client_order_id)
+                    gone = after is None or not after.open
+                    self._step(run_id, 3, gone, f"{'storniert' if gone else 'noch offen nach Stornierung'}: "
+                                                f"{o.client_order_id}", o.market)
             self.sleep(self.poll_ms / 1000)
 
     def _sellable(self, market: str, qty: Decimal) -> Decimal:
