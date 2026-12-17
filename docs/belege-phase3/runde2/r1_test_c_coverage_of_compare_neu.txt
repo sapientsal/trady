@@ -1,0 +1,12 @@
+
+test_paper_trades_match (SmaTrend 10/30, 1d): Trades 23, Stops 3, Stop in der Einstiegskerze 0, Stop mit Kursluecke 0, Limit-Ausfuehrungen 0, verpasste Limits 0, Ablehnungen 3: ['offenes Gesamtrisiko erreicht (1.5% des ']
+
+test_paper_trades_match (Breakout 15/7, 1d): Trades 28, Stops 5, Stop in der Einstiegskerze 0, Stop mit Kursluecke 0, Limit-Ausfuehrungen 0, verpasste Limits 0, Ablehnungen 4: ['offenes Gesamtrisiko erreicht (1.5% des ']
+
+test_exchange_stop_fills_like_the_backtest (Breakout, 1d, seed 5): Trades 28, Stops 9, Stop in der Einstiegskerze 0, Stop mit Kursluecke 0, Limit-Ausfuehrungen 0, verpasste Limits 0, Ablehnungen 0: []
+
+test_live_loop_matches_backtest (SmaTrend 5/20, 1h, 400 h): Trades 19, Stops 0, Stop in der Einstiegskerze 0, Stop mit Kursluecke 0, Limit-Ausfuehrungen 0, verpasste Limits 0, Ablehnungen 0: []
+
+Summe: Stop in der Einstiegskerze 0 | Stop mit Kursluecke 0 | Limit-Ausfuehrungen 0
+.
+1 passed in 1.26s

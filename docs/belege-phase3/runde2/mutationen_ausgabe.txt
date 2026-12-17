@@ -1,0 +1,110 @@
+== F02a resolve_unknown nicht mehr im Durchlauf/Abgleich
+   ROT: FAILED tests/test_review_phase3.py::test_p3_f02_a_sale_that_timed_out_is_resolved_and_the_position_gets_its_stop_back
+   [!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!]
+== F02b Abgleich setzt danach keinen Stop
+   ROT: FAILED tests/test_review_phase3.py::test_p3_f02_a_sale_that_timed_out_is_resolved_and_the_position_gets_its_stop_back
+   [!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!]
+== F03a Ablehnung nicht gemeldet (osm._send)
+   ROT: FAILED tests/test_review_phase3.py::test_p3_f03_a_rejected_entry_is_reported_and_logged
+   [!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!]
+== F03b abgelehnter Stop: nichts tun (alter Stand: neuer Stop je Kerze)
+   ROT: FAILED tests/test_review_phase3.py::test_p3_f03_a_rejected_stop_alarms_pauses_and_closes_the_position
+   [!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!]
+== F03c Schutzverkauf wird nicht wiederholt (Kennung ohne Kerzenzeit)
+   ROT: FAILED tests/test_review_phase3.py::test_p3_f03_a_failed_protective_sale_is_retried_every_candle_and_reported
+   [!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!]
+== F03d kein Pausen-Kennzeichen nach abgelehntem Stop
+   ROT: FAILED tests/test_review_phase3.py::test_p3_f03_a_rejected_stop_alarms_pauses_and_closes_the_position
+   [!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!]
+== F04 Stop wird nie ersetzt
+   ROT: FAILED tests/test_review_phase3.py::test_p3_f04_the_stop_grows_when_a_limit_entry_fills_in_parts
+   [!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!]
+== F05a Einstieg verfaellt nie
+   ROT: FAILED tests/test_review_phase3.py::test_p3_f05_a_waiting_entry_expires_instead_of_going_out_days_later
+   [!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!]
+== F05b Kennzeichen verwirft wartende Einstiege nicht
+   ROT: FAILED tests/test_review_phase3.py::test_p3_f05_any_stop_flag_discards_waiting_entries[abgleich]
+   [!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!]
+== F05c Einstieg verfaellt sofort (Frist 0)
+   ROT: FAILED tests/test_review_phase3.py::test_p3_f05_a_short_delay_still_sends_the_entry
+   [!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!]
+== F06 Ausnahme 'Stop ausgefuehrt' entfernt
+   ROT: FAILED tests/test_review_phase3.py::test_p3_f06_an_exit_for_a_position_the_stop_already_closed_is_dropped_without_pausing
+   [!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!]
+== F06b Ausnahme gilt immer (auch echter Ueberverkauf)
+   ROT: FAILED tests/test_review_phase3.py::test_p3_f06_a_real_oversell_still_pauses
+   [!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!]
+== F07 Fehlerbremse zaehlt wieder Sendeversuche
+   ROT: FAILED tests/test_review_phase3.py::test_p3_f07_an_outage_with_waiting_orders_does_not_trip_the_order_brake
+   [!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!]
+== F08 Kennzeichen wird wieder gesenkt
+   ROT: FAILED tests/test_review_phase3.py::test_p3_f08_reconcile_does_not_downgrade_a_running_flatten_to_pause
+   [!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!]
+== F09a keine Obergrenze der Runden
+   ROT: FAILED tests/test_review_phase3.py::test_p3_f09_flatten_sells_the_holdings_even_if_one_order_cannot_be_cancelled
+   [!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!]
+== F09b Schritt 3 wieder immer ok
+   ROT: FAILED tests/test_review_phase3.py::test_p3_f09_flatten_sells_the_holdings_even_if_one_order_cannot_be_cancelled
+   [!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!]
+== F09c nicht stornierte Order zaehlt nicht als unvollstaendig
+   ROT: FAILED tests/test_review_phase3.py::test_p3_f09_flatten_sells_the_holdings_even_if_one_order_cannot_be_cancelled
+   [!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!]
+== F10 unabgerechnete Ausfuehrung: Order wieder sofort fertig
+   ROT: FAILED tests/test_review_phase3.py::test_p3_f10_an_unsettled_fill_is_booked_once_the_exchange_has_settled_it
+   [!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!]
+== F13a Schutz aus (gemeinsame Funktion liefert nie einen Grund)
+   ROT: FAILED tests/test_review_phase3.py::test_p3_f13_no_entry_after_an_unusual_price_jump_in_order_path_and_backtest_alike[-0.50-False]
+   [!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!]
+== F13b nur Order-Weg ohne Schutz
+   ROT: FAILED tests/test_review_phase3.py::test_p3_f13_no_entry_after_an_unusual_price_jump_in_order_path_and_backtest_alike[-0.50-False]
+   [!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!]
+== F13c nur Backtest ohne Schutz
+   ROT: FAILED tests/test_review_phase3.py::test_p3_f13_no_entry_after_an_unusual_price_jump_in_order_path_and_backtest_alike[-0.50-False]
+   [!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!]
+== F13d Grenze nur nach unten (Order-Weg und Backtest)
+   ROT: FAILED tests/test_review_phase3.py::test_p3_f13_no_entry_after_an_unusual_price_jump_in_order_path_and_backtest_alike[0.16-False]
+   [!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!]
+== F13e Order-Weg nimmt die Kerze davor (falsche Kerzenbewegung)
+   ROT: FAILED tests/test_review_phase3.py::test_p3_f13_no_entry_after_an_unusual_price_jump_in_order_path_and_backtest_alike[-0.50-False]
+   [!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!]
+== B1 nur Paper: Stop bei Kursluecke zum Stop-Kurs
+   GRUEN (Mutation nicht bemerkt)
+   [......                                                                   [100%]]
+== B2 nur Paper: Limit gilt bei Beruehrung als gefuellt
+   GRUEN (Mutation nicht bemerkt)
+   [......                                                                   [100%]]
+== F12 taeglicher Abgleich ohne Vergleich der Zahl
+   ROT: FAILED tests/test_review_phase3.py::test_p3_f12_the_daily_comparison_also_compares_the_number_of_trades
+   [!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!]
+== B3a Drawdown-Pause haelt nicht (endet von selbst)
+   ROT: FAILED tests/test_pauses.py::test_the_drawdown_pause_latches_and_only_a_human_releases_it
+   [!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!]
+== B3b Freigabe setzt auch den Hoechststand neu (15 % aufgeweicht)
+   ROT: FAILED tests/test_pauses.py::test_the_drawdown_pause_latches_and_only_a_human_releases_it
+   [!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!]
+== B3c Ausstiege warten in der Pause (Kennzeichen)
+   ROT: FAILED tests/test_pauses.py::test_exits_and_stops_continue_in_every_pause_and_entries_do_not[kennzeichen]
+   [!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!]
+== B3d keine taegliche Erinnerung
+   ROT: FAILED tests/test_pauses.py::test_every_pause_is_reported_with_reason_and_level_and_the_drawdown_pause_reminds_daily
+   [!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!]
+== B3e Ende der Tages-/Wochengrenze ohne Meldung
+   ROT: FAILED tests/test_pauses.py::test_every_pause_is_reported_with_reason_and_level_and_the_drawdown_pause_reminds_daily
+   [!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!]
+== B3f resume (CLI) hebt die Drawdown-Pause nicht auf
+   ROT: FAILED tests/test_pauses.py::test_trady_resume_ends_the_drawdown_pause
+   [!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!]
+== B3g Stop wird vor Ausstieg in der Pause nicht storniert (Engine)
+   ROT: FAILED tests/test_pauses.py::test_exits_and_stops_continue_in_every_pause_and_entries_do_not[kennzeichen]
+   [!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!]
+== B3h Freigabe: Pause misst weiter vom alten Hoechststand (sofort wieder Pause)
+   ROT: FAILED tests/test_pauses.py::test_after_a_release_the_pause_counts_from_the_new_level_but_the_stop_at_15_percent_keeps_the_old_peak
+   [!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!]
+== B4a Ueberschuss weiter als Alarm 'stopp'
+   ROT: FAILED tests/test_pauses.py::test_balance_above_the_exchange_limit_is_a_daily_info_with_the_amount_to_withdraw
+   [!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!]
+== B4b Info bei jeder Kerze
+   ROT: FAILED tests/test_pauses.py::test_balance_above_the_exchange_limit_is_a_daily_info_with_the_amount_to_withdraw
+   [!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!]
+
+HINWEIS: Die Zeilen B1 und B2 oben sind ungueltig (falsche Testauswahl: -k schloss p3_f12 aus). Gueltig ist mutationen_b1_b2_ausgabe.txt.

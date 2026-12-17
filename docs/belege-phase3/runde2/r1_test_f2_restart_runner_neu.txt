@@ -1,0 +1,41 @@
+
+Stunden mit anderem Ziel nach frischem Aufwaermen: 52 von 1500 | erste: [88, 90, 91, 92, 95, 96, 229, 240, 250, 252]
+ohne Neustart: Trades 29 | Backtest 29 | gleich: True
+  nur Paper: []
+  nur Backtest: []
+  Ablehnungen Paper: [] 0
+  Ablehnungen Backtest: [] 0
+mit Neustart in Stunde 87: Trades 29
+  nur ohne Neustart (= Backtest): []
+  nur mit Neustart: []
+F
+=================================== FAILURES ===================================
+_________________ test_restart_changes_trades_of_rsi_reversion _________________
+
+new_database = <function new_database.<locals>.switch at 0x7f474ad55080>
+
+    def test_restart_changes_trades_of_rsi_reversion(new_database):
+        hours = find_restart_hours()
+        print("\nStunden mit anderem Ziel nach frischem Aufwaermen:", len(hours), "von", HOURS, "| erste:", hours[:10])
+        assert hours
+        plain, backtest, refused, bt_refused = go(new_database, 10**9)
+        print("ohne Neustart: Trades", len(plain), "| Backtest", len(backtest), "| gleich:", plain == backtest)
+        print("  nur Paper:", [t for t in plain if t not in backtest])
+        print("  nur Backtest:", [t for t in backtest if t not in plain])
+        print("  Ablehnungen Paper:", refused[:6], len(refused))
+        print("  Ablehnungen Backtest:", [((a - START) // R.HOUR, b, c) for a, b, c in bt_refused][:6], len(bt_refused))
+        restart_at = hours[0] - 1          # Neustart direkt nach der Kerze davor
+        crashed, _, _, _ = go(new_database, restart_at)
+        only_plain = [t for t in plain if t not in crashed]
+        only_crashed = [t for t in crashed if t not in plain]
+        print(f"mit Neustart in Stunde {restart_at}: Trades {len(crashed)}")
+        print("  nur ohne Neustart (= Backtest):", only_plain)
+        print("  nur mit Neustart:", only_crashed)
+        assert plain == backtest          # ohne Neustart: Paper = Backtest (Zeit auf die Stunde, Ergebnis auf 0,01 %)
+>       assert crashed != plain
+E       AssertionError: assert [('ETH/EUR', 1, 9, -0.76), ('ETH/EUR', 89, 98, 2.16), ('ETH/EUR', 137, 147, 1.43), ('ETH/EUR', 229, 239, -2.94), ('ETH/EUR', 241, 249, -6.31), ('ETH/EUR', 252, 257, -6.31), ...] != [('ETH/EUR', 1, 9, -0.76), ('ETH/EUR', 89, 98, 2.16), ('ETH/EUR', 137, 147, 1.43), ('ETH/EUR', 229, 239, -2.94), ('ETH/EUR', 241, 249, -6.31), ('ETH/EUR', 252, 257, -6.31), ...]
+
+../belege/r1/test_f2_restart_runner.py:93: AssertionError
+=========================== short test summary info ============================
+FAILED ::test_restart_changes_trades_of_rsi_reversion - AssertionError: asser...
+1 failed in 75.24s (0:01:15)

@@ -1,0 +1,248 @@
+
+[F02] Orders: [('entry', 'filled'), ('stop', 'cancelled'), ('exit', 'rejected'), ('stop', 'cancelled'), ('exit', 'filled')]
+[F02] je Tag (Positionen, Stops an der Boerse, Abgleich, Kennzeichen): [(0, 0, [], 'none'), (0, 0, [], 'none'), (0, 0, [], 'none'), (0, 0, [], 'none'), (0, 0, [], 'none'), (0, 0, [], 'none'), (0, 0, [], 'none')]
+[F02] Boerse haelt: None | Meldungen: ['Order a7e7f638-ad80-5ddc-b99b-d3ee2ed2e43e (BTC/EUR): Ergebnis unbekan', 'Verkauf gescheitert, wird wiederholt: scripted BTC/EUR (rejected)', 'PAPER scripted: sell 0.469043 BTC/EUR zu 99.9200 (erwartet 100, Abweic']
+F
+[F02b] Orders: [('entry', 'filled'), ('stop', 'acknowledged')] | Boerse haelt BTC: 0.46904315
+[F02b] je Tag (Positionen im Buch, Stops, Abgleich weicht ab, Kennzeichen): [(1, 1, False, 'none'), (1, 1, False, 'none'), (1, 1, False, 'none'), (1, 1, False, 'none'), (1, 1, False, 'none'), (1, 1, False, 'none')]
+F
+[F03] Position: 0.469043150 | Stop an der Boerse: [(Decimal('0.46904315'), Decimal('90.13500'))] | Orders: [('entry', 'filled'), ('stop', 'cancelled'), ('stop', 'acknowledged')]
+FFFF
+[F06] Pause nach 20 Durchlaeufen (300 s); Ausfuehrungen: 0; Orders: [('entry', 'created'), ('entry', 'created')]
+[F06] Meldung: []
+F
+[F05] Orders: [('entry', 'filled'), ('stop', 'filled'), ('exit', 'cancelled')] | Kennzeichen: none | Positionen: 0
+[F05] Meldungen: []
+[F05] wartende Market-Order fuer immer: False
+F
+=================================== FAILURES ===================================
+___ test_exit_with_timeout_leaves_the_position_without_stop_until_a_restart ____
+
+    def test_exit_with_timeout_leaves_the_position_without_stop_until_a_restart():
+        """Verkauf (Signal) -> Stop wird unmittelbar vorher storniert -> Verkauf laeuft in eine Zeitueberschreitung und ist
+        NICHT angekommen. Danach: Order 'unknown', Markt blockiert, Position an der Boerse OHNE Stop. Kein Durchlauf und
+        kein regelmaessiger Abgleich fragt nach (resolve_unknown wird nur in osm.start und in der Notabschaltung gerufen)."""
+        cs = make_candles([100] * 12)
+        conn, engine = start({0: [Signal(M, 1.0)], 2: [Signal(M, 0.0)]})
+        for c in cs[:3]:
+            step(engine, c)
+        assert len(stops_at_venue(engine)) == 1
+        engine.venue.fail_next("place", "timeout_lost")
+        step(engine, cs[3])                                   # Eroeffnung: Stop storniert, Verkauf -> Zeitueberschreitung
+        seen = []
+        for c in cs[4:11]:                                    # sieben weitere Tage, jeder mit Abgleich wie im Runner
+            step(engine, c)
+            engine.clock.t += 120
+            seen.append((len(engine._positions()), len(stops_at_venue(engine)), engine.reconcile(), engine.osm.flags.level()))
+        print("\n[F02] Orders:", orders(conn))
+        print("[F02] je Tag (Positionen, Stops an der Boerse, Abgleich, Kennzeichen):", seen)
+        print("[F02] Boerse haelt:", engine.venue.balances().get("BTC"), "| Meldungen:",
+              [t[:70] for k, t in engine.alerts if "unbekannt" in t or "Verkauf" in t])
+>       assert orders(conn)[-1] == ("exit", "unknown")
+E       AssertionError: assert ('exit', 'filled') == ('exit', 'unknown')
+E         
+E         At index 1 diff: 'filled' != 'unknown'
+E         Use -v to get more diff
+
+../belege/r1/test_a_orderweg.py:62: AssertionError
+____ test_entry_with_lost_answer_is_a_position_without_stop_until_a_restart ____
+
+    def test_entry_with_lost_answer_is_a_position_without_stop_until_a_restart():
+        """Kauf ausgefuehrt, Antwort verloren (timeout_done). Der Bot kennt die Ausfuehrung nicht: keine Position im Buch,
+        kein Stop. Der Abgleich meldet die Abweichung und pausiert, fragt aber nicht mit der eigenen ID nach."""
+        cs = make_candles([100] * 8)
+        conn, engine = start({0: [Signal(M, 1.0)]})
+        step(engine, cs[0])
+        engine.venue.fail_next("place", "timeout_done")
+        seen = []
+        for c in cs[1:7]:
+            step(engine, c)
+            engine.clock.t += 120
+            seen.append((len(engine._positions()), len(stops_at_venue(engine)), bool(engine.reconcile()), engine.osm.flags.level()))
+        print("\n[F02b] Orders:", orders(conn), "| Boerse haelt BTC:", engine.venue.balances().get("BTC"))
+        print("[F02b] je Tag (Positionen im Buch, Stops, Abgleich weicht ab, Kennzeichen):", seen)
+>       assert engine.venue.balances().get("BTC", 0) > 0 and all(s[:2] == (0, 0) for s in seen)
+E       AssertionError: assert (Decimal('0.46904315') > 0 and False)
+E        +  where Decimal('0.46904315') = <built-in method get of dict object at 0x7f4159587800>('BTC', 0)
+E        +    where <built-in method get of dict object at 0x7f4159587800> = {'BTC': Decimal('0.46904315'), 'EUR': Decimal('952.9408069518700000')}.get
+E        +      where {'BTC': Decimal('0.46904315'), 'EUR': Decimal('952.9408069518700000')} = balances()
+E        +        where balances = <trady.trading.exchange.paper_venue.PaperVenue object at 0x7f415967bd90>.balances
+E        +          where <trady.trading.exchange.paper_venue.PaperVenue object at 0x7f415967bd90> = <trady.trading.engine.TradingEngine object at 0x7f415967b9d0>.venue
+E        +  and   False = all(<generator object test_entry_with_lost_answer_is_a_position_without_stop_until_a_restart.<locals>.<genexpr> at 0x7f41596dd3c0>)
+
+../belege/r1/test_a_orderweg.py:84: AssertionError
+________ test_stop_does_not_grow_when_a_limit_entry_fills_in_two_parts _________
+
+    def test_stop_does_not_grow_when_a_limit_entry_fills_in_two_parts():
+        lim = Signal(M, 1.0, order_type=OrderType.LIMIT, limit_price=D(100))
+        cs = [Candle(T0, D(100), D(101), D(99.5), D(100), 10),
+              Candle(T0 + DAY, D(100), D(101), D(99), D(100), 10),      # Limit 100 wird durchhandelt: erste Haelfte
+              Candle(T0 + 2 * DAY, D(100), D(101), D(99), D(100), 10),  # Rest
+              Candle(T0 + 3 * DAY, D(100), D(101), D(99.5), D(100), 10)]
+        conn, engine = start({0: [lim]}, limit_ttl_bars=5)
+        step(engine, cs[0])
+        engine.venue.partial_next("0.5")
+        for c in cs[1:]:
+            step(engine, c)
+        pos = engine._positions()[0]
+        stops = stops_at_venue(engine)
+        print("\n[F03] Position:", pos["qty"], "| Stop an der Boerse:", [(s.amount, s.trigger_price) for s in stops],
+              "| Orders:", orders(conn))
+>       assert len(stops) == 1 and stops[0].amount < pos["qty"] * D("0.51")    # die halbe Position hat keinen Stop
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       AssertionError: assert (1 == 1 and Decimal('0.46904315') < (Decimal('0.469043150') * Decimal('0.51')))
+E        +  where 1 = len([VenueOrder(client_order_id='3504056f-4058-5dc0-bbe2-9b3c7aa665d8', exchange_order_id='x5', market='BTC/EUR', side=<Si...gTrigger', amount=Decimal('0.46904315'), filled=Decimal('0'), price=None, trigger_price=Decimal('90.13500'), fills=())])
+E        +  and   Decimal('0.46904315') = VenueOrder(client_order_id='3504056f-4058-5dc0-bbe2-9b3c7aa665d8', exchange_order_id='x5', market='BTC/EUR', side=<Sid...ngTrigger', amount=Decimal('0.46904315'), filled=Decimal('0'), price=None, trigger_price=Decimal('90.13500'), fills=()).amount
+E        +  and   Decimal('0.51') = D('0.51')
+
+../belege/r1/test_a_orderweg.py:105: AssertionError
+______________ test_waiting_entry_is_sent_days_later_after_outage ______________
+
+    def test_waiting_entry_is_sent_days_later_after_outage():
+        """Einstieg zum Kerzenschluss genehmigt (Kurs 100). Die Boerse ist 5 Tage nicht erreichbar. Danach geht die alte
+        Order raus, ohne neue Pruefung durch Portfolio und Risk Manager."""
+        closes = [100, 100, 104, 108, 112, 116, 120, 120, 120]
+        cs = make_candles(closes)
+        conn, engine = start({0: [Signal(M, 1.0)]})
+        step(engine, cs[0])
+        engine.venue.down = True
+        for c in cs[1:6]:
+            step(engine, c)
+        engine.venue.down = False
+        for c in cs[6:8]:
+            step(engine, c)
+        o = conn.execute("SELECT state, qty, expected_price, stop_price, created_ts FROM osm_orders WHERE purpose = 'entry'").fetchone()
+        f = conn.execute("SELECT ts, price FROM trades WHERE side = 'buy'").fetchone()
+>       pos = engine._positions()[0]
+              ^^^^^^^^^^^^^^^^^^^^^^
+E       IndexError: list index out of range
+
+../belege/r1/test_a_orderweg.py:126: IndexError
+_ test_waiting_entry_survives_pause_and_flatten_and_is_sent_after_release[Pause durch Abgleich] _
+
+label = 'Pause durch Abgleich'
+
+    @pytest.mark.parametrize("label", ["Pause durch Abgleich", "Glattstellung /stop"])
+    def test_waiting_entry_survives_pause_and_flatten_and_is_sent_after_release(label):
+        """Derselbe liegengebliebene Einstieg (Boerse beim Senden kurz nicht erreichbar). Danach Halt:
+        (a) Pause durch den Abgleich (flags.set, wie osm.reconcile und engine.reconcile), (b) Glattstellung (/stop).
+        Nach `resume` geht der alte Einstieg raus: nachgeholt, entgegen der Klarstellung vom 10.12.2026."""
+        halt = {"Pause durch Abgleich": lambda e: e.osm.flags.set("pause", actor="reconcile", reason="Abgleich weicht ab"),
+                "Glattstellung /stop": lambda e: e.flatten("Telegram-Befehl /stop", actor="admin (telegram)")}[label]
+        cs = make_candles([100, 100, 104, 108, 112, 116, 120, 120])
+        conn, engine = start({0: [Signal(M, 1.0)]})
+        step(engine, cs[0])
+        engine.venue.fail_next("place", "unavailable", times=2)   # _execute ruft process zweimal
+        step(engine, cs[1], close=False)                 # Senden scheitert: Order wartet in 'created'
+        halt(engine)
+        step(engine, cs[1], open_=False)
+        for c in cs[2:5]:
+            step(engine, c)
+        before = orders(conn)
+        engine.resume("admin")
+        step(engine, cs[5])
+        f = conn.execute("SELECT ts, price FROM trades WHERE side = 'buy'").fetchone()
+>       print(f"\n[F04b] {label}: vor der Freigabe {before}, danach {orders(conn)}; Kauf {(f['ts'] - cs[1].ts) // DAY} Tage "
+                                                                                           ^^^^^^^
+              f"nach dem geplanten Zeitpunkt zu {f['price']:.2f} statt ~100")
+E       TypeError: 'NoneType' object is not subscriptable
+
+../belege/r1/test_a_orderweg.py:159: TypeError
+_ test_waiting_entry_survives_pause_and_flatten_and_is_sent_after_release[Glattstellung /stop] _
+
+label = 'Glattstellung /stop'
+
+    @pytest.mark.parametrize("label", ["Pause durch Abgleich", "Glattstellung /stop"])
+    def test_waiting_entry_survives_pause_and_flatten_and_is_sent_after_release(label):
+        """Derselbe liegengebliebene Einstieg (Boerse beim Senden kurz nicht erreichbar). Danach Halt:
+        (a) Pause durch den Abgleich (flags.set, wie osm.reconcile und engine.reconcile), (b) Glattstellung (/stop).
+        Nach `resume` geht der alte Einstieg raus: nachgeholt, entgegen der Klarstellung vom 10.12.2026."""
+        halt = {"Pause durch Abgleich": lambda e: e.osm.flags.set("pause", actor="reconcile", reason="Abgleich weicht ab"),
+                "Glattstellung /stop": lambda e: e.flatten("Telegram-Befehl /stop", actor="admin (telegram)")}[label]
+        cs = make_candles([100, 100, 104, 108, 112, 116, 120, 120])
+        conn, engine = start({0: [Signal(M, 1.0)]})
+        step(engine, cs[0])
+        engine.venue.fail_next("place", "unavailable", times=2)   # _execute ruft process zweimal
+        step(engine, cs[1], close=False)                 # Senden scheitert: Order wartet in 'created'
+        halt(engine)
+        step(engine, cs[1], open_=False)
+        for c in cs[2:5]:
+            step(engine, c)
+        before = orders(conn)
+        engine.resume("admin")
+        step(engine, cs[5])
+        f = conn.execute("SELECT ts, price FROM trades WHERE side = 'buy'").fetchone()
+>       print(f"\n[F04b] {label}: vor der Freigabe {before}, danach {orders(conn)}; Kauf {(f['ts'] - cs[1].ts) // DAY} Tage "
+                                                                                           ^^^^^^^
+              f"nach dem geplanten Zeitpunkt zu {f['price']:.2f} statt ~100")
+E       TypeError: 'NoneType' object is not subscriptable
+
+../belege/r1/test_a_orderweg.py:159: TypeError
+__________ test_outage_with_two_waiting_orders_trips_the_order_brake ___________
+
+    def test_outage_with_two_waiting_orders_trips_the_order_brake():
+        """Boerse nicht erreichbar, zwei Auftraege warten. Der Runner ruft bei wartenden Auftraegen in JEDEM Durchlauf
+        on_open (runner.py:230-234), on_open ruft process zweimal (engine.py:455/458), jeder Versuch schreibt ein Ereignis
+        'sent'. Nach 45 Sekunden sind 10 'gesendete Orders' gezaehlt, obwohl keine einzige die Boerse erreicht hat."""
+        E = "ETH/EUR"
+        conn, engine = T.setup()
+        engine.add_strategy(T.Scripted([M, E], {0: [Signal(M, 0.5), Signal(E, 0.5)]}), timeframe="1d", capital=D(1000))
+        engine.set_reserve("EUR", D(0))
+        c0 = {M: make_candles([100, 100])[0], E: make_candles([50, 50])[0]}
+        engine.clock.t = c0[M].ts / 1000
+        engine.on_open("1d", c0[M].ts, {M: D(100), E: D(50)})
+        engine.clock.t = (c0[M].ts + DAY) / 1000
+        engine.on_close("1d", c0[M].ts, c0)
+        engine.venue.down = True
+        ticks = 0
+        while engine.osm.flags.level() == "none" and ticks < 20:
+            engine.on_open("1d", c0[M].ts + DAY, {M: D(100), E: D(50)})       # ein Durchlauf des Runners (alle 15 s)
+            engine.clock.t += 15
+            ticks += 1
+        reached = [r[0] for r in conn.execute("SELECT COUNT(*) FROM osm_fills")]
+        print(f"\n[F06] Pause nach {ticks} Durchlaeufen ({ticks * 15} s); Ausfuehrungen: {reached[0]}; Orders: {orders(conn)}")
+        print("[F06] Meldung:", [t[:120] for k, t in engine.alerts if "Fehlerbremse" in t])
+>       assert engine.osm.flags.level() == "pause" and reached[0] == 0
+E       AssertionError: assert ('none' == 'pause'
+E         
+E         - pause
+E         + none)
+
+../belege/r1/test_a_orderweg.py:188: AssertionError
+_ test_stop_filled_between_exit_decision_and_send_pauses_everything_and_leaves_a_dead_order _
+
+    def test_stop_filled_between_exit_decision_and_send_pauses_everything_and_leaves_a_dead_order():
+        """Echte Boerse: der Stop kann jederzeit ausloesen, auch in den Sekunden zwischen Kerzenschluss (Ausstieg
+        entschieden) und Senden. Nachgestellt, indem die Boerse den Stop vor on_open ausfuehrt."""
+        cs = make_candles([100, 100, 100, 95, 80, 80, 80])
+        conn, engine = start({0: [Signal(M, 1.0)], 3: [Signal(M, 0.0)]})
+        for c in cs[:3]:
+            step(engine, c)
+        step(engine, cs[3])                                   # Kerzenschluss 3: Ausstieg entschieden (created)
+        assert ("exit", "created") in orders(conn)
+        # die Boerse loest den Stop aus, bevor der Verkauf gesendet ist (Kurs faellt unter den Stop)
+        engine.venue.apply_bar(M, Candle(cs[4].ts, D(85), D(85), D(84), D(84), 1))
+        step(engine, cs[4])
+        step(engine, cs[5])
+        print("\n[F05] Orders:", orders(conn), "| Kennzeichen:", engine.osm.flags.level(), "| Positionen:", len(engine._positions()))
+        print("[F05] Meldungen:", [t[:110] for k, t in engine.alerts if "nicht gesendet" in t])
+        print("[F05] wartende Market-Order fuer immer:", engine.has_pending_market_orders("1d"))
+>       assert engine._positions() == [] and engine.osm.flags.level() == "pause"
+E       AssertionError: assert ([] == []
+E         
+E         Use -v to get more diff and 'none' == 'pause'
+E         
+E         - pause
+E         + none)
+
+../belege/r1/test_a_orderweg.py:209: AssertionError
+=========================== short test summary info ============================
+FAILED ::test_exit_with_timeout_leaves_the_position_without_stop_until_a_restart
+FAILED ::test_entry_with_lost_answer_is_a_position_without_stop_until_a_restart
+FAILED ::test_stop_does_not_grow_when_a_limit_entry_fills_in_two_parts - Asse...
+FAILED ::test_waiting_entry_is_sent_days_later_after_outage - IndexError: lis...
+FAILED ::test_waiting_entry_survives_pause_and_flatten_and_is_sent_after_release[Pause durch Abgleich]
+FAILED ::test_waiting_entry_survives_pause_and_flatten_and_is_sent_after_release[Glattstellung /stop]
+FAILED ::test_outage_with_two_waiting_orders_trips_the_order_brake - Assertio...
+FAILED ::test_stop_filled_between_exit_decision_and_send_pauses_everything_and_leaves_a_dead_order
+8 failed in 3.05s

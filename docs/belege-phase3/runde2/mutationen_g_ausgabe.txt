@@ -1,0 +1,21 @@
+== G1 F02 nur _execute ohne resolve_unknown
+   GRUEN (Mutation nicht bemerkt)
+   [............................                                             [100%]]
+== G2 F02 nur on_close ohne resolve_unknown
+   GRUEN (Mutation nicht bemerkt)
+   [............................                                             [100%]]
+== G3 F02 nur Abgleich ohne resolve_unknown
+   ROT: FAILED tests/test_review_phase3.py::test_p3_f02_a_sale_that_timed_out_is_resolved_and_the_position_gets_its_stop_back FAILED tests/test_review_phase3.py::test_p3_f02_a_buy_whose_answer_was_lost_is_booked_and_protected_without_a_restart
+   [FAILED tests/test_review_phase3.py::test_p3_f02_a_buy_whose_answer_was_lost_is_booked_and_protected_without_a_restart]
+== G4 F03 Schutzverkauf geht zum Kerzenschluss nicht raus (on_close nur Stops)
+   ROT: FAILED tests/test_review_phase3.py::test_p3_f03_a_failed_protective_sale_is_retried_every_candle_and_reported
+   [FAILED tests/test_review_phase3.py::test_p3_f03_a_failed_protective_sale_is_retried_every_candle_and_reported]
+== G5 F06 Ausnahme auch ohne ausgefuehrten Stop (held <= 0 genuegt)
+   ROT: FAILED tests/test_osm.py::test_open_sell_orders_never_exceed_the_held_quantity
+   [FAILED tests/test_osm.py::test_open_sell_orders_never_exceed_the_held_quantity]
+== G6 F05 Verfall ohne Eintrag im Journal der Entscheidungen
+   ROT: FAILED tests/test_review_phase3.py::test_p3_f05_a_waiting_entry_expires_instead_of_going_out_days_later
+   [FAILED tests/test_review_phase3.py::test_p3_f05_a_waiting_entry_expires_instead_of_going_out_days_later]
+== G7 F13 Sizing ohne Pflichtwert (Standard 1 = aus)
+   ROT: FAILED tests/test_review_phase3.py::test_p3_f13_the_guard_is_one_shared_function_and_the_limit_is_required
+   [FAILED tests/test_review_phase3.py::test_p3_f13_the_guard_is_one_shared_function_and_the_limit_is_required]

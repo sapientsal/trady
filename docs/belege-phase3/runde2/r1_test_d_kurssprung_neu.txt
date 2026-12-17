@@ -1,0 +1,21 @@
+F
+=================================== FAILURES ===================================
+_ test_entry_right_after_a_50_percent_candle_is_approved_and_doubles_the_risk_per_trade _
+
+    def test_entry_right_after_a_50_percent_candle_is_approved_and_doubles_the_risk_per_trade():
+        cs = [Candle(T0, D(100), D(101), D(99), D(100), 10),
+              Candle(T0 + DAY, D(100), D(100), D(50), D(50), 10),        # Kerze mit -50 % (Ausreisser oder Absturz)
+              Candle(T0 + 2 * DAY, D(100), D(101), D(99), D(100), 10),   # naechste Eroeffnung wieder bei 100
+              Candle(T0 + 3 * DAY, D(100), D(101), D(99), D(100), 10)]
+        conn, engine = T.setup(caps=(D("0.20"), D("0.20")))
+        engine.add_strategy(T.Scripted([M], {1: [Signal(M, 1.0, "Kauf nach Absturz")]}), timeframe="1d", capital=D(1000))
+        T.run(engine, {M: cs})
+        d = conn.execute("SELECT approved, qty, reason FROM portfolio_decisions WHERE action = 'entry'").fetchone()
+>       pos = engine._positions()[0]
+              ^^^^^^^^^^^^^^^^^^^^^^
+E       IndexError: list index out of range
+
+../belege/r1/test_d_kurssprung.py:21: IndexError
+=========================== short test summary info ============================
+FAILED ::test_entry_right_after_a_50_percent_candle_is_approved_and_doubles_the_risk_per_trade
+1 failed in 1.14s

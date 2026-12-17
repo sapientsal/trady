@@ -1,0 +1,146 @@
+
+[F07] Glattstellung incomplete; Abgleich: ['XRP: Bot 0, Boerse 1']; Kennzeichen danach: flatten; Runner versucht weiter glattzustellen: True; Positionen: 1
+FFF
+[F10] Order ('partially_filled', Decimal('0')); Position laut Bot 1, Boerse 1; Abgleich: []; Kennzeichen none
+F
+[F09b] Orders [('entry', 'rejected')]; Meldungen [('osm', 'Boerse lehnt Order ab (entry, scripted BTC/EUR): Abgelehnt (eingestellter Fehler)')]; audit: ['osm_order_rejected']
+F
+[B] nach Pause, Neustart und Freigabe: Positionen 0 | Orders []
+.
+=================================== FAILURES ===================================
+___________ test_reconcile_downgrades_an_incomplete_flatten_to_pause ___________
+
+    def test_reconcile_downgrades_an_incomplete_flatten_to_pause():
+        cs = make_candles([100] * 6)
+        conn, engine = start({0: [Signal(M, 1.0)]})
+        for c in cs[:3]:
+            step(engine, c)
+        engine.venue.fail_next("place", "reject")                 # der Verkauf der Glattstellung scheitert
+        status = engine.flatten("Telegram-Befehl /stop", actor="admin (telegram)")
+        assert status == "incomplete" and engine.osm.flags.level() == "flatten" and len(stops_at_venue(engine)) == 1
+        engine.venue.deposit("XRP", D("1"))                       # irgendeine Abweichung im Abgleich (hier: fremder Bestand)
+        diffs = engine.reconcile()
+        level = engine.osm.flags.level()
+        # so entscheidet der Runner in jedem Durchlauf, ob er weiter glattstellt (runner.py:185)
+        would_retry = level == "flatten" and bool(engine._positions())
+        print(f"\n[F07] Glattstellung {status}; Abgleich: {diffs}; Kennzeichen danach: {level}; "
+              f"Runner versucht weiter glattzustellen: {would_retry}; Positionen: {len(engine._positions())}")
+>       assert level == "pause" and not would_retry and engine._positions()
+E       AssertionError: assert ('flatten' == 'pause'
+E         
+E         - pause
+E         + flatten)
+
+../belege/r1/test_a_orderweg2.py:37: AssertionError
+_ test_flatten_never_reaches_the_sale_when_one_open_order_cannot_be_cancelled __
+
+    def test_flatten_never_reaches_the_sale_when_one_open_order_cannot_be_cancelled():
+        conn, engine = T.setup(limit_ttl_bars=50)
+        lim = Signal(E, 0.5, order_type=OrderType.LIMIT, limit_price=D(40))
+        engine.add_strategy(T.Scripted([M, E], {0: [Signal(M, 0.5), lim]}), timeframe="1d", capital=D(1000))
+        engine.set_reserve("EUR", D(0))
+        btc, eth = make_candles([100] * 4), make_candles([50] * 4)
+        for i in range(3):
+            engine.clock.t = btc[i].ts / 1000
+            engine.on_open("1d", btc[i].ts, {M: btc[i].open, E: eth[i].open})
+            engine.clock.t = (btc[i].ts + DAY) / 1000
+            engine.on_close("1d", btc[i].ts, {M: btc[i], E: eth[i]})
+        assert engine._positions() and [o.order_type for o in engine.venue.open_orders(E)] == ["limit"]
+        engine.venue.fail_next("cancel", "reject", times=10_000)  # die Boerse lehnt jede Stornierung ab
+    
+        class GiveUp(Exception):
+            pass
+    
+        rounds = {"n": 0}
+    
+        def sleep(seconds):
+            rounds["n"] += 1
+            if rounds["n"] >= 600:                                # 600 Runden je 1 s = 10 Minuten
+                raise GiveUp
+    
+        alerts = []
+        ks = KillSwitch(engine.osm, quote="EUR", actor="admin (cli)", alert=alerts.append, sleep=sleep, price=engine.venue.price)
+>       with pytest.raises(GiveUp):
+             ^^^^^^^^^^^^^^^^^^^^^
+E       Failed: DID NOT RAISE GiveUp
+
+../belege/r1/test_a_orderweg2.py:68: Failed
+____ test_rejected_stop_is_not_reported_and_the_position_stays_unprotected _____
+
+    def test_rejected_stop_is_not_reported_and_the_position_stays_unprotected():
+        """Mindestwert der Boerse 45 EUR. Einstieg 46,9 EUR (Risiko 5 EUR, Stop 10 %): erlaubt. Der Stop (Menge x Stop-Kurs
+        = 42,3 EUR) liegt unter dem Mindestwert und wird abgelehnt, bei jedem Versuch wieder."""
+        cs = make_candles([100] * 8)
+        conn, engine = start({0: [Signal(M, 1.0)]}, info={M: MarketInfo(M, min_notional="45")})
+        for c in cs[:6]:
+            step(engine, c)
+        stop_orders = [r for r in orders(conn) if r[0] == "stop"]
+        told = [t for k, t in engine.alerts if "Stop" in t or "stop" in t or "abgelehnt" in t.lower()]
+        err = conn.execute("SELECT error FROM osm_orders WHERE purpose = 'stop' LIMIT 1").fetchone()[0]
+>       print(f"\n[F09] Position {engine._positions()[0]['qty']} BTC, Stops an der Boerse {len(stops_at_venue(engine))}, "
+                                  ^^^^^^^^^^^^^^^^^^^^^^
+              f"Stop-Orders im Bot {len(stop_orders)} (alle {set(s for _, s in stop_orders)}), Grund: {err}")
+E       IndexError: list index out of range
+
+../belege/r1/test_a_orderweg2.py:89: IndexError
+___________ test_unsettled_fill_of_a_finished_order_is_never_booked ____________
+
+conn = <trady.core.db.Connection object at 0x7f4791b5e2c0>
+
+    def test_unsettled_fill_of_a_finished_order_is_never_booked(conn):
+        """Bitvavo meldet Ausfuehrungen zuerst ohne Gebuehr (settled = false). osm._apply ueberspringt sie (osm.py:307),
+        setzt die Order aber schon auf 'filled'. refresh() fragt nur offene Orders nach (osm.py:332)."""
+        venue = SimulatedExchange(balances={"EUR": 10_000}, slippage="0")
+        venue.set_price(M, 100)
+        real_place = venue.place
+    
+        def place(*a, **kw):                                      # erste Antwort: Ausfuehrung noch nicht abgerechnet
+            order = real_place(*a, **kw)
+            return replace(order, fills=tuple(replace(f, fee=None) for f in order.fills))
+    
+        venue.place = place
+        alerts = []
+        o = OrderStateManager(conn, venue, mode="dev", operator_id=7, max_orders_per_minute=10, alert=alerts.append)
+        oid = o.submit(OrderSpec("s", M, Side.BUY, "market", "entry", "k1", qty=D("1")))
+        o.process()
+        venue.place = real_place
+        row = conn.execute("SELECT state, filled FROM osm_orders WHERE id = ?", (oid,)).fetchone()
+        o.refresh()
+        o.resolve_unknown()
+        diffs = o.reconcile()
+        print(f"\n[F10] Order {tuple(row)}; Position laut Bot {o.position('s', M)}, Boerse {venue.balances().get('BTC')}; "
+              f"Abgleich: {diffs}; Kennzeichen {o.flags.level()}")
+>       assert row["state"] == "filled" and o.position("s", M) == 0 and venue.balances()["BTC"] == 1
+E       AssertionError: assert ('partially_filled' == 'filled'
+E         
+E         - filled
+E         + partially_filled)
+
+../belege/r1/test_a_orderweg2.py:121: AssertionError
+__________________ test_rejected_entry_is_not_reported_either __________________
+
+    def test_rejected_entry_is_not_reported_either():
+        cs = make_candles([100] * 4)
+        conn, engine = start({0: [Signal(M, 1.0)]})
+        step(engine, cs[0])
+        engine.venue.fail_next("place", "reject")
+        step(engine, cs[1])
+        step(engine, cs[2])
+        print(f"\n[F09b] Orders {orders(conn)}; Meldungen {engine.alerts}; audit:",
+              [r[0] for r in conn.execute("SELECT event FROM audit_log WHERE event LIKE '%reject%' OR event LIKE 'order%'")])
+>       assert orders(conn) == [("entry", "rejected")] and engine.alerts == []
+E       AssertionError: assert ([('entry', 'rejected')] == [('entry', 'rejected')]
+E         
+E         Use -v to get more diff and [('osm', 'Boe...ter Fehler)')] == []
+E         
+E         Left contains one more item: ('osm', 'Boerse lehnt Order ab (entry, scripted BTC/EUR): Abgelehnt (eingestellter Fehler)')
+E         Use -v to get more diff)
+
+../belege/r1/test_a_orderweg2.py:133: AssertionError
+=========================== short test summary info ============================
+FAILED ::test_reconcile_downgrades_an_incomplete_flatten_to_pause - Assertion...
+FAILED ::test_flatten_never_reaches_the_sale_when_one_open_order_cannot_be_cancelled
+FAILED ::test_rejected_stop_is_not_reported_and_the_position_stays_unprotected
+FAILED ::test_unsettled_fill_of_a_finished_order_is_never_booked - AssertionE...
+FAILED ::test_rejected_entry_is_not_reported_either - AssertionError: assert ...
+5 failed, 1 passed in 2.17s

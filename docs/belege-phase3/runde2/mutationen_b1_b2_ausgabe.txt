@@ -1,0 +1,6 @@
+== B1 nur Paper: Stop bei Kursluecke zum Stop-Kurs
+   ROT: FAILED tests/test_review_phase3.py::test_p3_f12_gap_stop_stop_in_entry_candle_and_limit_orders_match_the_backtest
+   [FAILED tests/test_review_phase3.py::test_p3_f12_gap_stop_stop_in_entry_candle_and_limit_orders_match_the_backtest]
+== B2 nur Paper: Limit gilt bei Beruehrung als gefuellt
+   ROT: FAILED tests/test_review_phase3.py::test_p3_f12_gap_stop_stop_in_entry_candle_and_limit_orders_match_the_backtest
+   [FAILED tests/test_review_phase3.py::test_p3_f12_gap_stop_stop_in_entry_candle_and_limit_orders_match_the_backtest]

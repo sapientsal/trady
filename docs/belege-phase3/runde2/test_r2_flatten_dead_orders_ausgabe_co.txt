@@ -1,0 +1,24 @@
+
+Glattstellungen: ['incomplete', 'incomplete', 'incomplete', 'incomplete', 'incomplete', 'confirmed']
+Orders danach: [(1, 'entry', 'filled', '0.46904315'), (2, 'stop', 'cancelled', '0.46904315'), (3, 'exit', 'rejected', '0.46904315'), (4, 'flatten', 'filled', '0.46904315'), (5, 'flatten', 'created', '0.46904315'), (6, 'flatten', 'created', '0.46904315'), (7, 'flatten', 'created', '0.46904315'), (8, 'flatten', 'created', '0.46904315'), (9, 'stop', 'cancelled', '0.46904315'), (10, 'flatten', 'created', '0.46904315')]
+Boerse BTC: 0 | Positionen: 0
+wartende (tote) Orders: [(5, 'flatten', 'created', '0.46904315'), (6, 'flatten', 'created', '0.46904315'), (7, 'flatten', 'created', '0.46904315'), (8, 'flatten', 'created', '0.46904315'), (10, 'flatten', 'created', '0.46904315')]
+nach dem neuen Einstieg, Orders: [(1, 'entry', 'filled', '0.46904315'), (2, 'stop', 'cancelled', '0.46904315'), (3, 'exit', 'rejected', '0.46904315'), (4, 'flatten', 'filled', '0.46904315'), (5, 'flatten', 'filled', '0.46904315'), (6, 'flatten', 'created', '0.46904315'), (7, 'flatten', 'created', '0.46904315'), (8, 'flatten', 'created', '0.46904315'), (9, 'stop', 'cancelled', '0.46904315'), (10, 'flatten', 'created', '0.46904315'), (11, 'entry', 'filled', '0.52099772'), (12, 'stop', 'created', '0.52099772')]
+Positionen im Buch: [('BTC/EUR', '0.05195457')] | Boerse BTC: 0.05195457 | Stops an der Boerse: 0 | Kennzeichen: pause
+    trade | PAPER scripted: buy 0.520998 BTC/EUR zu 90.0720 (erwartet 90, Abweichung +0.08%) - Risiko 5.00 EUR (0.50% von 999.69)
+    osm | Verkauf 9b8509b5-685c-5112-b797-2b17bb4a51ee (scripted BTC/EUR) nicht gesendet: offene Verkaeufe 0 plus 0.52099772 uebersteigen den Bestand 0.05195457. Handel pausiert.
+    trade | PAPER scripted: sell 0.469043 BTC/EUR zu 89.9280 (erwartet 89.9280, Abweichung +0.00%) - Notabschaltung
+Tagebuch: [('Notabschaltung', '0.46904315', '-0.3096')]
+Ziel der Strategie fuer BTC: 1.0
+.
+Glattstellungen: ['incomplete']
+Orders danach: [(1, 'entry', 'filled', '0.46904315'), (2, 'stop', 'cancelled', '0.46904315'), (3, 'flatten', 'filled', '0.46904315'), (4, 'stop', 'created', '0.46904315')]
+Boerse BTC: 0 | Positionen: 0
+    osm | Verkauf 4e0a6e02-15a3-5cb7-9667-2485b4a4e359 (scripted BTC/EUR) nicht gesendet: offene Verkaeufe 0 plus 0.46904315 uebersteigen den Bestand 0E-8. Handel pausiert.
+    stopp | Glattstellung unvollstaendig: BTC/EUR Rest 0.46904315. Weitere Versuche; Alarm bis zu deiner Bestaetigung.
+nach Freigabe und neuem Einstieg, Orders: [(1, 'entry', 'filled', '0.46904315'), (2, 'stop', 'cancelled', '0.46904315'), (3, 'flatten', 'filled', '0.46904315'), (4, 'stop', 'cancelled', '0.46904315'), (5, 'entry', 'filled', '0.49357679'), (6, 'stop', 'acknowledged', '0.49357679')]
+Positionen im Buch: [('BTC/EUR', '0.49357679', '85.782321000')] | Boerse BTC: 0.49357679 | Stops an der Boerse: [('0.49357679', '85.782321000')] | Kennzeichen: none
+    trade | PAPER scripted: buy 0.493577 BTC/EUR zu 95.0760 (erwartet 95, Abweichung +0.08%) - Risiko 5.00 EUR (0.50% von 999.69)
+Tagebuch: [('Notabschaltung', '0.46904315', '-0.3096')]
+.
+2 passed in 1.79s

@@ -1,0 +1,18 @@
+
+OFFSET 0: journal [(1640998800000, 1640998800000, 'Stop-Loss an der Boerse')]
+.F
+=================================== FAILURES ===================================
+__________________ test_offset_30s_aborts_and_never_recovers ___________________
+
+    def test_offset_30s_aborts_and_never_recovers():
+        conn, engine = fresh(30_000)
+        cs = candles()
+        drive(engine, cs, 30_000, 1)
+>       with pytest.raises(psycopg.errors.CheckViolation) as err:
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       Failed: DID NOT RAISE CheckViolation
+
+../belege/r1/test_f1_stop_same_candle.py:54: Failed
+=========================== short test summary info ============================
+FAILED ::test_offset_30s_aborts_and_never_recovers - Failed: DID NOT RAISE Ch...
+1 failed, 1 passed in 1.40s
