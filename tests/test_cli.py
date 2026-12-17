@@ -184,14 +184,15 @@ def test_image_never_starts_paper_trading_by_itself():
 # Erlaubter Stand der geschuetzten Module bis zur bestandenen Vollpruefung von Phase 3 (docs/PRUEFUNG-NACH-PHASE3.md).
 # Jede Aenderung hier braucht einen erlaubten Punkt und einen Eintrag in dieser Liste und dort. Erlaubt sind:
 # 1, 3, a, b (Vorgabe vom 10.12.2026) und, seit der Freigabe vom 17.12.2026, die Korrekturen der Funde aus
-# REVIEW-PHASE3.md (P3-F..) sowie die Entscheidungen zu P3-F13 (Kurssprung-Schutz) und zu Befund 3 und 4 der Generalprobe.
+# REVIEW-PHASE3.md (P3-F..) sowie die Entscheidungen zu P3-F13 (Kurssprung-Schutz) und zu Befund 3 und 4 der Generalprobe;
+# seit der Freigabe vom 18.12.2026 dazu P3-N01, P3-N02 und die Sperre fuer Limit-Strategien (REVIEW-PHASE3-NACHPRUEFUNG.md).
 # Der Kommentar je Zeile nennt, welche Punkte im Stand der Datei stecken.
 PROTECTED = {
     "src/trady/trading/risk/rules.py": "7356ca790a2e9a1e12d7353e4f77692ca68272b4c9077b3cd75cd9e090860353",     # mit a); Befund 3: Drawdown-Pause haelt bis zur Freigabe
     "src/trady/trading/risk/config.py": "f7812f69106ae10a0e5e735cdd41d17ad2a8307effdf986f1d902aae2ba3b1a3",    # Stand 8ccb307
     "src/trady/trading/portfolio.py": "377bbdb2c58165b07070fef1c0528cea872037f20826bfb939def192d851293e",      # mit a)
-    "src/trady/trading/osm.py": "16c29d10e527ae50e2ceb1ab8199c415e5b632d39de3824d1565d0426c554364",            # mit b), P3-F03, P3-F05, P3-F06, P3-F07, P3-F08, P3-F10; Befund 3: Ausstiege in der Pause
-    "src/trady/trading/killswitch.py": "f9b6e83b34fe85f93e0fd01bad8229ea735e6e3874148b347dedd7563f32f7b4",     # P3-F09
+    "src/trady/trading/osm.py": "92bd2a40bd334ca841fde2964f89e039bfef6f339d9736a3ca7c8e50a18957a5",            # mit b), P3-F03, P3-F05, P3-F06, P3-F07, P3-F08, P3-F10; Befund 3: Ausstiege in der Pause; P3-N02
+    "src/trady/trading/killswitch.py": "04f9eff30325ad94823fc8cb209b0629fcf1414e09bdc3e80baa5b8e8797fb48",     # P3-F09, P3-N02
     "src/trady/core/sizing.py": "339cedd1758bbc98d90179df72745faae18666a875472cae31ca710c3f4926eb",            # neu mit a): die gemeinsame Groessenfunktion; P3-F13: Kurssprung-Schutz
 }
 

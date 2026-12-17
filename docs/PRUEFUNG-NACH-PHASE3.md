@@ -94,7 +94,8 @@ Die Vollprüfung startet erst auf Anweisung des Nutzers (nach Samstag 19 Uhr, mi
 | `2fd62a7` | Befund 4 der Generalprobe: Guthaben über dem Börsenlimit als tägliche Info mit Betrag zum Abheben, kein Alarm, keine Pause (Entscheidung vom 17.12.2026) | ja: `trading/engine.py` (nicht geschützt) |
 | `041b678` | Ergänzung zu P3-F03: ein gescheiterter Schutzverkauf wird je Kerze wiederholt und eigens gemeldet | ja: `trading/engine.py` (nicht geschützt) |
 | `0fbea96` | Generalprobe Lauf E nach allen Korrekturen (kein Abbruch, kein Befund), `docs/GENERALPROBE.md`; Meldung des Kurssprung-Schutzes mit zwei Nachkommastellen; Stand der Prüfung | nur der Meldungstext in `core/sizing.py` |
-| (dieser Commit) | Nachprüfung Teil 1, Runde 2 (`REVIEW-PHASE3-NACHPRUEFUNG.md`, Belege in `docs/belege-phase3/runde2/`): **nicht bestanden**; alle 13 Funde behoben, neu offen P3-N02 (hoch), P3-N01 (mittel), Limit-Ausstieg (mittel, ruhend) | nein: nur Bericht und Belege |
+| `b8d2c15` | Nachprüfung Teil 1, Runde 2 (`REVIEW-PHASE3-NACHPRUEFUNG.md`, Belege in `docs/belege-phase3/runde2/`): **nicht bestanden**; alle 13 Funde behoben, neu offen P3-N02 (hoch), P3-N01 (mittel), Limit-Ausstieg (mittel, ruhend) | nein: nur Bericht und Belege |
+| (dieser Commit) | Korrektur P3-N02: je Markt höchstens eine wartende Verkaufsorder der Glattstellung; nach bestätigter Glattstellung und bei Freigabe werden wartende Verkaufsorders der Notabschaltung und Stops ohne Position verworfen | ja: `trading/osm.py`, `trading/killswitch.py` (Freigabe vom 18.12.2026) |
 
 ## Stand der Prüfung (17.12.2026)
 

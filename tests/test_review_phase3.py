@@ -919,3 +919,68 @@ def test_p3_f03_a_failed_protective_sale_is_retried_every_candle_and_reported():
     sales = [s for p, s in orders(conn) if p == "flatten"]
     assert sales.count("rejected") == 2 and sales[-1] == "filled" and len(sales) == 3
     assert engine.osm.flags.level() == "pause"
+
+
+# --- Runde 2, P3-N02: wartende Verkaufsorders der Glattstellung ueberleben die Freigabe nicht --------------------
+
+def _flatten_like_the_runner(engine, rounds=8):
+    """/stop, danach wie der Runner: Glattstellung in jedem Durchlauf (15 s), solange Kennzeichen und Position."""
+    results = [engine.flatten("Telegram-Befehl /stop", actor="admin (telegram)")]
+    for i in range(1, rounds + 1):
+        engine.clock.t += 15
+        if engine.osm.flags.level() == "flatten" and engine._positions():
+            results.append(engine.flatten("Stopp-Kennzeichen Glattstellen"))
+        if i % 4 == 0:
+            engine.reconcile()
+    return results
+
+
+def test_p3_n02_waiting_flatten_orders_never_sell_the_next_position():
+    """Vorher: war der Markt bei /stop durch eine Order mit unbekanntem Ergebnis blockiert, legte jeder Durchlauf der
+    Glattstellung eine neue Verkaufsorder an, die liegen blieb. Nach der Freigabe verkaufte eine davon sofort den
+    naechsten Kauf ('Notabschaltung'), der Rest lag ohne Stop an der Boerse, weitere warteten."""
+    cs = make_candles([100, 100, 100, 100, 100, 90, 90, 90, 90, 90])
+    conn, engine = daily({0: [Signal(M, 1.0)], 2: [Signal(M, 0.0)], 5: [Signal(M, 1.0)]})
+    for c in cs[:3]:
+        day(engine, c)
+    engine.venue.fail_next("place", "timeout_lost")
+    day(engine, cs[3], close=False)                       # Verkauf -> Zeitueberschreitung: unbekannt, Markt blockiert
+    assert orders(conn)[-1] == ("exit", "unknown")
+    results = _flatten_like_the_runner(engine)
+    assert results[-1] == "confirmed" and engine._positions() == []
+    waiting = [o for o in orders(conn) if o[1] == "created"]
+    assert waiting == []                                  # nichts wartet mehr, schon vor der Freigabe
+    # je Markt und Strategie lag nie mehr als eine wartende Verkaufsorder der Glattstellung
+    assert T.count(conn, "SELECT COUNT(*) FROM audit_log WHERE event = 'osm_stale_order_discarded'") >= 1
+
+    engine.resume("admin", "geprueft")
+    day(engine, cs[3], open_=False)
+    for c in cs[4:7]:
+        day(engine, c)                                    # Kerzenschluss 5: neues Signal, Eroeffnung 6: Kauf
+    (pos,) = engine._positions()
+    assert engine.venue.balances()["BTC"] == pos["qty"]                 # die neue Position ist ganz da
+    stops = stops_at_venue(engine)
+    assert len(stops) == 1 and stops[0].amount == pos["qty"]           # und geschuetzt
+    assert engine.osm.flags.level() == "none"
+    assert T.count(conn, "SELECT COUNT(*) FROM trades WHERE side = 'sell'") == 1      # nur der Verkauf der Glattstellung
+    assert engine.reconcile() == []
+
+
+def test_p3_n02_resume_discards_whatever_the_flatten_left_waiting():
+    """Auch ohne bestaetigte Glattstellung: die Freigabe durch den Menschen verwirft wartende Verkaufsorders der
+    Notabschaltung und wartende Stops ohne Position. Ein Stop MIT Position bleibt."""
+    from trady.trading.osm import OrderSpec
+
+    cs = make_candles([100] * 6)
+    conn, engine = daily({0: [Signal(M, 1.0)]})
+    for c in cs[:3]:
+        day(engine, c)
+    osm = engine.osm
+    osm.flags.set("flatten", actor="admin", reason="Test")
+    dead = osm.submit(OrderSpec("scripted", M, Side.SELL, "market", "flatten", "run9-scripted", qty=D("0.1")))
+    ghost = osm.submit(OrderSpec("niemand", E, Side.SELL, "stopLoss", "stop", "alt", qty=D("1"), trigger_price=D(5)))
+    state = lambda oid: conn.execute("SELECT state FROM osm_orders WHERE id = ?", (oid,)).fetchone()[0]
+    assert (state(dead), state(ghost)) == ("created", "created")
+    engine.resume("admin", "geprueft")
+    assert (state(dead), state(ghost)) == ("cancelled", "cancelled")
+    assert len(stops_at_venue(engine)) == 1 and len(engine._positions()) == 1      # Position und ihr Stop bleiben

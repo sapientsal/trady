@@ -31,7 +31,7 @@ from trady.core.db import audit
 from trady.core.models import Side
 from trady.core.money import ONE, ZERO, dec
 from trady.trading.exchange.venue import STOP_LOSS, VenueRateLimited, VenueRejected, VenueTimeout, VenueUnavailable
-from trady.trading.osm import OPEN, OrderSpec, OrderStateManager, QueueBusy
+from trady.trading.osm import OPEN, OrderSpec, OrderStateManager, QueueBusy, discard_stale_orders
 
 UNREACHABLE = (VenueUnavailable, VenueTimeout, VenueRateLimited)
 
@@ -163,7 +163,10 @@ class KillSwitch:
             self._finish(run_id, "incomplete")
             self.alert(text + ". Weitere Versuche; Alarm bis zu deiner Bestaetigung.")
             return FlattenResult(run_id, "incomplete", remaining, text)
-        self._step(run_id, 6, True, "Glattstellung bestaetigt: alle Bestaende unter der Mindestordergroesse")
+        # Alles ist verkauft: wartende Verkaufsorders und Stops ohne Position haben keinen Anlass mehr (P3-N02)
+        stale = discard_stale_orders(self.conn, self.account_id, f"Glattstellung Lauf {run_id} bestaetigt: nichts mehr zu verkaufen")
+        self._step(run_id, 6, True, "Glattstellung bestaetigt: alle Bestaende unter der Mindestordergroesse"
+                                    + (f"; {len(stale)} wartende Order(s) verworfen" if stale else ""))
         self._finish(run_id, "confirmed")
         self.alert("Glattstellung bestaetigt.")
         return FlattenResult(run_id, "confirmed", {}, "bestaetigt")
@@ -244,6 +247,10 @@ class KillSwitch:
                 left -= own
         if left > 0:
             parts.append(("flatten", left))
+        # Je Markt hoechstens eine wartende Verkaufsorder der Glattstellung: was ein frueherer Lauf nicht senden konnte
+        # (Markt blockiert), wird durch die Order dieses Laufs ersetzt, nicht daneben liegen gelassen (P3-N02).
+        discard_stale_orders(self.conn, self.account_id, f"Glattstellung Lauf {run_id}: aeltere wartende Order ersetzt",
+                             market=market, purposes=("flatten",))
         for strategy, part in parts:
             oid = self.osm.submit(OrderSpec(strategy, market, Side.SELL, "market", "flatten",
                                             f"run{run_id}-{strategy}", qty=part))

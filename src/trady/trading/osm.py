@@ -77,6 +77,34 @@ class OrderSpec:
     stop_price: Decimal | None = None          # geplanter Stop eines Einstiegs
 
 
+def discard_stale_orders(conn: Connection, account_id: int, reason: str, *, market: str | None = None,
+                         purposes: tuple[str, ...] = ("flatten", "stop")) -> list[int]:
+    """Verwirft wartende (nie gesendete) Orders, die ihren Anlass ueberlebt haben (P3-N02): Verkaufsorders der
+    Notabschaltung und Stops, zu denen es keine Position mehr gibt. Sie wuerden sonst spaeter, nach der Freigabe, den
+    naechsten Kauf in diesem Markt verkaufen. Ein wartender Stop MIT Position bleibt. Liefert die verworfenen IDs."""
+    rows = conn.execute(
+        "SELECT o.id, o.mode, o.strategy, o.market, o.purpose, COALESCE((SELECT SUM(CASE WHEN x.side = 'buy' THEN f.qty"
+        " ELSE -f.qty END) FROM osm_fills f JOIN osm_orders x ON x.id = f.order_id WHERE x.account_id = o.account_id"
+        " AND x.mode = o.mode AND x.strategy = o.strategy AND x.market = o.market), 0) AS held FROM osm_orders o"
+        " WHERE o.account_id = ? AND o.state = 'created' AND o.purpose = ANY(?) AND (?::text IS NULL OR o.market = ?::text)"
+        " ORDER BY o.id", (account_id, list(purposes), market, market)).fetchall()
+    done = []
+    now = db.now_ms()
+    for row in rows:
+        if row["purpose"] == "stop" and dec(row["held"]) > 0:
+            continue
+        conn.execute("UPDATE osm_orders SET state = 'cancelled', updated_ts = ? WHERE id = ? AND state = 'created'",
+                     (now, row["id"]))
+        conn.execute("INSERT INTO osm_events (account_id, order_id, ts, from_state, to_state, detail)"
+                     " VALUES (?, ?, ?, 'created', 'cancelled', ?)", (account_id, row["id"], now, reason[:300]))
+        done.append(int(row["id"]))
+    conn.commit()
+    if done:
+        audit(conn, "osm_stale_order_discarded", {"orders": done, "reason": reason[:300]}, actor="osm",
+              account_id=account_id)
+    return done
+
+
 class StopFlags:
     """Dauerhaftes Stopp-Kennzeichen der Notabschaltung. Der letzte Eintrag gilt."""
 
@@ -100,6 +128,9 @@ class StopFlags:
         self.conn.execute("INSERT INTO stop_flags (account_id, ts, level, actor, reason) VALUES (?, ?, ?, ?, ?)",
                           (self.account_id, db.now_ms(), level, actor, reason))
         self.conn.commit()
+        if level == "none":
+            # Freigabe: was die Notabschaltung an wartenden Orders hinterlassen hat, gilt nicht mehr (P3-N02)
+            discard_stale_orders(self.conn, self.account_id, "Freigabe: wartende Order der Notabschaltung verworfen")
         audit(self.conn, "stop_flag", {"level": level, "reason": reason}, actor=actor, account_id=self.account_id)
 
 
