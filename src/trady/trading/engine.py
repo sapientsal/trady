@@ -504,6 +504,8 @@ class TradingEngine:
 
     def _execute(self, ts: int) -> None:
         try:
+            self.osm.resolve_unknown()             # Unbekanntes in jedem Durchlauf klaeren, nicht erst beim Neustart (P3-F02)
+            self._sync()
             self._cancel_stops_for_exits()
             self.osm.process()
             self._sync()
@@ -550,6 +552,7 @@ class TradingEngine:
                 for market, bar in bars.items():
                     if self._finest(market) == timeframe:
                         apply(market, bar)
+            self.osm.resolve_unknown()
             self.osm.refresh()
             self._sync()
             self._ensure_stops(close_time)
@@ -785,8 +788,15 @@ class TradingEngine:
         Stopp-Kennzeichen Pause und Alarm. Aufheben kann das nur ein Mensch."""
         tolerance = dec(tolerance)
         try:
+            # Bauplan H: "Unbekannt blockiert den Markt bis zum Abgleich. Abgleich regelmaessig." Erst mit der eigenen
+            # ID nachfragen, dann buchen; eine Position, deren Verkauf nie ankam, bekommt sofort wieder ihren Stop.
+            self.osm.resolve_unknown()
             self.osm.refresh()
             self._sync()
+            if not self.read_only:
+                self._ensure_stops(int(self._clock() * 1000))
+                self.osm.process(only=("stop",))
+                self._sync()
             diffs = self.osm.reconcile(tolerance, quotes={self.quote})
             actual = self.venue.balances()
         except ExecutionError as exc:

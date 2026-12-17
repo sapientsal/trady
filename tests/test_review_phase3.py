@@ -330,3 +330,69 @@ def test_p3_f11_a_restart_does_not_fetch_old_candles_again(new_database):
     assert len(asked) == len(R.MARKETS)                              # ein Abruf je Markt, nach 400 Stunden Betrieb
     assert tuple(conn.execute(total, (old,)).fetchone()) == before     # alte Kerzen unveraendert aus dem Speicher
     assert engine.slots["sma_trend"].strategy.bars_seen == 70 + 400    # aufgewaermt ab dem Startpunkt des ersten Starts
+
+
+# --- Hilfen fuer die Funde am Order-Weg (Tageskerzen, einstellbare Fehler der Boerse) ---------------------------
+
+from tests.conftest import DAY, make_candles      # noqa: E402
+
+
+def day(engine, c, *, open_=True, close=True):
+    if open_:
+        engine.clock.t = c.ts / 1000
+        engine.on_open("1d", c.ts, {M: c.open})
+    if close:
+        engine.clock.t = (c.ts + DAY) / 1000
+        engine.on_close("1d", c.ts, {M: c})
+
+
+def daily(script, **kw):
+    conn, engine = T.setup(**kw)
+    engine.add_strategy(T.Scripted([M], script), timeframe="1d", capital=D(1000))
+    engine.set_reserve("EUR", D(0))
+    return conn, engine
+
+
+def orders(conn):
+    return [(r["purpose"], r["state"]) for r in conn.execute("SELECT purpose, state FROM osm_orders ORDER BY id")]
+
+
+def stops_at_venue(engine, market=M):
+    return [o for o in engine.venue.open_orders(market) if o.order_type == "stopLoss"]
+
+
+# --- P3-F02: "unbekannt" wird im laufenden Betrieb geklaert -----------------------------------------------------
+
+def test_p3_f02_a_sale_that_timed_out_is_resolved_and_the_position_gets_its_stop_back():
+    """Vorher: Verkauf in Zeitueberschreitung (nie angekommen), der Stop war vorher storniert. Nachgefragt wurde nur
+    beim Neustart: die Position blieb tagelang ohne Stop, der Abgleich meldete nichts."""
+    cs = make_candles([100] * 8)
+    conn, engine = daily({0: [Signal(M, 1.0)], 2: [Signal(M, 0.0)]})
+    for c in cs[:3]:
+        day(engine, c)
+    engine.venue.fail_next("place", "timeout_lost")
+    day(engine, cs[3], close=False)                       # Eroeffnung: Stop storniert, Verkauf -> Zeitueberschreitung
+    assert orders(conn)[-1] == ("exit", "unknown") and stops_at_venue(engine) == []
+    engine.clock.t += 120                                 # zwei Minuten spaeter: der regelmaessige Abgleich
+    assert engine.reconcile() == []
+    assert ("exit", "rejected") in orders(conn)           # nachgefragt: nie angekommen
+    assert len(stops_at_venue(engine)) == 1               # die Position ist sofort wieder geschuetzt
+    day(engine, cs[3], open_=False)                       # Kerzenschluss: Verkauf wird wiederholt
+    day(engine, cs[4])
+    assert engine._positions() == [] and engine.venue.balances().get("BTC", D(0)) == 0
+    assert engine.reconcile() == [] and engine.osm.flags.level() == "none"
+
+
+def test_p3_f02_a_buy_whose_answer_was_lost_is_booked_and_protected_without_a_restart():
+    """Vorher: Kauf ausgefuehrt, Antwort verloren. Sechs Tage lang Coins an der Boerse, keine Position im Buch, kein
+    Stop; der Abgleich pausierte nur."""
+    cs = make_candles([100] * 4)
+    conn, engine = daily({0: [Signal(M, 1.0)]})
+    day(engine, cs[0])
+    engine.venue.fail_next("place", "timeout_done")
+    day(engine, cs[1], close=False)
+    assert orders(conn) == [("entry", "unknown")] and engine._positions() == []
+    engine.clock.t += 30                                  # schon der naechste Durchlauf fragt nach
+    assert engine.reconcile() == []
+    assert len(engine._positions()) == 1 and len(stops_at_venue(engine)) == 1
+    assert engine.osm.flags.level() == "none"
