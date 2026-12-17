@@ -673,6 +673,10 @@ def cmd_resume(args, cfg: Config) -> int:
         return 2
     StopFlags(conn).set("none", actor=args.actor, reason=args.reason)
     state = RiskState(conn, risk_config.current(conn))
+    if state.paused:                    # die Pause bei 10 % Drawdown endet nur hier, durch einen Menschen
+        state.release_pause(actor=args.actor, reason=args.reason)
+        print("Drawdown-Pause aufgehoben. Sie misst ab jetzt vom aktuellen Stand; der Stopp bei 15 % misst weiter "
+              "vom Hoechststand.")
     if state.stopped:
         if not args.risk_stop:
             print(f"Stopp-Kennzeichen aufgehoben. Der Risk Manager bleibt gestoppt ({state.stopped}). "

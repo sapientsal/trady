@@ -111,9 +111,9 @@ Was das heißt:
 - **sma_trend:** unverändert. Das Signal (Kreuzung gleitender Durchschnitte) fiel nie auf eine Kerze mit mehr als
   15 % Bewegung.
 - **breakout:** 6 (Bitvavo) und 10 (Kraken) Einstiege abgelehnt. Ein Ausbruch entsteht oft gerade durch eine
-  große Kerze. Die Zahl der Trades sinkt stärker als die Zahl der Ablehnungen durch den Kurssprung, weil manche
-  dieser Einstiege mehrere Märkte am selben Tag betrafen und andere Ablehnungen (offenes Gesamtrisiko) sich
-  dadurch verschieben. Das Ergebnis ist etwas besser, der Rückgang etwas kleiner.
+  große Kerze. Die Zahl der Trades sinkt um 5 und 7, also etwas weniger als die Zahl dieser Ablehnungen.
+  Vermutlich gehen dafür andere Einstiege durch, die vorher am offenen Gesamtrisiko scheiterten; nachgerechnet
+  ist das nicht. Das Ergebnis ist etwas besser, der Rückgang etwas kleiner.
 - **rsi_reversion:** 3 und 7 Einstiege abgelehnt, alle nach Abstürzen (der RSI fällt nach einer großen roten
   Kerze unter die Schwelle). Das Ergebnis ist etwas besser, bleibt aber um null oder negativ.
 - Die Unterschiede sind klein und beruhen auf wenigen Trades (3 bis 10 je Reihe). Sie sind kein Beleg, dass der

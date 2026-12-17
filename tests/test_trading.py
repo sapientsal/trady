@@ -347,9 +347,11 @@ def test_reconcile_mismatch_pauses_until_a_human_resumes_and_strategies_keep_see
     engine.venue.deposit("BTC", "0.5")                         # die Boerse hat mehr BTC, als der Bot glaubt
     diffs = engine.reconcile()
     assert len(diffs) == 1 and diffs[0].startswith("BTC") and engine.halted
-    orders = count(conn, "SELECT COUNT(*) FROM osm_orders WHERE state <> 'created'")
+    entries = count(conn, "SELECT COUNT(*) FROM osm_orders WHERE purpose = 'entry'")
     run(engine, {M: candles[2:5]})
-    assert count(conn, "SELECT COUNT(*) FROM osm_orders WHERE state <> 'created'") == orders   # nichts gesendet
+    assert count(conn, "SELECT COUNT(*) FROM osm_orders WHERE purpose = 'entry'") == entries   # kein neuer Einstieg
+    # Der Ausstieg (Signal in Kerze 3) laeuft in der Pause weiter (Klarstellung vom 17.12.2026)
+    assert engine._positions() == [] and count(conn, "SELECT COUNT(*) FROM osm_orders WHERE purpose = 'exit' AND state = 'filled'") == 1
     assert len(seen) == 5                                        # Strategie sieht jede Kerze (offener Punkt 7)
     with pytest.raises(RiskLimitError):
         engine.resume("bot")

@@ -229,7 +229,10 @@ class OrderStateManager:
                                                              "strategy": row["strategy"], "market": row["market"]},
                           actor="osm", account_id=self.account_id)
                     continue
-                if level != "none" and row["purpose"] not in PRIORITY:
+                # Pause: Stops, Glattstellung und Ausstiege laufen weiter (Klarstellung vom 17.12.2026: Ausstiege und
+                # Stops laufen in jeder Pause). Glattstellung: nur noch Stops und die Verkaeufe der Notabschaltung.
+                allowed = PRIORITY + ("exit",) if level == "pause" else PRIORITY
+                if level != "none" and row["purpose"] not in allowed:
                     continue
                 if row["market"] in self.blocked_markets():
                     continue

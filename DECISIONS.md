@@ -731,3 +731,20 @@ Freigabe des Nutzers vom 17.12.2026: Order State Manager und Notabschaltung nur 
 - **P3-F13:** Kurssprung-Schutz wieder eingesetzt, eine Funktion für Backtest und Order-Weg, Engine-Version 3
   (`docs/BAUPLAN-AENDERUNGEN.md`, 17.12.2026). Die Grenze ist im Order-Weg und im Backtest ein Pflichtwert.
 - **Neu gefunden, nicht behoben:** Limit-Ausstieg, siehe `docs/OFFENE-PUNKTE.md`.
+
+## 247. Pausen: Meldung, Ende, Ausstiege (Entscheidung des Nutzers, 17.12.2026)
+
+Klarstellung in `docs/BAUPLAN-AENDERUNGEN.md` (17.12.2026), Tests in `tests/test_pauses.py`.
+
+- **Drawdown-Pause (10 %):** wird beim Auslösen gespeichert (`risk_state`, `v11:paused`) und gilt, bis ein Mensch
+  sie mit `trady resume` aufhebt. Eine Erholung des Stands hebt sie nicht auf.
+- **Nach der Freigabe** misst die Pause ab dem Stand bei der Freigabe (`v11:pause_base`). Der Stopp bei 15 % misst
+  weiter ab dem Höchststand. Begründung: Sonst ließe sich der Stopp durch wiederholte Freigaben immer weiter
+  hinausschieben. Das ist meine Auslegung; der Nutzer hat nur festgelegt, dass die Pause durch ihn endet.
+- **Meldungen** macht der Handelsprozess (`trading/engine.py`, `_announce_pauses`): Beginn und Ende je Pause,
+  bei der Drawdown-Pause dazu eine Erinnerung je UTC-Tag. Der Stand der Meldungen ist gespeichert, ein Neustart
+  wiederholt nichts. Gemeldet wird, wenn eine Kerze verarbeitet wird.
+- **Tages- und Wochenverlust** enden wie bisher von selbst; neu ist die Meldung beim Beginn und beim Ende.
+- **Ausstiege in der Pause:** Der Order State Manager lässt bei Kennzeichen „pause“ Ausstiege durch, die Engine
+  storniert dafür wie sonst den Stop unmittelbar vor dem Verkauf. Vier bestehende Tests, die das alte
+  Liegenbleiben erwarteten, sind angepasst.

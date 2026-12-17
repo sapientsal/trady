@@ -41,7 +41,7 @@ from trady.trading.ledger import LedgerError, book_fill, eur_rate_for
 from trady.trading.osm import OPEN, OrderSpec, OrderStateManager
 from trady.trading.portfolio import Intent, PortfolioManager, Want
 from trady.trading.risk.limits import require_human
-from trady.trading.risk.rules import Book, Exposure, RiskState, guards
+from trady.trading.risk.rules import DAY_MS, Book, Exposure, RiskState, guards, loss_states
 
 DAY_MS = 86_400_000
 IN_FLIGHT = ("sent", "acknowledged", "partially_filled", "unknown")
@@ -558,8 +558,9 @@ class TradingEngine:
 
     def _cancel_stops_for_exits(self) -> None:
         """Ein Verkauf braucht die Coins, die der Stop an der Boerse bindet: den Stop unmittelbar vorher stornieren.
-        Nur, wenn der Verkauf jetzt auch gesendet wird (kein Stopp-Kennzeichen, Markt nicht blockiert)."""
-        if self.osm.flags.level() != "none":
+        Nur, wenn der Verkauf jetzt auch gesendet wird (Markt nicht blockiert). In der Pause laufen Ausstiege weiter
+        (Klarstellung vom 17.12.2026); in der Glattstellung verkauft die Notabschaltung selbst."""
+        if self.osm.flags.level() == "flatten":
             return
         blocked = self.osm.blocked_markets()
         for ex in self._orders(("created",), "AND purpose = 'exit'"):
@@ -785,7 +786,45 @@ class TradingEngine:
                 self.conn.commit()
                 if g.triggered:
                     self._alert("stopp", f"Waechter {g.guard} ausgeloest: {g.detail}")
+        self._announce_pauses(book, ts)
         return book
+
+    PAUSE_NOTES = {
+        "drawdown_pause": ("Risk Manager: Pause. {reason}. Keine neuen Einstiege; Ausstiege und Stops laufen weiter. "
+                           "Ende nur durch dich mit trady resume.",
+                           "Risk Manager: Drawdown-Pause aufgehoben. Einstiege sind wieder erlaubt."),
+        "daily": ("Risk Manager: {reason}. Keine neuen Einstiege bis zum naechsten UTC-Tag; Ausstiege und Stops "
+                  "laufen weiter.",
+                  "Risk Manager: Tagesverlustgrenze beendet (neuer UTC-Tag). Einstiege sind wieder erlaubt."),
+        "weekly": ("Risk Manager: {reason}. Keine neuen Einstiege bis zum naechsten Wochenbeginn (Montag 00:00 UTC); "
+                   "Ausstiege und Stops laufen weiter.",
+                   "Risk Manager: Wochenverlustgrenze beendet (neue Woche). Einstiege sind wieder erlaubt."),
+    }
+
+    def _announce_pauses(self, book: Book, ts: int) -> None:
+        """Jede Pause des Risk Managers wird gemeldet, mit Grund und Stand: einmal beim Beginn, einmal beim Ende.
+        Solange die Drawdown-Pause gilt, kommt einmal je UTC-Tag eine Erinnerung (Klarstellung vom 17.12.2026). Der
+        Stand der Meldungen ist gespeichert und ueberlebt einen Neustart."""
+        today = str(ts // DAY_MS)
+        for name, reason in loss_states(book, self.risk.cfg).items():
+            key = self._key("pause_note", name)
+            noted = self._get(key) or ""
+            begin, end = self.PAUSE_NOTES[name]
+            if reason and not noted:
+                self._put(key, today)
+                self.conn.commit()
+                audit(self.conn, "risk_pause_begin", {"pause": name, "reason": reason}, account_id=self.account_id)
+                self._alert("stopp", begin.format(reason=reason))
+            elif not reason and noted:
+                self._put(key, "")
+                self.conn.commit()
+                audit(self.conn, "risk_pause_end", {"pause": name}, account_id=self.account_id)
+                self._alert("info", end)
+            elif reason and name == "drawdown_pause" and noted != today:
+                self._put(key, today)
+                self.conn.commit()
+                self._alert("stopp", f"Erinnerung: Die Drawdown-Pause gilt weiter ({reason}); aktueller Stand "
+                                     f"{book.equity:.2f}. Keine neuen Einstiege. Ende nur durch dich mit trady resume.")
 
     def _exposures(self) -> list[Exposure]:
         out = []
@@ -897,4 +936,6 @@ class TradingEngine:
         """Hebt Pause oder Glattstellung auf. Nur fuer Menschen."""
         require_human(actor, "den Halt aufheben")
         self.osm.flags.set("none", actor=actor, reason=reason)
+        if self.risk.paused:                 # die Drawdown-Pause endet nur so (Klarstellung vom 17.12.2026)
+            self.risk.release_pause(actor=actor, reason=reason)
         audit(self.conn, "halt_resumed", {"reason": reason}, actor=actor, account_id=self.account_id)

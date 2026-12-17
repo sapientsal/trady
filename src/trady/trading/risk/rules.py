@@ -19,6 +19,7 @@ Begriffe:
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any
 
@@ -71,6 +72,8 @@ class Book:
     usdc_idle_eur: Decimal = ZERO            # ungenutztes USDC in Euro
     day_pot_eur: Decimal | None = None       # Day-Trading-Topf laut Portfolio Manager
     stopped: str = ""                        # Grund, wenn nach 15 % Drawdown gestoppt (nur ein Mensch hebt auf)
+    paused: str = ""                         # Grund, wenn die Drawdown-Pause gilt (nur ein Mensch hebt auf)
+    pause_base: Decimal | None = None        # Stand, ab dem die Drawdown-Pause misst; None: der Hoechststand
 
     def __post_init__(self) -> None:
         for name in ("equity", "peak", "day_start", "week_start", "usdc_idle_eur"):
@@ -155,13 +158,19 @@ def mode(book: Book, cfg: RiskConfig) -> Mode:
     reasons = []
     day, week, dd = _loss(book.day_start, book.equity), _loss(book.week_start, book.equity), _loss(book.peak, book.equity)
     flatten = bool(book.stopped) or dd >= cfg.drawdown_flatten
-    pause = flatten or dd >= cfg.drawdown_pause
+    # Die Pause misst ab ``pause_base`` (nach einer Freigabe der Stand bei der Freigabe), der Stopp immer ab dem
+    # Hoechststand. Ist sie einmal ausgeloest, gilt sie, bis ein Mensch sie aufhebt (Klarstellung vom 17.12.2026).
+    dd_pause = dd if book.pause_base is None else _loss(dec(book.pause_base), book.equity)
+    pause = flatten or bool(book.paused) or dd_pause >= cfg.drawdown_pause
     if book.stopped:
         reasons.append(f"Gestoppt: {book.stopped}. Neustart nur durch dich")
     elif dd >= cfg.drawdown_flatten:
         reasons.append(f"Drawdown {dd:.1%} vom Hoechststand erreicht die Grenze {cfg.drawdown_flatten:.0%}: glattstellen, Stopp")
-    elif dd >= cfg.drawdown_pause:
-        reasons.append(f"Drawdown {dd:.1%} vom Hoechststand: Pause, nur Stops aktiv")
+    elif book.paused:
+        reasons.append(f"Drawdown-Pause ({book.paused}): keine Einstiege, Ausstiege und Stops laufen weiter. "
+                       "Ende nur durch dich mit trady resume")
+    elif dd_pause >= cfg.drawdown_pause:
+        reasons.append(f"Drawdown {dd_pause:.1%} vom Hoechststand: Pause, nur Stops aktiv")
     weekly = week >= cfg.weekly_loss
     if weekly:
         reasons.append(f"Wochenverlust {week:.1%}: keine Einstiege bis zur naechsten Woche")
@@ -230,6 +239,19 @@ def assess_entry(entry: Entry, book: Book, cfg: RiskConfig, *, min_notional: Dec
     return Decision(True, size.qty, size.reason, size.risk, size.limited_by)
 
 
+def loss_states(book: Book, cfg: RiskConfig) -> dict[str, str]:
+    """Welche Verlustgrenzen gerade gelten, je Grenze der Grund mit Stand (leer: gilt nicht). Fuer die Meldungen des
+    Handelsprozesses; dieselben Schwellen wie ``mode``."""
+    day, week = _loss(book.day_start, book.equity), _loss(book.week_start, book.equity)
+    return {
+        "drawdown_pause": book.paused if book.paused and not book.stopped else "",
+        "daily": (f"Tagesverlust {day:.1%} (Tagesbeginn {book.day_start:.2f}, Stand {book.equity:.2f}, Grenze "
+                  f"{cfg.daily_loss:.1%})") if day >= cfg.daily_loss else "",
+        "weekly": (f"Wochenverlust {week:.1%} (Wochenbeginn {book.week_start:.2f}, Stand {book.equity:.2f}, Grenze "
+                   f"{cfg.weekly_loss:.1%})") if week >= cfg.weekly_loss else "",
+    }
+
+
 class RiskState:
     """Hoechststand, Tages- und Wochenbeginn (UTC) und der Stopp nach 15 % Drawdown. Ueberlebt Neustarts."""
 
@@ -252,6 +274,10 @@ class RiskState:
     def stopped(self) -> str:
         return self._get("stopped") or ""
 
+    @property
+    def paused(self) -> str:
+        return self._get("paused") or ""
+
     def update(self, equity: Decimal | str | int, ts: int) -> Book:
         """Neuer Kontostand zum Zeitpunkt ``ts`` (UTC, ms). Gibt den Stand fuer ``mode`` und ``assess_entry`` zurueck."""
         equity = dec(equity)
@@ -264,6 +290,19 @@ class RiskState:
         if self._get("week") != week:
             self._set("week", week)
             self._set("week_start", str(equity))
+        # Drawdown-Pause: misst ab dem Hoechststand, nach einer Freigabe ab dem Stand bei der Freigabe. Einmal
+        # ausgeloest, bleibt sie gespeichert, bis ein Mensch sie aufhebt.
+        stored = self._get("pause_base")
+        base = equity if stored == self.RELEASED else max(dec(stored or peak), equity)
+        self._set("pause_base", str(base))
+        dd_pause = _loss(base, equity)
+        if dd_pause >= self.cfg.drawdown_pause and not self.paused:
+            reason = (f"Drawdown {dd_pause:.1%} vom Hoechststand {base:.2f}, Stand {equity:.2f}, seit "
+                      f"{datetime.fromtimestamp(ts / 1000, timezone.utc):%d.%m.%Y %H:%M} UTC")
+            self._set("paused", reason)
+            self.conn.commit()
+            audit(self.conn, "risk_paused", {"drawdown": str(dd_pause), "base": str(base), "equity": str(equity)},
+                  actor="risk", account_id=self.account_id)
         dd = _loss(peak, equity)
         if dd >= self.cfg.drawdown_flatten and not self.stopped:
             reason = f"Drawdown {dd:.1%} vom Hoechststand {peak:.2f} am {ts}"
@@ -272,7 +311,23 @@ class RiskState:
             audit(self.conn, "risk_stopped", {"drawdown": str(dd), "peak": str(peak), "equity": str(equity)},
                   actor="risk", account_id=self.account_id)
         self.conn.commit()
-        return Book(equity, peak, dec(self._get("day_start")), dec(self._get("week_start")), stopped=self.stopped)
+        return Book(equity, peak, dec(self._get("day_start")), dec(self._get("week_start")), stopped=self.stopped,
+                    paused=self.paused, pause_base=base)
+
+    RELEASED = "freigegeben"            # Merker: der naechste Stand ist die neue Grundlage der Drawdown-Pause
+
+    def release_pause(self, *, actor: str, reason: str) -> None:
+        """Hebt die Drawdown-Pause auf. Nur ein Mensch. Die Pause misst danach ab dem Stand bei der Freigabe; der
+        Stopp bei 15 % misst weiter ab dem Hoechststand (die Freigabe weicht ihn nicht auf)."""
+        if actor not in HUMAN_ACTORS:
+            audit(self.conn, "risk_pause_release_refused", {"actor": actor}, actor="risk", account_id=self.account_id)
+            raise PermissionError(f"{actor!r} darf die Pause nicht aufheben. Das entscheidet nur ein Mensch.")
+        if not reason.strip():
+            raise ValueError("Aufheben der Pause braucht einen Grund")
+        self.conn.execute("DELETE FROM risk_state WHERE account_id = ? AND key = ?", (self.account_id, self.PREFIX + "paused"))
+        self._set("pause_base", self.RELEASED)
+        self.conn.commit()
+        audit(self.conn, "risk_pause_released", {"reason": reason}, actor=actor, account_id=self.account_id)
 
     def reset(self, *, actor: str, reason: str) -> None:
         """Hebt den Stopp auf. Nur ein Mensch. Der Hoechststand beginnt neu beim aktuellen Stand."""
@@ -281,7 +336,8 @@ class RiskState:
             raise PermissionError(f"{actor!r} darf den Stopp nicht aufheben. Das entscheidet nur ein Mensch.")
         if not reason.strip():
             raise ValueError("Aufheben des Stopps braucht einen Grund")
-        self.conn.execute("DELETE FROM risk_state WHERE account_id = ? AND key IN (?, ?)",
-                          (self.account_id, self.PREFIX + "stopped", self.PREFIX + "peak"))
+        self.conn.execute("DELETE FROM risk_state WHERE account_id = ? AND key IN (?, ?, ?, ?)",
+                          (self.account_id, self.PREFIX + "stopped", self.PREFIX + "peak", self.PREFIX + "paused",
+                           self.PREFIX + "pause_base"))
         self.conn.commit()
         audit(self.conn, "risk_reset", {"reason": reason}, actor=actor, account_id=self.account_id)

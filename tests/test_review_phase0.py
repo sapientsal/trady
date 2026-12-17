@@ -702,7 +702,9 @@ def test_exit_is_caught_up_after_release_even_across_a_restart():
     run(engine, {M: candles[:2]})
     engine.pause("Test", actor="admin")
     run(engine, {M: candles[2:4]})                                     # Ausstieg entschieden, waehrend pausiert
-    assert engine._positions()
+    # Seit der Klarstellung vom 17.12.2026 laufen Ausstiege in jeder Pause weiter: er ist schon ausgefuehrt und muss
+    # nicht mehr nachgeholt werden. Nach Neustart und Freigabe entsteht keine neue Position.
+    assert engine._positions() == []
     again = reopen(conn, Scripted([M], script))                        # Neustart, dann Freigabe durch den Menschen
     again.warm_up("1d", {M: candles[:4]})
     again.osm.start(quotes={"EUR"})

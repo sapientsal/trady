@@ -237,11 +237,12 @@ def test_stop_flag_is_checked_before_every_send_protective_stops_still_pass(conn
     o.process()
     flags = StopFlags(conn)
     flags.set("pause", actor="admin", reason="Test")
-    entry, exit_ = o.submit(buy(key="neu")), o.submit(sell(key="x"))
+    entry = o.submit(buy(key="neu"))
     stop = o.submit(OrderSpec("sma_trend", M, Side.SELL, "stopLoss", "stop", "s1", qty=D("1"), trigger_price=D("80")))
     o.process()
-    # Pause: keine neuen Orders. Der wartende Einstieg wird verworfen (P3-F05), der Ausstieg wartet.
-    assert state(conn, entry) == "cancelled" and state(conn, exit_) == "created"
+    # Pause: kein neuer Einstieg, der wartende wird verworfen (P3-F05). Stops laufen weiter; Ausstiege ebenfalls
+    # (Klarstellung vom 17.12.2026, geprueft in tests/test_pauses.py).
+    assert state(conn, entry) == "cancelled"
     assert state(conn, stop) == "acknowledged"                                      # Stops bleiben und schuetzen
     flags.set("none", actor="admin", reason="weiter")
     o.process()
