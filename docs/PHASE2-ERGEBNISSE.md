@@ -85,6 +85,50 @@ Rahmen der Neurechnung (Vorgabe vom 10.12.2026):
 - Die Läufe der Tabelle oben (Version 1) bleiben gespeichert. `trady rerun` wiederholt sie nicht mit dem neuen
   Code, sondern verweist auf den damaligen Commit.
 
+### Neurechnung mit Engine-Version 3: Kurssprung-Schutz (17.12.2026)
+
+Seit dem 17.12.2026 gilt in Backtest und Order-Weg wieder der Kurssprung-Schutz aus Bauplan 7
+(`docs/BAUPLAN-AENDERUNGEN.md`, Engine-Version 3, Prüfung P3-F13): Bewegt sich der Schlusskurs der Signalkerze
+um mehr als 15 % gegenüber der Kerze davor, gibt es in diesem Markt keinen Einstieg. Sonst ist nichts anders:
+gleiche Daten, gleicher Zeitraum, gleiche Kosten, gleicher Stop, gleiche Größe.
+
+„Alt“ ist Version 2 (Tabelle darüber, Spalte „neu“), „neu“ ist Version 3. Zur Kontrolle wurde Version 2 im selben
+Lauf noch einmal gerechnet: Sie trifft die Zahlen vom 10.12.2026 genau.
+
+| Strategie | Daten | Rendite alt → neu | bei doppeltem Spread alt → neu | max. Rückgang alt → neu | Trades alt → neu | Trade-Gruppen alt → neu | Sharpe alt → neu | abgelehnte Einstiege alt → neu | davon Kurssprung |
+|---|---|---|---|---|---|---|---|---|---|
+| sma_trend | Bitvavo | +0,07 % → +0,07 % | +0,05 % → +0,05 % | 4,03 % → 4,03 % | 11 → 11 | 7 → 7 | 0,02 → 0,02 | 3 → 3 | 0 |
+| breakout | Bitvavo | −0,12 % → +0,99 % | −0,25 % → +0,86 % | 5,52 % → 4,93 % | 60 → 55 | 31 → 29 | 0,01 → 0,09 | 8 → 13 | 6 |
+| rsi_reversion | Bitvavo | −5,13 % → −4,84 % | −5,28 % → −4,97 % | 5,23 % → 5,23 % | 51 → 48 | 34 → 33 | −0,41 → −0,44 | 0 → 3 | 3 |
+| sma_trend | Kraken | +47,17 % → +47,17 % | +46,95 % → +46,95 % | 23,72 % → 23,72 % | 18 → 18 | 10 → 10 | 0,47 → 0,47 | 8 → 8 | 0 |
+| breakout | Kraken | +40,50 % → +41,93 % | +40,10 % → +41,53 % | 7,84 % → 7,83 % | 98 → 91 | 53 → 49 | 0,75 → 0,78 | 19 → 26 | 10 |
+| rsi_reversion | Kraken | −1,98 % → +0,23 % | −2,29 % → −0,07 % | 9,39 % → 7,35 % | 93 → 86 | 68 → 64 | −0,06 → 0,02 | 0 → 7 | 7 |
+
+Im Mittel investiert bleibt gleich (1,0 bis 6,8 %). Kaufen und Halten ist unverändert.
+
+Was das heißt:
+
+- **sma_trend:** unverändert. Das Signal (Kreuzung gleitender Durchschnitte) fiel nie auf eine Kerze mit mehr als
+  15 % Bewegung.
+- **breakout:** 6 (Bitvavo) und 10 (Kraken) Einstiege abgelehnt. Ein Ausbruch entsteht oft gerade durch eine
+  große Kerze. Die Zahl der Trades sinkt stärker als die Zahl der Ablehnungen durch den Kurssprung, weil manche
+  dieser Einstiege mehrere Märkte am selben Tag betrafen und andere Ablehnungen (offenes Gesamtrisiko) sich
+  dadurch verschieben. Das Ergebnis ist etwas besser, der Rückgang etwas kleiner.
+- **rsi_reversion:** 3 und 7 Einstiege abgelehnt, alle nach Abstürzen (der RSI fällt nach einer großen roten
+  Kerze unter die Schwelle). Das Ergebnis ist etwas besser, bleibt aber um null oder negativ.
+- Die Unterschiede sind klein und beruhen auf wenigen Trades (3 bis 10 je Reihe). Sie sind kein Beleg, dass der
+  Schutz die Strategien besser macht. Er ist eine technische Sicherung, keine Optimierung.
+
+Rahmen der Neurechnung (Vorgabe vom 17.12.2026):
+
+- Skript: `scripts/phase2_engine3_vergleich.py` (alte Engine aus Commit `39d1940`, dem letzten Stand der
+  Version 2). Gerechnet in derselben Wegwerf-Datenbank wie am 10.12.2026, mit Tageskerzen **vor** dem unberührten
+  Datensatz (vor dem 09.06.2026). Der unberührte Datensatz wurde nicht gelesen.
+- Nichts davon zählt im Versuchszähler: Die Läufe wurden nicht gespeichert.
+- Das Freigabe-Prüfprogramm wurde **nicht** neu gerechnet. Kein Status hat sich geändert; ein Statuswechsel geht
+  nur über eine reguläre Validation.
+- Gespeicherte Läufe der Version 2 wiederholt `trady rerun` nicht mit dem neuen Code.
+
 ### Freigabe-Prüfprogramm (nur ungesehene Abschnitte, Walk-Forward)
 
 Die zehn Punkte: 1 Kontrolltests, 2 Trade-Gruppen, 3 Bootstrap, 4 Deflated Sharpe Ratio, 5 besser als Zufall,
