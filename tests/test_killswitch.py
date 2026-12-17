@@ -96,7 +96,7 @@ def test_pause_cancels_entries_keeps_positions_and_stops(conn, venue):
     assert venue.balances()["BTC"] == D("1")                         # Position bleibt
     assert StopFlags(conn).level() == "pause"
     later = osm.submit(OrderSpec("breakout", E, Side.BUY, "market", "entry", "danach", qty=D("1")))
-    assert osm.process() == 0 and state(conn, later) == "created"   # keine neuen Orders
+    assert osm.process() == 0 and state(conn, later) == "cancelled"   # keine neuen Orders: verworfen, nicht nachgeholt (P3-F05)
     assert any("Pause" in a for a in alarm)
 
 

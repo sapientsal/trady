@@ -430,3 +430,60 @@ def test_p3_f03_a_rejected_entry_is_reported_and_logged():
     told = [t for k, t in engine.alerts if "lehnt" in t and "ab" in t]
     assert len(told) == 1 and "BTC/EUR" in told[0] and "entry" in told[0]
     assert T.count(conn, "SELECT COUNT(*) FROM audit_log WHERE event = 'osm_order_rejected'") == 1
+
+
+# --- P3-F05: ein genehmigter, nicht gesendeter Einstieg wird nie Tage spaeter nachgeholt -----------------------
+
+def test_p3_f05_a_waiting_entry_expires_instead_of_going_out_days_later():
+    """Vorher: Einstieg bei 100 genehmigt, Boerse fuenf Tage nicht erreichbar, danach ging die alte Order ohne neue
+    Pruefung zu 116 raus."""
+    cs = make_candles([100, 100, 104, 108, 112, 116, 120, 120, 120])
+    conn, engine = daily({0: [Signal(M, 1.0)]})
+    day(engine, cs[0])
+    engine.venue.down = True
+    for c in cs[1:6]:
+        day(engine, c)
+    engine.venue.down = False
+    for c in cs[6:8]:
+        day(engine, c)
+    assert orders(conn) == [("entry", "cancelled")] and engine._positions() == []
+    assert T.count(conn, "SELECT COUNT(*) FROM trades") == 0
+    refused = conn.execute("SELECT reason FROM portfolio_decisions WHERE action = 'entry' AND NOT approved").fetchall()
+    assert len(refused) == 1 and "verfallen" in refused[0][0]         # steht wie jede Entscheidung im Journal
+    assert engine.osm.flags.level() == "none"
+
+
+def test_p3_f05_a_short_delay_still_sends_the_entry():
+    """Die Grenze ist dieselbe wie fuer veraltete Daten (zwei Kerzenlaengen): ein kurzer Aussetzer verwirft nichts."""
+    cs = make_candles([100] * 5)
+    conn, engine = daily({0: [Signal(M, 1.0)]})
+    day(engine, cs[0])
+    engine.venue.fail_next("place", "unavailable", times=2)
+    day(engine, cs[1], close=False)                                   # Senden scheitert: wartet
+    assert orders(conn) == [("entry", "created")]
+    engine.clock.t += 3600                                            # eine Stunde spaeter klappt es
+    engine.on_open("1d", cs[1].ts, {M: cs[1].open})
+    assert orders(conn)[0] == ("entry", "filled")
+
+
+@pytest.mark.parametrize("halt", ["abgleich", "fehlerbremse", "glattstellung"])
+def test_p3_f05_any_stop_flag_discards_waiting_entries(halt):
+    """Vorher: nur ``KillSwitch.pause`` stornierte wartende Einstiege. Nach Pause durch den Abgleich oder nach /stop
+    kaufte der Bot nach ``resume`` ohne neues Signal (entgegen der Klarstellung zu N7 vom 10.12.2026)."""
+    cs = make_candles([100, 100, 104, 108, 112, 116, 120, 120])
+    conn, engine = daily({0: [Signal(M, 1.0)]})
+    day(engine, cs[0])
+    engine.venue.fail_next("place", "unavailable", times=2)
+    day(engine, cs[1], close=False)                                   # Senden scheitert: Order wartet in 'created'
+    assert orders(conn) == [("entry", "created")]
+    if halt == "glattstellung":
+        engine.flatten("Telegram-Befehl /stop", actor="admin (telegram)")
+    else:
+        engine.osm.flags.set("pause", actor="osm" if halt == "fehlerbremse" else "reconcile", reason="Test")
+    engine.clock.t += 60
+    engine.on_open("1d", cs[1].ts, {M: cs[1].open})                   # der naechste Durchlauf
+    assert orders(conn) == [("entry", "cancelled")]
+    engine.resume("admin")
+    for c in cs[2:6]:
+        day(engine, c, open_=c is not cs[2])
+    assert T.count(conn, "SELECT COUNT(*) FROM trades") == 0 and engine._positions() == []

@@ -240,11 +240,12 @@ def test_stop_flag_is_checked_before_every_send_protective_stops_still_pass(conn
     entry, exit_ = o.submit(buy(key="neu")), o.submit(sell(key="x"))
     stop = o.submit(OrderSpec("sma_trend", M, Side.SELL, "stopLoss", "stop", "s1", qty=D("1"), trigger_price=D("80")))
     o.process()
-    assert state(conn, entry) == "created" and state(conn, exit_) == "created"     # Pause: keine neuen Orders
+    # Pause: keine neuen Orders. Der wartende Einstieg wird verworfen (P3-F05), der Ausstieg wartet.
+    assert state(conn, entry) == "cancelled" and state(conn, exit_) == "created"
     assert state(conn, stop) == "acknowledged"                                      # Stops bleiben und schuetzen
     flags.set("none", actor="admin", reason="weiter")
     o.process()
-    assert state(conn, entry) == "filled"
+    assert state(conn, entry) == "cancelled"                # nach der Freigabe nicht nachgeholt
 
 
 def test_unreadable_stop_flag_means_do_not_send(conn, venue, monkeypatch):
@@ -285,7 +286,7 @@ def test_reconcile_mismatch_stops_and_alerts(conn, venue):
     assert StopFlags(conn).level() == "pause" and alerts
     oid = o.submit(buy(key="danach"))
     o.process()
-    assert state(conn, oid) == "created"                                 # nach Abweichung wird nicht gesendet
+    assert state(conn, oid) == "cancelled"               # nach Abweichung wird nicht gesendet, der Einstieg verworfen (P3-F05)
 
 
 def test_reconcile_finds_unknown_open_orders_at_the_exchange(conn, venue):
@@ -351,10 +352,10 @@ def test_more_than_ten_orders_a_minute_pauses_and_alarms_but_never_blocks_stops(
     assert conn.execute("SELECT COUNT(*) FROM audit_log WHERE event = 'osm_order_brake'").fetchone()[0] == 1
     venue.clock.now += 61_000                                           # eine Minute spaeter, Pause bleibt bis zur Freigabe
     o.process()
-    assert state(conn, eleventh) == "created"
+    assert state(conn, eleventh) == "cancelled"                         # Pause: der wartende Einstieg wird verworfen (P3-F05)
     StopFlags(conn).set("none", actor="admin", reason="geprueft")
     o.process()
-    assert state(conn, eleventh) == "filled"
+    assert state(conn, eleventh) == "cancelled"                         # und nach der Freigabe nicht nachgeholt
 
 
 def test_brake_limit_comes_from_the_configuration_and_must_be_set(conn, venue):

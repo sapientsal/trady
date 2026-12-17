@@ -214,6 +214,15 @@ class OrderStateManager:
                 except db.Error as exc:
                     self.alert(f"Stopp-Kennzeichen nicht lesbar ({exc}). Es wird nichts gesendet.")
                     return sent
+                if level != "none" and row["purpose"] == "entry":
+                    # Ein Einstieg, der beim Setzen eines Stopp-Kennzeichens noch wartet, wird verworfen, gleich wer
+                    # das Kennzeichen gesetzt hat (Abgleich, Fehlerbremse, Glattstellung). Nach der Freigabe wird er
+                    # nicht nachgeholt: er waere ein Einstieg auf alten Daten (Klarstellung zu N7; P3-F05).
+                    self._move(row, "cancelled", f"Stopp-Kennzeichen {level}: wartender Einstieg verworfen")
+                    audit(self.conn, "osm_entry_discarded", {"order": int(row["id"]), "level": level,
+                                                             "strategy": row["strategy"], "market": row["market"]},
+                          actor="osm", account_id=self.account_id)
+                    continue
                 if level != "none" and row["purpose"] not in PRIORITY:
                     continue
                 if row["market"] in self.blocked_markets():

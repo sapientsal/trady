@@ -516,6 +516,31 @@ class TradingEngine:
         self._alert("stopp", text + ". Keine Position ohne Stop: sie wird jetzt zum Markt verkauft, neue Einstiege sind "
                              "pausiert. Freigabe mit trady resume.")
 
+    def _expire_entries(self) -> None:
+        """Ein genehmigter Einstieg, der nicht gesendet werden konnte (Boerse nicht erreichbar, Anfragesperre), verfaellt
+        nach derselben Frist, nach der Daten als veraltet gelten. Sonst ginge er Tage spaeter ohne neue Pruefung durch
+        Portfolio und Risk Manager raus (P3-F05). Die Ablehnung steht wie jede Entscheidung im Journal."""
+        now = int(self._clock() * 1000)
+        for row in self._orders(("created",), "AND purpose = 'entry'"):
+            slot = self.slots.get(row["strategy"])
+            if slot is None:
+                continue
+            limit = self.max_data_age_candles * timeframe_ms(slot.timeframe)
+            # Alter der Entscheidung: der Kerzenschluss, zu dem Portfolio und Risk Manager geprueft haben
+            decided = self.conn.execute("SELECT ts FROM portfolio_decisions WHERE id = ?", (row["decision_id"],)).fetchone() \
+                if row["decision_id"] is not None else None
+            since = int(decided[0]) if decided is not None else int(row["created_ts"])
+            if now - since <= limit:
+                continue
+            reason = "Einstieg verfallen: nicht rechtzeitig gesendet, kein Einstieg auf alten Daten"
+            self.osm._move(row, "cancelled", reason)
+            price = dec(row["expected_price"] or row["limit_price"] or ZERO)
+            self.portfolio.refuse(Want(row["strategy"], slot.pot, row["market"], "enter", price,
+                                       dec(row["stop_price"]) if row["stop_price"] is not None else None, ZERO, reason,
+                                       signal_id=self._signal_of(row["decision_id"])), reason, now)
+            audit(self.conn, "entry_expired", {"order": int(row["id"]), "strategy": row["strategy"], "market": row["market"],
+                                               "age_ms": now - since}, account_id=self.account_id)
+
     def _cancel_stops_for_exits(self) -> None:
         """Ein Verkauf braucht die Coins, die der Stop an der Boerse bindet: den Stop unmittelbar vorher stornieren.
         Nur, wenn der Verkauf jetzt auch gesendet wird (kein Stopp-Kennzeichen, Markt nicht blockiert)."""
@@ -533,6 +558,7 @@ class TradingEngine:
         try:
             self.osm.resolve_unknown()             # Unbekanntes in jedem Durchlauf klaeren, nicht erst beim Neustart (P3-F02)
             self._sync()
+            self._expire_entries()
             self._cancel_stops_for_exits()
             self.osm.process()
             self._sync()
