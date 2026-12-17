@@ -570,3 +570,35 @@ def test_p3_f07_orders_that_reached_the_exchange_still_count(conn):
     assert o.flags.level() == "pause" and sum("Fehlerbremse" in a for a in alerts) == 1
     states = [r[0] for r in conn.execute("SELECT state FROM osm_orders ORDER BY id")]
     assert states.count("rejected") == 3 and states.count("filled") == 7 and states[-1] == "created"
+
+
+# --- P3-F08: ein Stopp-Kennzeichen wird nie gesenkt, ausser durch die Freigabe eines Menschen -------------------
+
+def test_p3_f08_reconcile_does_not_downgrade_a_running_flatten_to_pause():
+    """Vorher: nach einer unvollstaendigen Glattstellung setzte der Abgleich bei einer Abweichung 'pause'. Der Runner
+    stellte danach nicht weiter glatt, obwohl Bauplan H 'weitere Versuche bis zur Bestaetigung' verlangt."""
+    cs = make_candles([100] * 6)
+    conn, engine = daily({0: [Signal(M, 1.0)]})
+    for c in cs[:3]:
+        day(engine, c)
+    engine.venue.fail_next("place", "reject")                         # der Verkauf der Glattstellung scheitert
+    assert engine.flatten("Telegram-Befehl /stop", actor="admin (telegram)") == "incomplete"
+    assert engine.osm.flags.level() == "flatten"
+    engine.venue.deposit("XRP", D("1"))                               # eine Abweichung im Abgleich
+    assert engine.reconcile() != []
+    assert engine.osm.flags.level() == "flatten" and engine._positions()     # der Runner stellt weiter glatt
+    assert T.count(conn, "SELECT COUNT(*) FROM audit_log WHERE event = 'stop_flag_kept'") >= 1
+    engine.resume("admin")                                            # senken kann nur die Freigabe
+    assert engine.osm.flags.level() == "none"
+
+
+def test_p3_f08_flags_only_rise(conn):
+    from trady.trading.osm import StopFlags
+
+    flags = StopFlags(conn)
+    flags.set("pause", actor="osm", reason="a")
+    flags.set("flatten", actor="risk", reason="b")                    # anheben geht
+    flags.set("pause", actor="reconcile", reason="c")                 # senken nicht
+    assert flags.level() == "flatten"
+    flags.set("none", actor="admin", reason="geprueft")
+    assert flags.level() == "none"

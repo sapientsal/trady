@@ -91,6 +91,12 @@ class StopFlags:
     def set(self, level: str, *, actor: str, reason: str) -> None:
         if level not in LEVELS:
             raise ValueError(f"Unbekannte Stufe {level!r}")
+        if level == "pause" and self.level() == "flatten":
+            # Ein Kennzeichen wird nur angehoben. Eine laufende Glattstellung auf Pause zu senken hiesse, die weiteren
+            # Versuche abzubrechen (Bauplan H); senken kann nur die Freigabe durch einen Menschen (P3-F08).
+            audit(self.conn, "stop_flag_kept", {"kept": "flatten", "asked": level, "reason": reason}, actor=actor,
+                  account_id=self.account_id)
+            return
         self.conn.execute("INSERT INTO stop_flags (account_id, ts, level, actor, reason) VALUES (?, ?, ?, ?, ?)",
                           (self.account_id, db.now_ms(), level, actor, reason))
         self.conn.commit()
