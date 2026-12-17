@@ -396,3 +396,37 @@ def test_p3_f02_a_buy_whose_answer_was_lost_is_booked_and_protected_without_a_re
     assert engine.reconcile() == []
     assert len(engine._positions()) == 1 and len(stops_at_venue(engine)) == 1
     assert engine.osm.flags.level() == "none"
+
+
+# --- P3-F03: jede Ablehnung wird gemeldet; ein abgelehnter Stop laesst keine Position ungeschuetzt --------------
+
+def test_p3_f03_a_rejected_stop_alarms_pauses_and_closes_the_position():
+    """Vorher: die Boerse lehnte den Stop ab (hier: Wert unter dem Mindestwert), niemand erfuhr es, bei jeder Kerze
+    entstand eine neue abgelehnte Stop-Order, die Position blieb dauerhaft ohne Stop."""
+    from trady.trading.exchange.base import MarketInfo
+
+    cs = make_candles([100] * 6)
+    conn, engine = daily({0: [Signal(M, 1.0)]}, info={M: MarketInfo(M, min_notional="45")})
+    for c in cs[:5]:
+        day(engine, c)
+    stop_orders = [s for p, s in orders(conn) if p == "stop"]
+    assert stop_orders == ["rejected"]                                   # ein Versuch, keine Flut neuer Stop-Orders
+    told = [t for k, t in engine.alerts if "Stop" in t and "abgelehnt" in t]
+    assert len(told) >= 1 and "BTC/EUR" in told[0] and "Mindestwert" in told[0]
+    assert T.count(conn, "SELECT COUNT(*) FROM audit_log WHERE event = 'stop_rejected'") == 1
+    assert engine.osm.flags.level() == "pause"                           # keine neuen Einstiege
+    assert engine._positions() == [] and engine.venue.balances().get("BTC", D(0)) == 0   # nie ohne Stop: verkauft
+    assert ("flatten", "filled") in orders(conn)
+    assert engine.reconcile() == []
+
+
+def test_p3_f03_a_rejected_entry_is_reported_and_logged():
+    cs = make_candles([100] * 3)
+    conn, engine = daily({0: [Signal(M, 1.0)]})
+    day(engine, cs[0])
+    engine.venue.fail_next("place", "reject")
+    day(engine, cs[1])
+    assert orders(conn) == [("entry", "rejected")]
+    told = [t for k, t in engine.alerts if "lehnt" in t and "ab" in t]
+    assert len(told) == 1 and "BTC/EUR" in told[0] and "entry" in told[0]
+    assert T.count(conn, "SELECT COUNT(*) FROM audit_log WHERE event = 'osm_order_rejected'") == 1

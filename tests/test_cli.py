@@ -182,15 +182,20 @@ def test_image_never_starts_paper_trading_by_itself():
 
 
 # Erlaubter Stand der geschuetzten Module bis zur bestandenen Vollpruefung von Phase 3 (docs/PRUEFUNG-NACH-PHASE3.md).
-# Jede Aenderung hier braucht einen erlaubten Punkt (1, 3, a, b) und einen Eintrag in dieser Liste und dort.
+# Jede Aenderung hier braucht einen erlaubten Punkt und einen Eintrag in dieser Liste und dort. Erlaubt sind:
+# 1, 3, a, b (Vorgabe vom 10.12.2026) und, seit der Freigabe vom 17.12.2026, die Korrekturen der Funde aus
+# REVIEW-PHASE3.md (P3-F..) sowie die Entscheidungen zu P3-F13 (Kurssprung-Schutz) und zu Befund 3 und 4 der Generalprobe.
+# Der Kommentar je Zeile nennt, welche Punkte im Stand der Datei stecken.
 PROTECTED = {
     "src/trady/trading/risk/rules.py": "6b342f3be80d24248d2c9da36adb565af54f929cd7b06b2a045c9d9fe4965bc4",     # mit a)
     "src/trady/trading/risk/config.py": "f7812f69106ae10a0e5e735cdd41d17ad2a8307effdf986f1d902aae2ba3b1a3",    # Stand 8ccb307
     "src/trady/trading/portfolio.py": "377bbdb2c58165b07070fef1c0528cea872037f20826bfb939def192d851293e",      # mit a)
-    "src/trady/trading/osm.py": "35071e1d7a0956dfc21600239ab8dab567ff17c3b7e6ffdd2c49a6a0397fcdee",            # mit b)
+    "src/trady/trading/osm.py": "1e63cc9f86917896a9a4d50041c12272a6579dfb9a8c25789222eddf33db417b",            # mit b), P3-F03
     "src/trady/trading/killswitch.py": "8058d61f2202998b8ccba70a4cdc06870c050f943d6a3d975279c7b2a9c752c2",     # Stand 8ccb307
     "src/trady/core/sizing.py": "3251305ce11b8a2b945957eedc445d9e982420723fdd06a0151559ad532ec3e0",            # neu mit a): die gemeinsame Groessenfunktion
 }
+
+UNCHANGED_SINCE_8CCB307 = ("src/trady/trading/risk/config.py", "src/trady/trading/killswitch.py")
 
 
 def test_protected_modules_are_unchanged_since_phase3_build():
@@ -208,6 +213,6 @@ def test_protected_modules_are_unchanged_since_phase3_build():
     known = subprocess.run(["git", "cat-file", "-e", "8ccb307^{commit}"], cwd=root, capture_output=True)
     if known.returncode != 0:
         pytest.skip("Commit 8ccb307 nicht im Klon (flacher Klon)")
-    for f in ("src/trady/trading/risk/config.py", "src/trady/trading/killswitch.py"):
+    for f in UNCHANGED_SINCE_8CCB307:
         old = subprocess.run(["git", "show", f"8ccb307:{f}"], cwd=root, capture_output=True, check=True).stdout
         assert hashlib.sha256(old).hexdigest() == PROTECTED[f], f

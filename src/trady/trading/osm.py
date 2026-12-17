@@ -296,6 +296,11 @@ class OrderStateManager:
             return False
         except VenueRejected as exc:
             self._move(row, "rejected", "Boerse lehnt ab", error=str(exc))
+            # Jede abgelehnte Order wird protokolliert und gemeldet (Bauplan 7, Robustheit 7; P3-F03)
+            audit(self.conn, "osm_order_rejected", {"order": int(row["id"]), "purpose": row["purpose"],
+                                                    "strategy": row["strategy"], "market": row["market"],
+                                                    "error": str(exc)[:300]}, actor="osm", account_id=self.account_id)
+            self.alert(f"Boerse lehnt Order ab ({row['purpose']}, {row['strategy']} {row['market']}): {str(exc)[:300]}")
             return True
         self._apply(row, order)
         return True

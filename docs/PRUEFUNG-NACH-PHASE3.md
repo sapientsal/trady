@@ -78,7 +78,8 @@ Die Vollprüfung startet erst auf Anweisung des Nutzers (nach Samstag 19 Uhr, mi
 | `6331793` | Tests für die drei Lücken aus Teil 2 (Reihenfolge der Buchungen je Position, Startpunkt je Strategie, kein erneutes Abholen alter Kerzen); Fundnummer N7 statt N6 berichtigt | nein: Tests und Doku |
 | `7166013` | `docs/GENERALPROBE.md` nachgeführt: Stand nach der Prüfung, neue Vergleichsregel, Lauf D (ganzes Jahr mit 30 s Abstand nach den Korrekturen, kein Abbruch, kein Befund) | nein: nur Doku |
 | `38539c8` | Nachprüfung Teil 2, Runde 2 (`REVIEW-TEIL2-NACHPRUEFUNG.md`, Belege in `docs/belege-teil2/runde2/`): **bestanden**, T2-F01 bis F03 an der Ursache behoben, 801 von 801 Tests grün, sechs Notizen niedrig (T2-N01 bis N06) | nein: nur Bericht und Belege |
-| (dieser Commit) | Korrektur P3-F02: Unbekannte Orders werden in jedem Durchlauf und im regelmäßigen Abgleich geklärt, die Position bekommt sofort wieder ihren Stop | ja: `trading/engine.py` (nicht geschützt) |
+| `ec4c456` | Korrektur P3-F02: Unbekannte Orders werden in jedem Durchlauf und im regelmäßigen Abgleich geklärt, die Position bekommt sofort wieder ihren Stop | ja: `trading/engine.py` (nicht geschützt) |
+| (dieser Commit) | Korrektur P3-F03: jede abgelehnte Order gemeldet und protokolliert; abgelehnter Stop → Alarm, Pause, Position zum Markt verkauft | ja: `trading/osm.py` (Freigabe vom 17.12.2026), `trading/engine.py` |
 
 ## Stand der Prüfung (16.12.2026)
 

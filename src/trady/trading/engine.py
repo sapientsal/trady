@@ -482,12 +482,39 @@ class TradingEngine:
                 continue
             if any(o["purpose"] in ("exit", "flatten") and o["state"] in IN_FLIGHT for o in mine):
                 continue
+            last = self.conn.execute("SELECT id, state, error FROM osm_orders WHERE account_id = ? AND mode = ? AND strategy = ?"
+                                     " AND market = ? AND purpose = 'stop' AND created_ts >= ? ORDER BY id DESC LIMIT 1",
+                                     (self.account_id, self.mode, pos["strategy"], pos["market"], pos["entry_ts"])).fetchone()
+            if last is not None and last["state"] == "rejected":
+                self._stop_rejected(pos, last)        # kein neuer Versuch: die Boerse nimmt diesen Stop nicht an
+                continue
             n = self.conn.execute("SELECT COUNT(*) FROM osm_orders WHERE account_id = ? AND mode = ? AND strategy = ?"
                                   " AND market = ? AND purpose = 'stop'",
                                   (self.account_id, self.mode, pos["strategy"], pos["market"])).fetchone()[0]
             self.osm.submit(OrderSpec(pos["strategy"], pos["market"], Side.SELL, "stopLoss", "stop",
                                       f"{pos['entry_ts']}-{n}", qty=self._floor_qty(pos["market"], pos["qty"]),
                                       trigger_price=dec(pos["stop_price"]), expected_price=dec(pos["stop_price"])))
+
+    def _stop_rejected(self, pos: Row, stop: Row) -> None:
+        """Die Boerse hat den Stop einer Position abgelehnt (P3-F03). Eine Position ohne Stop gibt es nicht
+        (Betriebssicherung 1): Alarm, keine neuen Einstiege (Pause), und die Position wird sofort zum Markt verkauft.
+        Der Verkauf laeuft als ``flatten`` und geht auch in der Pause raus. Je Position einmal."""
+        key = self._key("stop_rejected", pos["strategy"], pos["market"], pos["entry_ts"])
+        if self._get(key) is not None:
+            return
+        reason = (stop["error"] or "ohne Angabe")[:300]
+        self._put(key, reason)
+        self.conn.commit()
+        audit(self.conn, "stop_rejected", {"strategy": pos["strategy"], "market": pos["market"], "order": int(stop["id"]),
+                                           "error": reason}, account_id=self.account_id)
+        text = f"Stop fuer {pos['strategy']} {pos['market']} von der Boerse abgelehnt: {reason}"
+        if self.osm.flags.level() == "none":
+            self.osm.flags.set("pause", actor="engine", reason=text[:500])
+        qty = self._floor_qty(pos["market"], pos["qty"])
+        self.osm.submit(OrderSpec(pos["strategy"], pos["market"], Side.SELL, "market", "flatten",
+                                  f"nostop-{pos['entry_ts']}", qty=qty))
+        self._alert("stopp", text + ". Keine Position ohne Stop: sie wird jetzt zum Markt verkauft, neue Einstiege sind "
+                             "pausiert. Freigabe mit trady resume.")
 
     def _cancel_stops_for_exits(self) -> None:
         """Ein Verkauf braucht die Coins, die der Stop an der Boerse bindet: den Stop unmittelbar vorher stornieren.
@@ -556,7 +583,8 @@ class TradingEngine:
             self.osm.refresh()
             self._sync()
             self._ensure_stops(close_time)
-            self.osm.process(only=("stop",))           # Ein- und Ausstiege gehen erst zur naechsten Eroeffnung raus
+            # Ein- und Ausstiege gehen erst zur naechsten Eroeffnung raus; der Schutzverkauf nach abgelehntem Stop sofort
+            self.osm.process(only=("stop", "flatten"))
             self._sync()
         except ExecutionError as exc:
             self.connection_ok = False
