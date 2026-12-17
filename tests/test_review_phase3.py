@@ -677,3 +677,28 @@ def test_p3_f10_an_unsettled_fill_is_booked_once_the_exchange_has_settled_it(con
     o.refresh()
     assert state() == "filled" and o.position("s", M) == 1
     assert o.reconcile() == [] and o.flags.level() == "none" and alerts == []
+
+
+# --- P3-F04: der Stop waechst mit der Position ------------------------------------------------------------------
+
+def test_p3_f04_the_stop_grows_when_a_limit_entry_fills_in_parts():
+    """Vorher: nach der ersten Teilausfuehrung lag ein Stop ueber die halbe Menge. Kam der Rest, blieb der Stop, wie er
+    war: die halbe Position war ungeschuetzt, der Abgleich sah nichts."""
+    from trady.core.models import OrderType
+
+    lim = Signal(M, 1.0, order_type=OrderType.LIMIT, limit_price=D(100))
+    cs = [Candle(T0, D(100), D(101), D("99.5"), D(100), 10),
+          Candle(T0 + DAY, D(100), D(101), D(99), D(100), 10),          # Limit 100 wird durchhandelt: erste Haelfte
+          Candle(T0 + 2 * DAY, D(100), D(101), D(99), D(100), 10),      # Rest
+          Candle(T0 + 3 * DAY, D(100), D(101), D("99.5"), D(100), 10)]
+    conn, engine = daily({0: [lim]}, limit_ttl_bars=5)
+    day(engine, cs[0])
+    engine.venue.partial_next("0.5")
+    for c in cs[1:]:
+        day(engine, c)
+    pos = engine._positions()[0]
+    assert T.count(conn, "SELECT COUNT(*) FROM osm_fills f JOIN osm_orders o ON o.id = f.order_id WHERE o.purpose = 'entry'") == 2
+    stops = stops_at_venue(engine)
+    assert len(stops) == 1 and stops[0].amount == pos["qty"]            # genau ein Stop, ueber die ganze Position
+    assert stops[0].trigger_price == pos["stop_price"]
+    assert engine.reconcile() == [] and engine.osm.flags.level() == "none"

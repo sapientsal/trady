@@ -478,9 +478,20 @@ class TradingEngine:
                 continue
             mine = self._orders(OPEN + ("created", "sent", "unknown"), "AND strategy = ? AND market = ?",
                                 (pos["strategy"], pos["market"]))
-            if any(o["purpose"] == "stop" for o in mine):
-                continue
-            if any(o["purpose"] in ("exit", "flatten") and o["state"] in IN_FLIGHT for o in mine):
+            selling = any(o["purpose"] in ("exit", "flatten") and o["state"] in IN_FLIGHT for o in mine)
+            active = [o for o in mine if o["purpose"] == "stop"]
+            if active:
+                # Der Stop deckt immer die ganze Position: waechst sie (Limit-Einstieg in Teilen) oder aendert sich
+                # der Stop-Kurs, wird der Stop ersetzt. Erst stornieren, dann neu setzen: nie zwei aktive Stops (P3-F04).
+                stop = active[0]
+                want_qty, want_trigger = self._floor_qty(pos["market"], pos["qty"]), dec(pos["stop_price"])
+                same = dec(stop["qty"]) == want_qty and dec(stop["trigger_price"]) == want_trigger
+                if same or selling or stop["state"] not in OPEN:
+                    continue
+                self.osm.cancel(int(stop["id"]))
+                if self.osm._row(int(stop["id"]))["state"] != "cancelled":
+                    continue                          # inzwischen ausgeloest oder unklar: der naechste Durchlauf sieht es
+            if selling:
                 continue
             last = self.conn.execute("SELECT id, state, error FROM osm_orders WHERE account_id = ? AND mode = ? AND strategy = ?"
                                      " AND market = ? AND purpose = 'stop' AND created_ts >= ? ORDER BY id DESC LIMIT 1",
