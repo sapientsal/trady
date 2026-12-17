@@ -527,3 +527,46 @@ def test_p3_f06_a_real_oversell_still_pauses(conn):
     o.process()
     assert conn.execute("SELECT state FROM osm_orders WHERE id = ?", (oid,)).fetchone()[0] == "created"
     assert o.flags.level() == "pause" and any("uebersteigen den Bestand" in a for a in alerts)
+
+
+# --- P3-F07: die Fehlerbremse zaehlt nur Orders, die die Boerse erreicht haben ---------------------------------
+
+def test_p3_f07_an_outage_with_waiting_orders_does_not_trip_the_order_brake():
+    """Vorher: jeder Sendeversuch, der nie ankam, zaehlte als gesendete Order. Zwei wartende Orders und 45 Sekunden
+    Boersenausfall genuegten fuer 'Fehlerbremse: vermutlich ein Programmfehler' und eine Pause."""
+    conn, engine = T.setup()
+    engine.add_strategy(T.Scripted([M, E], {0: [Signal(M, 0.5), Signal(E, 0.5)]}), timeframe="1d", capital=D(1000))
+    engine.set_reserve("EUR", D(0))
+    c0 = {M: make_candles([100, 100])[0], E: make_candles([50, 50])[0]}
+    engine.clock.t = c0[M].ts / 1000
+    engine.on_open("1d", c0[M].ts, {M: D(100), E: D(50)})
+    engine.clock.t = (c0[M].ts + DAY) / 1000
+    engine.on_close("1d", c0[M].ts, c0)
+    engine.venue.down = True
+    for _ in range(40):                                               # zehn Minuten Ausfall, ein Durchlauf alle 15 s
+        engine.on_open("1d", c0[M].ts + DAY, {M: D(100), E: D(50)})
+        engine.clock.t += 15
+    assert engine.osm.flags.level() == "none"
+    assert not [t for k, t in engine.alerts if "Fehlerbremse" in t]
+    assert T.count(conn, "SELECT COUNT(*) FROM osm_fills") == 0
+    engine.venue.down = False
+    engine.on_open("1d", c0[M].ts + DAY, {M: D(100), E: D(50)})       # Boerse wieder da: beide Einstiege gehen raus
+    assert sorted(p["market"] for p in engine._positions()) == [M, E]
+
+
+def test_p3_f07_orders_that_reached_the_exchange_still_count(conn):
+    """Die Bremse selbst bleibt: zehn Orders, die die Boerse erreicht haben, in 60 Sekunden."""
+    from trady.trading.exchange.simulated import SimulatedExchange
+    from trady.trading.osm import OrderSpec, OrderStateManager
+
+    venue = SimulatedExchange(balances={"EUR": 10_000}, slippage="0")
+    venue.set_price(M, 100)
+    alerts = []
+    o = OrderStateManager(conn, venue, mode="dev", operator_id=7, max_orders_per_minute=10, alert=alerts.append)
+    venue.fail_next("place", "reject", times=3)                       # auch abgelehnte haben die Boerse erreicht
+    for i in range(11):
+        o.submit(OrderSpec("s", M, Side.BUY, "market", "entry", f"k{i}", qty=D("0.1")))
+    o.process()
+    assert o.flags.level() == "pause" and sum("Fehlerbremse" in a for a in alerts) == 1
+    states = [r[0] for r in conn.execute("SELECT state FROM osm_orders ORDER BY id")]
+    assert states.count("rejected") == 3 and states.count("filled") == 7 and states[-1] == "created"

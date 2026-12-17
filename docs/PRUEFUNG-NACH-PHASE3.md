@@ -81,7 +81,8 @@ Die Vollprüfung startet erst auf Anweisung des Nutzers (nach Samstag 19 Uhr, mi
 | `ec4c456` | Korrektur P3-F02: Unbekannte Orders werden in jedem Durchlauf und im regelmäßigen Abgleich geklärt, die Position bekommt sofort wieder ihren Stop | ja: `trading/engine.py` (nicht geschützt) |
 | `c8ed095` | Korrektur P3-F03: jede abgelehnte Order gemeldet und protokolliert; abgelehnter Stop → Alarm, Pause, Position zum Markt verkauft | ja: `trading/osm.py` (Freigabe vom 17.12.2026), `trading/engine.py` |
 | `a29e72a` | Korrektur P3-F05: wartender Einstieg verfällt nach der Frist für veraltete Daten; jedes Stopp-Kennzeichen verwirft wartende Einstiege | ja: `trading/osm.py` (Freigabe vom 17.12.2026), `trading/engine.py` |
-| (dieser Commit) | Korrektur P3-F06: Verkauf für eine schon durch den Stop geschlossene Position entfällt ohne Pause; echte Überdeckung pausiert weiter | ja: `trading/osm.py` (Freigabe vom 17.12.2026) |
+| `007c358` | Korrektur P3-F06: Verkauf für eine schon durch den Stop geschlossene Position entfällt ohne Pause; echte Überdeckung pausiert weiter | ja: `trading/osm.py` (Freigabe vom 17.12.2026) |
+| (dieser Commit) | Korrektur P3-F07: Fehlerbremse zählt nur Orders, die die Börse erreicht haben | ja: `trading/osm.py` (Freigabe vom 17.12.2026) |
 
 ## Stand der Prüfung (16.12.2026)
 

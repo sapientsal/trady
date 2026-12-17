@@ -242,9 +242,12 @@ class OrderStateManager:
     # -- Fehlerbremsen -------------------------------------------------------------------
 
     def _sent_last_minute(self) -> int:
+        """Orders der letzten Minute, die die Boerse erreicht haben (bestaetigt, ausgefuehrt, abgelehnt oder mit
+        unbekanntem Ergebnis). Ein Sendeversuch, der nie ankam und wieder wartet, zaehlt nicht: sonst loeste jeder
+        Boersenausfall mit wartenden Orders die Fehlerbremse aus (P3-F07)."""
         return int(self.conn.execute(
-            "SELECT COUNT(*) FROM osm_events WHERE account_id = ? AND to_state = 'sent' AND ts > ?",
-            (self.account_id, self.clock() - 60_000)).fetchone()[0])
+            "SELECT COUNT(*) FROM osm_events WHERE account_id = ? AND from_state = 'sent' AND to_state <> 'created'"
+            " AND ts > ?", (self.account_id, self.clock() - 60_000)).fetchone()[0])
 
     def _brake(self) -> None:
         """Zu viele Orders in einer Minute: Pause und Meldung (einmal je Minute, nicht je Order)."""
