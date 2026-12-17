@@ -92,13 +92,14 @@ Die Vollprüfung startet erst auf Anweisung des Nutzers (nach Samstag 19 Uhr, mi
 | `137a776` | Neurechnung der Swing-Strategien mit Engine-Version 3, alt und neu nebeneinander (`docs/PHASE2-ERGEBNISSE.md`, `scripts/phase2_engine3_vergleich.py`); nichts gespeichert, kein Statuswechsel | nein: Skript und Doku |
 | `3d1f12c` | Befund 3 der Generalprobe: Pausen melden sich mit Grund und Stand, Drawdown-Pause endet nur durch `trady resume` (tägliche Erinnerung), Ausstiege und Stops laufen in jeder Pause (Klarstellung vom 17.12.2026, DECISIONS 247) | ja: `trading/risk/rules.py`, `trading/osm.py` (Entscheidung zu Befund 3), `trading/engine.py`, Kommandozeile |
 | `2fd62a7` | Befund 4 der Generalprobe: Guthaben über dem Börsenlimit als tägliche Info mit Betrag zum Abheben, kein Alarm, keine Pause (Entscheidung vom 17.12.2026) | ja: `trading/engine.py` (nicht geschützt) |
-| (dieser Commit) | Ergänzung zu P3-F03: ein gescheiterter Schutzverkauf wird je Kerze wiederholt und eigens gemeldet | ja: `trading/engine.py` (nicht geschützt) |
+| `041b678` | Ergänzung zu P3-F03: ein gescheiterter Schutzverkauf wird je Kerze wiederholt und eigens gemeldet | ja: `trading/engine.py` (nicht geschützt) |
+| (dieser Commit) | Generalprobe Lauf E nach allen Korrekturen (kein Abbruch, kein Befund), `docs/GENERALPROBE.md`; Meldung des Kurssprung-Schutzes mit zwei Nachkommastellen; Stand der Prüfung | nur der Meldungstext in `core/sizing.py` |
 
-## Stand der Prüfung (16.12.2026)
+## Stand der Prüfung (17.12.2026)
 
 | Teil | Runde 1 | Runde 2 | Stand |
 |---|---|---|---|
-| 1: Phase 3 (Order-Weg) | nicht bestanden: 3 hoch, 10 mittel (`REVIEW-PHASE3.md`) | steht aus | P3-F01 und P3-F11 behoben und in Teil 2 an der Ursache bestätigt. P3-F02 bis F10 und F12 offen: sieben davon brauchen die Freigabe der geschützten Module. P3-F13 (Kurssprung-Schutz) ist eine Entscheidung des Nutzers. |
+| 1: Phase 3 (Order-Weg) | nicht bestanden: 3 hoch, 10 mittel (`REVIEW-PHASE3.md`) | steht aus (letzte Runde) | Alle 13 Funde korrigiert, je Fund ein Test, der vorher rot war, und ein eigener Commit (Freigabe vom 17.12.2026, DECISIONS.md 246). Dazu die Entscheidungen des Nutzers zu Befund 3 und 4 der Generalprobe (DECISIONS.md 247). Neu gefunden und offen: Limit-Ausstieg (`docs/OFFENE-PUNKTE.md`). |
 | 2: alles seit `8ccb307` | nicht bestanden: 3 mittel (`REVIEW-TEIL2.md`) | **bestanden** (`REVIEW-TEIL2-NACHPRUEFUNG.md`) | Notizen niedrig T2-N01 bis N06 und die Liste aus Runde 1 stehen in den Berichten |
 
-Paper Trading und der Bitvavo-Adapter bleiben gesperrt, bis Teil 1 bestanden ist.
+Paper Trading und der Bitvavo-Adapter bleiben gesperrt, bis Teil 1 bestanden ist und der Nutzer freigibt.

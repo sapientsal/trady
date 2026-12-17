@@ -113,7 +113,7 @@ def price_jump_refusal(last_return: Decimal | None, max_jump: Decimal) -> str | 
         raise ValueError(f"max_price_jump muss groesser als 0 sein, ist {max_jump}")
     if last_return is None or abs(dec(last_return)) <= max_jump:
         return None
-    return (f"Ungewoehnlicher Kurssprung {dec(last_return):+.1%} in der Signalkerze (Grenze {max_jump:.0%}): "
+    return (f"Ungewoehnlicher Kurssprung {dec(last_return):+.2%} in der Signalkerze (Grenze {max_jump:.0%}): "
             "kein Einstieg")
 
 

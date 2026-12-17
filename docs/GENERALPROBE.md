@@ -16,8 +16,8 @@ Stand 16.12.2026 (erster Bericht 11.12.2026; nach der unabhängigen Prüfung nac
     täglicher Erinnerung. Tages- und Wochengrenze enden von selbst, mit Meldung. Ausstiege und Stops laufen in
     jeder Pause weiter.
   - Befund 4: einmal täglich eine Info mit dem Betrag zum Abheben, kein Alarm, keine Pause.
-- Die Läufe A bis D liefen vor diesen Änderungen und vor den Korrekturen P3-F02 bis F13. Ein Lauf mit dem
-  heutigen Stand steht aus.
+- **Lauf E** (17.12.2026) wiederholt das ganze Jahr mit 30 s Abstand auf dem Stand nach allen Korrekturen
+  (P3-F02 bis F13, Befund 3 und 4): durchgelaufen, kein Abbruch, kein Befund. Einzelheiten unten.
 
 ## Was die Probe macht
 
@@ -108,6 +108,7 @@ Laufzeit einen Störfall berührte. Lauf D gilt nach der neuen Regel.
 | B | 20.1.2026 bis 4.6.2026 (zweiter Abschnitt) | 30 s | Abbruch am 6.2.2026, wieder Befund 1 |
 | C | 9.6.2025 bis 4.6.2026 | 0 s (genau zum Kerzenschluss) | ganzes Jahr, alle Störfälle, 0 unerklärte Abweichungen (alte Regel) |
 | D | 9.6.2025 bis 4.6.2026, nach den Korrekturen | 30 s | **ganzes Jahr, alle Störfälle, kein Abbruch, 0 unerklärte Abweichungen (neue, strenge Regel)** |
+| E | 9.6.2025 bis 4.6.2026, nach allen Korrekturen aus der Prüfung Phase 3 und den Entscheidungen zu Befund 3 und 4 | 30 s | **ganzes Jahr, alle Störfälle, kein Abbruch, 0 unerklärte Abweichungen** |
 
 Im Betrieb läuft der Bot einige Sekunden nach Kerzenschluss, A und B sind also der realistische Fall. C zeigt,
 was das System ohne Befund 1 leistet: Wenn Kauf und Stop dieselbe Zeit tragen, tritt der Fehler nicht auf.
@@ -316,6 +317,30 @@ Woher die Trades kommen, die nur der Backtest hat:
   - keine doppelte Order-Kennung;
   - nach `/stop` alles verkauft, 907,97 €;
   - Dashboard 200.
+
+## Lauf E: Stand nach allen Korrekturen (17.12.2026)
+
+| Strategie | Paper | Backtest | exakt gleich | Rundung | abgelehnt | Ausfallzeit | unerklärt |
+|---|---|---|---|---|---|---|---|
+| sma_trend (1d) | 1 | 3 | 1 | 0 | 2 | 0 | 0 |
+| breakout (1d) | 8 | 16 | 8 | 0 | 8 | 0 | 0 |
+| rsi_reversion (1h) | 202 | 318 | 200 | 2 | 118 | 0 | 0 |
+
+Was sich gegenüber Lauf D geändert hat, und warum:
+
+- **Die Drawdown-Pause beginnt früher und hält:** am 23.2.2026 (10,1 % unter dem Höchststand 1012,05 €, Stand
+  910,08 €). In Lauf D begann sie am 27.3.2026, weil sie vorher nicht hielt: Erholte sich der Stand kurz, war sie
+  wieder weg. Jetzt gilt sie bis zur Freigabe; im Lauf gab niemand frei. Darum weniger Paper-Trades (202 statt
+  233) und 99 Ablehnungen durch die Pause (Lauf D: 63).
+- **Meldungen zur Pause:** eine beim Beginn, danach 101 Erinnerungen, eine je Tag bis zum Ende des Laufs.
+- **Börsenlimit:** 62 Infos mit dem Betrag zum Abheben, eine je Tag über dem Limit, statt 47 Stopp-Meldungen.
+- **Kurssprung-Schutz:** eine Ablehnung im Paper-Betrieb, im Backtest an derselben Stelle ebenso.
+- **Backtest rsi_reversion:** 318 statt 319 Trades, wegen des Kurssprung-Schutzes (Engine-Version 3).
+- **Ende:** nach `/stop` alles verkauft, 914,00 € (Lauf D: 907,97 €). Abgleich ohne Abweichung nach jedem
+  Neustart und vor dem Ende, keine doppelte Order-Kennung, Dashboard 200.
+
+Der Lauf zeigt auch die Kehrseite der Entscheidung zu Befund 3: Ohne Freigabe steht der Handel ab dem 23.2. bis
+zum Ende, gut drei Monate. Das ist so gewollt; die tägliche Erinnerung sorgt dafür, dass es nicht still bleibt.
 
 ## Handelsergebnis (nur zur Einordnung)
 
