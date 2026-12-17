@@ -647,3 +647,33 @@ def test_p3_f09_flatten_sells_the_holdings_even_if_one_order_cannot_be_cancelled
     steps = [tuple(r) for r in conn.execute("SELECT step, ok FROM flatten_steps WHERE step = 3 ORDER BY id")]
     assert steps and not any(ok for _, ok in steps)                   # nichts als 'storniert' protokolliert, was es nicht ist
     assert engine.osm.flags.level() == "flatten"
+
+
+# --- P3-F10: eine noch nicht abgerechnete Ausfuehrung wird nachgeholt -------------------------------------------
+
+def test_p3_f10_an_unsettled_fill_is_booked_once_the_exchange_has_settled_it(conn):
+    """Vorher: die Boerse meldete die Ausfuehrung zuerst ohne Gebuehr (noch nicht abgerechnet). Der Bot uebersprang sie,
+    nannte die Order aber schon 'filled' und fragte nie wieder nach: die Ausfuehrung fehlte fuer immer im Buch."""
+    from dataclasses import replace
+
+    from trady.trading.exchange.simulated import SimulatedExchange
+    from trady.trading.osm import OrderSpec, OrderStateManager
+
+    venue = SimulatedExchange(balances={"EUR": 10_000}, slippage="0")
+    venue.set_price(M, 100)
+    real_place, real_get = venue.place, venue.get_order
+    unsettled = lambda order: replace(order, fills=tuple(replace(f, fee=None) for f in order.fills))
+    venue.place = lambda *a, **kw: unsettled(real_place(*a, **kw))    # erste Antwort: noch nicht abgerechnet
+    venue.get_order = lambda *a, **kw: unsettled(real_get(*a, **kw))  # und beim ersten Nachfragen auch noch nicht
+    alerts = []
+    o = OrderStateManager(conn, venue, mode="dev", operator_id=7, max_orders_per_minute=10, alert=alerts.append)
+    oid = o.submit(OrderSpec("s", M, Side.BUY, "market", "entry", "k1", qty=D("1")))
+    o.process()
+    state = lambda: conn.execute("SELECT state FROM osm_orders WHERE id = ?", (oid,)).fetchone()[0]
+    assert state() != "filled" and o.position("s", M) == 0            # nicht fertig, solange die Buchung fehlt
+    o.refresh()
+    assert state() != "filled" and o.position("s", M) == 0
+    venue.place, venue.get_order = real_place, real_get               # jetzt abgerechnet
+    o.refresh()
+    assert state() == "filled" and o.position("s", M) == 1
+    assert o.reconcile() == [] and o.flags.level() == "none" and alerts == []

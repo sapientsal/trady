@@ -348,7 +348,12 @@ class OrderStateManager:
         self.conn.commit()
         filled = dec(self.conn.execute("SELECT COALESCE(SUM(qty), 0) FROM osm_fills WHERE order_id = ?",
                                        (row["id"],)).fetchone()[0])
-        if order.status in (NEW, AWAITING_TRIGGER):
+        unsettled = any(f.fee is None for f in order.fills)
+        if unsettled and order.status in (FILLED, CANCELED, EXPIRED):
+            # Die Boerse ist fertig, aber eine Ausfuehrung ist noch nicht abgerechnet und darum noch nicht gebucht.
+            # Die Order bleibt offen, damit ``refresh`` weiter nachfragt, bis alles gebucht ist (P3-F10).
+            to = "partially_filled"
+        elif order.status in (NEW, AWAITING_TRIGGER):
             to = "partially_filled" if filled > 0 else "acknowledged"
         elif order.status == PARTIAL:
             to = "partially_filled"
@@ -360,7 +365,7 @@ class OrderStateManager:
             raise OsmError(f"Unbekannter Zustand der Boerse {order.status!r} fuer {row['client_order_id']}")
         if order.exchange_order_id and not row["exchange_order_id"]:
             self.conn.execute("UPDATE osm_orders SET exchange_order_id = ? WHERE id = ?", (order.exchange_order_id, row["id"]))
-        self._move(row, to, f"Boerse: {order.status}", filled=filled)
+        self._move(row, to, f"Boerse: {order.status}" + (", Abrechnung steht aus" if unsettled else ""), filled=filled)
 
     def refresh(self) -> None:
         """Offene Orders bei der Boerse nachsehen (je Order, Gewicht 1)."""
