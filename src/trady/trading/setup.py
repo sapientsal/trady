@@ -104,7 +104,8 @@ def build_paper(conn: Connection, cfg: Config, *, source: Any = None, prices: An
     engine = TradingEngine(conn, osm, portfolio, RiskState(conn, rcfg, account_id), costs=costs, quote=quote,
                            exchange="paper", account_id=account_id, notify=notifier, clock=clock, sleep=sleep,
                            read_only=read_only,
-                           max_data_age_candles=str(cfg.require("risk.max_data_age_candles")))
+                           max_data_age_candles=str(cfg.require("risk.max_data_age_candles")),
+                           max_price_jump=str(cfg.require("risk.max_price_jump")))
 
     factories = strategy_factories(cfg, conn)
     by_pot: dict[str, list[str]] = {}

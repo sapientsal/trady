@@ -82,7 +82,8 @@ def engine_for(conn, world, *, strategies=None, capital="1000", **risk_changes):
     pm = PortfolioManager(conn, rcfg, pcfg, mode="paper", min_notional=lambda m: venue.market_info(m).min_notional,
                           qty_decimals=lambda m: venue.market_info(m).qty_decimals)
     engine = TradingEngine(conn, osm, pm, RiskState(conn, rcfg), costs=COSTS, quote="EUR", notify=notifier,
-                           clock=world.clock, sleep=lambda s: None)
+                           clock=world.clock, sleep=lambda s: None,
+                           max_price_jump=str(load_config().require("risk.max_price_jump")))
     for strategy, share in strategies:
         engine.add_strategy(strategy, timeframe="1h", capital=D(share))
     return engine, notifier

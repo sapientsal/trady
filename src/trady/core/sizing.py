@@ -101,6 +101,22 @@ def floor_qty(qty: Decimal, decimals: int) -> Decimal:
     return dec(qty).quantize(ONE.scaleb(-decimals), rounding=ROUND_DOWN)
 
 
+def price_jump_refusal(last_return: Decimal | None, max_jump: Decimal) -> str | None:
+    """Kurssprung-Schutz (Bauplan 7, technische Sicherung): hat sich der Schlusskurs der Signalkerze gegenueber der
+    Kerze davor um mehr als ``max_jump`` bewegt (hinauf oder hinunter), gibt es in diesem Markt keinen Einstieg.
+    Liefert den Grund der Ablehnung oder ``None``. EINE Funktion fuer Backtest und Order-Weg (P3-F13).
+
+    Warum: die Groesse wird zum Schlusskurs der Signalkerze gerechnet, gekauft wird zur naechsten Eroeffnung. Nach
+    einem Ausreisser oder Absturz passen Kurs, Stop und Risiko nicht mehr zusammen. Ausstiege betrifft das nie."""
+    max_jump = dec(max_jump)
+    if max_jump <= 0:
+        raise ValueError(f"max_price_jump muss groesser als 0 sein, ist {max_jump}")
+    if last_return is None or abs(dec(last_return)) <= max_jump:
+        return None
+    return (f"Ungewoehnlicher Kurssprung {dec(last_return):+.1%} in der Signalkerze (Grenze {max_jump:.0%}): "
+            "kein Einstieg")
+
+
 def _coin(market: str) -> str:
     return market.split("/")[0]
 

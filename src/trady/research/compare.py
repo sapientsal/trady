@@ -81,7 +81,8 @@ def compare_paper_to_backtest(
         if not all(candles.values()):
             continue
         pm = engine.portfolio
-        sizing = Sizing(pm.risk_cfg, PositionCaps(pm.cfg.max_per_coin, pm.cfg.max_per_strategy), engine.venue.market_info)
+        sizing = Sizing(pm.risk_cfg, PositionCaps(pm.cfg.max_per_coin, pm.cfg.max_per_strategy), engine.venue.market_info,
+                        max_price_jump=engine.max_price_jump)
         result = run_backtest(fresh, Dataset(exchange, slot.timeframe, candles, "paper"), costs,
                               initial_capital=allocated, eval_start=eval_start,
                               protective_stop=fresh.stop_distance(), sizing=sizing)

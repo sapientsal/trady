@@ -58,7 +58,8 @@ def main(old_engine: str) -> None:
                                   "buy_and_hold": ev.benchmarks[runner.MIX].total_return, "max_drawdown": m.max_drawdown,
                                   "trades": m.n_trades, "groups": len(trade_groups(ev.result.trades)),
                                   "invested": m.invested_share, "sharpe": m.sharpe,
-                                  "refused": len(getattr(ev.result, "refusals", []))}
+                                  "refused": len(getattr(ev.result, "refusals", [])),
+                                  "jump_refused": sum("Kurssprung" in r[2] for r in getattr(ev.result, "refusals", []))}
                 print(json.dumps(row), flush=True)
     finally:
         runner.run_backtest = new_run

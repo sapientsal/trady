@@ -115,14 +115,14 @@ def candles(prices):
 
 def test_backtest_sizes_by_risk_with_the_order_path_limits():
     risk = RiskConfig.from_config(T.load_config())
-    s = Sizing(risk, PositionCaps(D("0.2"), D("0.2")), lambda m: MarketInfo(m, qty_decimals=3))
+    s = Sizing(risk, PositionCaps(D("0.2"), D("0.2")), lambda m: MarketInfo(m, qty_decimals=3), max_price_jump=D("0.15"))
     data = Dataset("s", "1d", {M: candles([100] * 6)}, "dev")
     res = run_backtest(Scripted([M], {0: [Signal(M, 1.0)]}), data, CostModel.free(), protective_stop="0.10",
                        initial_capital=1000, sizing=s)
     expected = size_entry(strategy="scripted", area="swing", market=M, price=D("100"), stop=D("90"), cost_rate=D("0"),
                           capital=D("1000"), exposures=(), limits=rules.size_limits(risk, "swing", D("1000"),
                                                                                      s.caps), qty_decimals=3)
-    assert res.sizing == "risk" and res.engine_version == ENGINE_VERSION == 2
+    assert res.sizing == "risk" and res.engine_version == ENGINE_VERSION == 3
     assert res.fills[0].qty == expected.qty == D("0.5")          # 0,5 % von 1000 / 10 je Stueck = 0,5
     assert res.sizing_spec["market_info"][M]["qty_decimals"] == 3
 
@@ -152,7 +152,7 @@ def test_runs_store_the_engine_version_and_old_runs_are_not_rerun_with_new_code(
 
     new = store(ENGINE_VERSION)
     spec = json.loads(conn.execute("SELECT spec_json FROM backtest_runs WHERE id = ?", (new,)).fetchone()[0])
-    assert spec["engine_version"] == 2 and spec["sizing"]["mode"] == "risk"
+    assert spec["engine_version"] == 3 and spec["sizing"]["mode"] == "risk"
     assert rerun(conn, new).matches
     # ein Lauf der Version 1 bleibt gespeichert, wird aber nicht mit dem neuen Code wiederholt
     old = store(1)

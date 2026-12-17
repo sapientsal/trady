@@ -82,7 +82,8 @@ def build(conn, *, capital="1000", ranking=("scripted", "a", "b", "loser", "swin
                           qty_decimals=lambda m: venue.market_info(m).qty_decimals)
     engine = TradingEngine(conn, osm, pm, RiskState(conn, rcfg, account_id), costs=COSTS, quote="EUR",
                            account_id=account_id, limit_ttl_bars=limit_ttl_bars,
-                           notify=lambda k, t: alerts.append((k, t)), clock=clock, sleep=lambda s: None)
+                           notify=lambda k, t: alerts.append((k, t)), clock=clock, sleep=lambda s: None,
+                           max_price_jump=str(cfg.require("risk.max_price_jump")))
     engine.alerts, engine.clock = alerts, clock
     return engine
 
@@ -114,7 +115,8 @@ def count(conn, sql, *args):
 def sizing_of(engine):
     """Dieselben Grenzen, mit denen der Order-Weg rechnet, fuer den Backtest."""
     pm = engine.portfolio
-    return Sizing(pm.risk_cfg, PositionCaps(pm.cfg.max_per_coin, pm.cfg.max_per_strategy), engine.venue.market_info)
+    return Sizing(pm.risk_cfg, PositionCaps(pm.cfg.max_per_coin, pm.cfg.max_per_strategy), engine.venue.market_info,
+                  max_price_jump=engine.max_price_jump)
 
 
 def assert_same_trades(paper, backtest, *, late_ms=0):

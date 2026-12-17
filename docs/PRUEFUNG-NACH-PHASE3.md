@@ -87,7 +87,8 @@ Die Vollprüfung startet erst auf Anweisung des Nutzers (nach Samstag 19 Uhr, mi
 | `0bce431` | Korrektur P3-F09: Glattstellung gibt das Stornieren nach 20 Runden mit Alarm auf und verkauft die Bestände trotzdem; Schritt nur „ok“, wenn wirklich storniert | ja: `trading/killswitch.py` (Freigabe vom 17.12.2026) |
 | `2da9533` | Korrektur P3-F10: eine Order gilt erst als ausgeführt, wenn jede Ausführung abgerechnet und gebucht ist | ja: `trading/osm.py` (Freigabe vom 17.12.2026) |
 | `31d5aa4` | Korrektur P3-F04: der Stop wird ersetzt, wenn Menge oder Stop-Kurs der Position abweichen (Limit-Einstieg in Teilen) | ja: `trading/engine.py` (nicht geschützt) |
-| (dieser Commit) | Korrektur P3-F12: Vergleichstests mit 30 s Abstand für alle drei Strategien, mit Kurslücke, Stop in der Einstiegskerze und Limit-Einstieg; täglicher Abgleich vergleicht die Zahl der Trades. Neuer offener Punkt: Limit-Ausstieg | nein: Tests, `research/compare.py`, Doku |
+| `39d1940` | Korrektur P3-F12: Vergleichstests mit 30 s Abstand für alle drei Strategien, mit Kurslücke, Stop in der Einstiegskerze und Limit-Einstieg; täglicher Abgleich vergleicht die Zahl der Trades. Neuer offener Punkt: Limit-Ausstieg | nein: Tests, `research/compare.py`, Doku |
+| (dieser Commit) | Korrektur P3-F13: Kurssprung-Schutz, eine Funktion für Backtest und Order-Weg, Engine-Version 3 (Entscheidung des Nutzers vom 17.12.2026); DECISIONS 246 für alle Korrekturen | ja: `core/sizing.py` (Entscheidung zu P3-F13), `trading/engine.py`, `research/engine.py`, `trading/setup.py` |
 
 ## Stand der Prüfung (16.12.2026)
 

@@ -609,7 +609,8 @@ class Rehearsal:
         factories = strategy_factories(self.cfg, conn)
         costs = CostModel.from_config(self.cfg, self.cfg.require("paper.quote"))
         pm = self.engine.portfolio
-        sizing = Sizing(pm.risk_cfg, PositionCaps(pm.cfg.max_per_coin, pm.cfg.max_per_strategy), self.engine.venue.market_info)
+        sizing = Sizing(pm.risk_cfg, PositionCaps(pm.cfg.max_per_coin, pm.cfg.max_per_strategy), self.engine.venue.market_info,
+                        max_price_jump=self.engine.max_price_jump)
         cutoff = self.world.now
         for name, (timeframe, factory) in factories.items():
             strategy = factory()

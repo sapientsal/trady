@@ -844,3 +844,55 @@ def test_p3_f12_the_daily_comparison_also_compares_the_number_of_trades(new_data
     conn.commit()
     (dev,) = compare()
     assert dev.flagged and dev.paper_trades == 0
+
+
+# --- P3-F13: Kurssprung-Schutz, dieselbe Funktion in Backtest und Order-Weg -------------------------------------
+
+def _jump_candles(change):
+    close = D(100) * (1 + D(change))
+    return [Candle(T0, D(100), D(101), D(99), D(100), 10),
+            Candle(T0 + DAY, D(100), max(D(100), close), min(D(100), close), close, 10),   # die Signalkerze
+            Candle(T0 + 2 * DAY, D(100), D(101), D(99), D(100), 10),                       # Eroeffnung wieder bei 100
+            Candle(T0 + 3 * DAY, D(100), D(101), D(99), D(100), 10)]
+
+
+@pytest.mark.parametrize("change, allowed", [("-0.50", False), ("0.16", False), ("-0.16", False), ("0.15", True),
+                                             ("-0.15", True), ("0.02", True)])
+def test_p3_f13_no_entry_after_an_unusual_price_jump_in_order_path_and_backtest_alike(change, allowed):
+    """Bauplan 7: 'keine Trades bei ... ungewoehnlich grossen Kurssprüngen'. Vorher ersatzlos entfallen: nach einer
+    Kerze mit -50 % wurde gekauft, und springt der Kurs zurueck, lag das Risiko bei 0,94 % statt 0,5 %.
+    Grenze 15 % je Kerze ([risk] max_price_jump), in beide Richtungen. Backtest und Order-Weg entscheiden gleich."""
+    from trady.intelligence.dataset import Dataset
+    from trady.research.engine import run_backtest
+
+    cs = _jump_candles(change)
+    script = {1: [Signal(M, 1.0, "Kauf nach der Kerze")]}
+    conn, engine = T.setup(caps=(D("0.20"), D("0.20")))
+    engine.add_strategy(T.Scripted([M], script), timeframe="1d", capital=D(1000))
+    T.run(engine, {M: cs})
+    decision = conn.execute("SELECT approved, reason FROM portfolio_decisions WHERE action = 'entry'").fetchone()
+    backtest = run_backtest(T.Scripted([M], script), Dataset("s", "1d", {M: cs}, "dev"), T.COSTS, initial_capital=1000,
+                            protective_stop=D("0.1"), sizing=T.sizing_of(engine))
+    bought = [f for f in backtest.fills if f.side is Side.BUY]
+    assert bool(decision["approved"]) is allowed and bool(engine._positions()) is allowed
+    assert bool(bought) is allowed                                    # der Backtest entscheidet genauso
+    if not allowed:
+        assert "Kurssprung" in decision["reason"] and "15%" in decision["reason"]
+        assert [r[2] for r in backtest.refusals] == [decision["reason"]]      # derselbe Grund aus derselben Funktion
+    else:
+        assert backtest.refusals == []
+
+
+def test_p3_f13_the_guard_is_one_shared_function_and_the_limit_is_required():
+    from trady.core.sizing import price_jump_refusal
+    from trady.research.engine import ENGINE_VERSION, Sizing
+
+    assert price_jump_refusal(D("0.2"), D("0.15")) and price_jump_refusal(D("-0.2"), D("0.15"))
+    assert price_jump_refusal(D("0.15"), D("0.15")) is None and price_jump_refusal(D(0), D("0.15")) is None
+    with pytest.raises(ValueError):
+        price_jump_refusal(D("0.2"), D(0))                            # eine Grenze von 0 liesse nie einen Einstieg zu
+    with pytest.raises(TypeError):
+        Sizing(None, None)                                            # ohne Grenze fuer den Kurssprung gibt es keine Groesse
+    with pytest.raises(TypeError):
+        T.TradingEngine(None, None, None, None, costs=T.COSTS, quote="EUR")     # der Order-Weg ebenso
+    assert ENGINE_VERSION == 3                                        # die Rechnung des Backtests hat sich geaendert

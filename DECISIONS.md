@@ -703,3 +703,31 @@ alte Weg (PaperExecutor, alter RiskManager, Tabelle `orders`) wird vom Handelspr
 - **Vereinfachung auf der sicheren Seite:** Token aus dem Cache rechnet das Protokoll zum vollen Eingabepreis.
   Die protokollierten Kosten liegen damit nie unter den echten.
 - Ersetzt die Modellangabe in Eintrag 91 und schließt die offene Frage aus Eintrag 243.
+
+## 246. Korrekturen aus der Prüfung Phase 3 (17.12.2026)
+
+Freigabe des Nutzers vom 17.12.2026: Order State Manager und Notabschaltung nur für die Funde aus
+`REVIEW-PHASE3.md`. Je Fund ein Test, der vorher rot war, und ein eigener Commit. Tests in
+`tests/test_review_phase3.py`.
+
+- **P3-F02:** `resolve_unknown` läuft in jedem Durchlauf und im regelmäßigen Abgleich. Danach wird sofort gebucht
+  und der Stop gesetzt.
+- **P3-F03:** Jede abgelehnte Order wird gemeldet und protokolliert. Bei einem abgelehnten Stop: Alarm, Pause,
+  und die Position wird zum Markt verkauft (als `flatten`, damit der Verkauf auch in der Pause rausgeht).
+  Nicht umgesetzt: die Prüfung des Mindestwerts schon bei der Größe (`core/sizing.py` war dafür nicht freigegeben).
+- **P3-F04:** Der Stop wird ersetzt, wenn Menge oder Stop-Kurs der Position abweichen. Erst stornieren, dann neu
+  setzen, nie zwei aktive Stops.
+- **P3-F05:** Ein wartender Einstieg verfällt nach der Frist für veraltete Daten (`max_data_age_candles`,
+  gemessen ab dem Kerzenschluss der Entscheidung). Jedes Stopp-Kennzeichen verwirft wartende Einstiege.
+- **P3-F06:** Ein Verkauf für eine Position, die ihr Stop inzwischen geschlossen hat, entfällt ohne Pause. Ohne
+  ausgeführten Stop bleibt ein Verkauf ohne Bestand ein Programmfehler mit Pause.
+- **P3-F07:** Die Fehlerbremse zählt nur Orders, die die Börse erreicht haben.
+- **P3-F08:** Ein Stopp-Kennzeichen wird nur angehoben. Senken kann nur die Freigabe durch einen Menschen.
+- **P3-F09:** Die Glattstellung gibt das Stornieren nach 20 Runden mit Alarm auf und verkauft die Bestände
+  trotzdem. Ergebnis dann „unvollständig“.
+- **P3-F10:** Eine Order gilt erst als ausgeführt, wenn jede Ausführung abgerechnet und gebucht ist.
+- **P3-F12:** Vergleichstests mit 30 s Abstand für alle drei Strategien, mit Kurslücke, Stop in der
+  Einstiegskerze und Limit-Einstieg. Der tägliche Abgleich vergleicht auch die Zahl der Trades.
+- **P3-F13:** Kurssprung-Schutz wieder eingesetzt, eine Funktion für Backtest und Order-Weg, Engine-Version 3
+  (`docs/BAUPLAN-AENDERUNGEN.md`, 17.12.2026). Die Grenze ist im Order-Weg und im Backtest ein Pflichtwert.
+- **Neu gefunden, nicht behoben:** Limit-Ausstieg, siehe `docs/OFFENE-PUNKTE.md`.

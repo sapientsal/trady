@@ -192,7 +192,7 @@ PROTECTED = {
     "src/trady/trading/portfolio.py": "377bbdb2c58165b07070fef1c0528cea872037f20826bfb939def192d851293e",      # mit a)
     "src/trady/trading/osm.py": "c3e03226d6c3a8b1cb3c02078986b1131f2790d7bd0423fe472c107d112c9306",            # mit b), P3-F03, P3-F05, P3-F06, P3-F07, P3-F08, P3-F10
     "src/trady/trading/killswitch.py": "f9b6e83b34fe85f93e0fd01bad8229ea735e6e3874148b347dedd7563f32f7b4",     # P3-F09
-    "src/trady/core/sizing.py": "3251305ce11b8a2b945957eedc445d9e982420723fdd06a0151559ad532ec3e0",            # neu mit a): die gemeinsame Groessenfunktion
+    "src/trady/core/sizing.py": "e1c825b2a3e89af24db18fc4320515367e052c7cbcb13a2b88772c4abfb6d9a7",            # neu mit a): die gemeinsame Groessenfunktion; P3-F13: Kurssprung-Schutz
 }
 
 UNCHANGED_SINCE_8CCB307 = ("src/trady/trading/risk/config.py",)

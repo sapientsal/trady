@@ -31,7 +31,7 @@ from trady.core.costs import CostModel
 from trady.core.db import DEFAULT_ACCOUNT_ID, Connection, Row, audit, kv_get, kv_set, now_ms
 from trady.core.models import Candle, OrderType, Side, Signal, timeframe_ms
 from trady.core.money import ONE, ZERO, dec
-from trady.core.sizing import entry_cost_rate, floor_qty, sell_cost_rate
+from trady.core.sizing import entry_cost_rate, floor_qty, price_jump_refusal, sell_cost_rate
 from trady.core.regimes import UNKNOWN, RegimeClassifier
 from trady.core.strategies.base import Strategy, TargetTracker
 from trady.trading.exchange.venue import ExecutionError, VenueStatus
@@ -77,6 +77,7 @@ class TradingEngine:
         notify: Callable[[str, str], None] | None = None,
         limit_ttl_bars: int = 1,
         max_data_age_candles: Decimal | str = "2",
+        max_price_jump: Decimal | str,        # Kurssprung-Schutz, Pflicht: [risk] max_price_jump
         clock: Callable[[], float] = time.time,
         sleep: Callable[[float], None] = time.sleep,
         read_only: bool = False,
@@ -89,6 +90,9 @@ class TradingEngine:
         self._notify = notify or (lambda kind, text: None)
         self.limit_ttl_bars = limit_ttl_bars
         self.max_data_age_candles = dec(max_data_age_candles)
+        self.max_price_jump = dec(max_price_jump)
+        if self.max_price_jump <= 0:
+            raise ValueError("max_price_jump muss groesser als 0 sein")
         self._clock = clock
         self.read_only = read_only      # nur ansehen (Status, Research): legt nichts an, handelt nicht
         self.slots: dict[str, Slot] = {}
@@ -642,8 +646,15 @@ class TradingEngine:
             wanted = slot.strategy.handle_bar(ts, own)        # immer, auch angehalten (offener Punkt 7)
             for sig in slot.tracker.changed(wanted):
                 want = self._want(slot, sig, ts)
-                if want is not None:
-                    wants.append(want)
+                if want is None:
+                    continue
+                # Kurssprung-Schutz (Bauplan 7): dieselbe Funktion wie im Backtest, nur fuer Einstiege
+                jump = price_jump_refusal(self.last_return.get((timeframe, sig.market)), self.max_price_jump) \
+                    if want.action == "enter" else None
+                if jump is not None:
+                    self.portfolio.refuse(want, jump, close_time)
+                    continue
+                wants.append(want)
             wants.extend(self._retry_exits(slot, wants))
         refused = []
         flag = self.osm.flags.level()

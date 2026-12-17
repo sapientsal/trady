@@ -31,7 +31,7 @@ from trady.core.costs import ConstantFx, CostModel, limit_is_filled, market_fill
 from trady.intelligence.dataset import Dataset
 from trady.core.models import Candle, Fill, OrderType, Side, Signal, timeframe_ms
 from trady.core.money import DUST, ONE, ZERO, dec
-from trady.core.sizing import Exposure, entry_cost_rate, sell_cost_rate, size_entry
+from trady.core.sizing import Exposure, entry_cost_rate, price_jump_refusal, sell_cost_rate, size_entry
 from trady.core.strategies.base import Strategy, TargetTracker
 from trady.trading.exchange.base import MarketInfo
 from trady.trading.risk.config import RiskConfig
@@ -39,7 +39,7 @@ from trady.trading.risk.rules import PositionCaps, capital_of, size_limits
 
 #: Stand des Rechenkerns. Wer die Rechnung aendert (Groesse, Ausfuehrung, Kosten), zaehlt hoch. Gespeicherte Laeufe
 #: tragen ihre Version; ein Lauf einer anderen Version wird nicht mit diesem Code wiederholt.
-ENGINE_VERSION = 2
+ENGINE_VERSION = 3        # 3: Kurssprung-Schutz (P3-F13, 17.12.2026)
 
 
 @dataclass(frozen=True)
@@ -50,10 +50,17 @@ class Sizing:
     risk: RiskConfig
     caps: PositionCaps
     market_info: Callable[[str], MarketInfo] = MarketInfo     # wie die Paper-Boerse ohne eigene Angaben
+    # Kurssprung-Schutz: kein Einstieg, wenn die Signalkerze sich staerker bewegt hat. Pflicht, kein Standardwert.
+    max_price_jump: Decimal = field(kw_only=True)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "max_price_jump", dec(self.max_price_jump))
+        if self.max_price_jump <= 0:
+            raise ValueError("max_price_jump muss groesser als 0 sein")
 
     def spec(self, markets: list[str]) -> dict[str, Any]:
         info = {m: self.market_info(m) for m in markets}
-        return {"mode": "risk",
+        return {"mode": "risk", "max_price_jump": format(self.max_price_jump, "f"),
                 "risk": {f: format(getattr(self.risk, f), "f") if not isinstance(getattr(self.risk, f), tuple)
                          else list(getattr(self.risk, f)) for f in self.risk.__dataclass_fields__},
                 "caps": {"max_per_coin": format(self.caps.max_per_coin, "f"),
@@ -67,7 +74,8 @@ class Sizing:
     def from_config(cls, cfg: Any) -> "Sizing":
         from trady.trading.portfolio import PortfolioConfig
         p = PortfolioConfig.from_config(cfg)
-        return cls(RiskConfig.from_config(cfg), PositionCaps(p.max_per_coin, p.max_per_strategy))
+        return cls(RiskConfig.from_config(cfg), PositionCaps(p.max_per_coin, p.max_per_strategy),
+                   max_price_jump=dec(str(cfg.require("risk.max_price_jump"))))
 
 
 @lru_cache(maxsize=1)
@@ -239,6 +247,7 @@ def run_backtest(
     cash: Decimal | None = None        # Quote-Waehrung, wird beim ersten gemessenen Balken gesetzt
     qty: dict[str, Decimal] = {m: ZERO for m in strategy.markets}
     last_close: dict[str, Decimal] = {}
+    last_return: dict[str, Decimal] = {}      # je Markt: Bewegung der letzten Kerze gegenueber dem Schluss davor
     lots: dict[str, _Lot] = {}
     pending: list[_Order] = []
     tracker = TargetTracker()
@@ -357,6 +366,8 @@ def run_backtest(
                                    qty=qty[market], limit_price=price), bar, ts)
 
         for market, bar in bars.items():
+            # Bewegung der Kerze gegenueber dem Schluss davor, wie im Order-Weg (engine._observe)
+            last_return[market] = bar.close / last_close[market] - 1 if last_close.get(market) else ZERO
             last_close[market] = bar.close
 
         # 2) Bewertung zum Schlusskurs, in Euro
@@ -404,6 +415,11 @@ def run_backtest(
                 continue
             if sizing is not None:
                 assert protective_stop is not None
+                jump = price_jump_refusal(last_return.get(sig.market), sizing.max_price_jump)
+                if jump is not None:              # dieselbe Funktion wie im Order-Weg
+                    res.rejected += 1
+                    res.refusals.append((ts, sig.market, jump))
+                    continue
                 price = sig.limit_price if use_limit and sig.limit_price else close
                 stop = price * (ONE - protective_stop)
                 rate = fx.rate_at(close_time)
