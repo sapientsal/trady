@@ -501,7 +501,7 @@ class TradingEngine:
                                      " AND market = ? AND purpose = 'stop' AND created_ts >= ? ORDER BY id DESC LIMIT 1",
                                      (self.account_id, self.mode, pos["strategy"], pos["market"], pos["entry_ts"])).fetchone()
             if last is not None and last["state"] == "rejected":
-                self._stop_rejected(pos, last)        # kein neuer Versuch: die Boerse nimmt diesen Stop nicht an
+                self._stop_rejected(pos, last, ts)    # kein neuer Versuch: die Boerse nimmt diesen Stop nicht an
                 continue
             n = self.conn.execute("SELECT COUNT(*) FROM osm_orders WHERE account_id = ? AND mode = ? AND strategy = ?"
                                   " AND market = ? AND purpose = 'stop'",
@@ -510,26 +510,42 @@ class TradingEngine:
                                       f"{pos['entry_ts']}-{n}", qty=self._floor_qty(pos["market"], pos["qty"]),
                                       trigger_price=dec(pos["stop_price"]), expected_price=dec(pos["stop_price"])))
 
-    def _stop_rejected(self, pos: Row, stop: Row) -> None:
+    def _stop_rejected(self, pos: Row, stop: Row, ts: int) -> None:
         """Die Boerse hat den Stop einer Position abgelehnt (P3-F03). Eine Position ohne Stop gibt es nicht
         (Betriebssicherung 1): Alarm, keine neuen Einstiege (Pause), und die Position wird sofort zum Markt verkauft.
-        Der Verkauf laeuft als ``flatten`` und geht auch in der Pause raus. Je Position einmal."""
+        Der Verkauf laeuft als ``flatten`` und geht auch in der Pause raus. Gemeldet wird je Position einmal. Scheitert
+        auch der Schutzverkauf, wird er je Kerze einmal wiederholt und das eigens gemeldet."""
+        slot = self.slots.get(pos["strategy"])
+        step = timeframe_ms(slot.timeframe) if slot is not None else 3_600_000
+        sales = self.conn.execute(
+            "SELECT state FROM osm_orders WHERE account_id = ? AND mode = ? AND strategy = ? AND market = ?"
+            " AND purpose = 'flatten' AND created_ts >= ? ORDER BY id", (self.account_id, self.mode, pos["strategy"],
+                                                                         pos["market"], pos["entry_ts"])).fetchall()
+        if any(r["state"] not in ("rejected", "cancelled") for r in sales):
+            return                                # ein Schutzverkauf wartet oder laeuft: nichts weiter
         key = self._key("stop_rejected", pos["strategy"], pos["market"], pos["entry_ts"])
-        if self._get(key) is not None:
-            return
         reason = (stop["error"] or "ohne Angabe")[:300]
-        self._put(key, reason)
-        self.conn.commit()
-        audit(self.conn, "stop_rejected", {"strategy": pos["strategy"], "market": pos["market"], "order": int(stop["id"]),
-                                           "error": reason}, account_id=self.account_id)
         text = f"Stop fuer {pos['strategy']} {pos['market']} von der Boerse abgelehnt: {reason}"
-        if self.osm.flags.level() == "none":
-            self.osm.flags.set("pause", actor="engine", reason=text[:500])
+        if self._get(key) is None:
+            self._put(key, reason)
+            self.conn.commit()
+            audit(self.conn, "stop_rejected", {"strategy": pos["strategy"], "market": pos["market"],
+                                               "order": int(stop["id"]), "error": reason}, account_id=self.account_id)
+            if self.osm.flags.level() == "none":
+                self.osm.flags.set("pause", actor="engine", reason=text[:500])
+            self._alert("stopp", text + ". Keine Position ohne Stop: sie wird jetzt zum Markt verkauft, neue Einstiege "
+                                 "sind pausiert. Freigabe mit trady resume.")
+        elif sales and self._get(key + ":sale") is None:
+            self._put(key + ":sale", "gescheitert")
+            self.conn.commit()
+            audit(self.conn, "protective_sale_failed", {"strategy": pos["strategy"], "market": pos["market"]},
+                  account_id=self.account_id)
+            self._alert("stopp", f"Schutzverkauf gescheitert: {pos['strategy']} {pos['market']} ist ohne Stop an der "
+                                 "Boerse. Er wird zu jeder Kerze wiederholt. Bitte pruefen und notfalls von Hand "
+                                 "verkaufen (docs/NOTFALL.md).")
         qty = self._floor_qty(pos["market"], pos["qty"])
         self.osm.submit(OrderSpec(pos["strategy"], pos["market"], Side.SELL, "market", "flatten",
-                                  f"nostop-{pos['entry_ts']}", qty=qty))
-        self._alert("stopp", text + ". Keine Position ohne Stop: sie wird jetzt zum Markt verkauft, neue Einstiege sind "
-                             "pausiert. Freigabe mit trady resume.")
+                                  f"nostop-{pos['entry_ts']}-{(ts // step) * step}", qty=qty))
 
     def _expire_entries(self) -> None:
         """Ein genehmigter Einstieg, der nicht gesendet werden konnte (Boerse nicht erreichbar, Anfragesperre), verfaellt

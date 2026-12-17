@@ -896,3 +896,26 @@ def test_p3_f13_the_guard_is_one_shared_function_and_the_limit_is_required():
     with pytest.raises(TypeError):
         T.TradingEngine(None, None, None, None, costs=T.COSTS, quote="EUR")     # der Order-Weg ebenso
     assert ENGINE_VERSION == 3                                        # die Rechnung des Backtests hat sich geaendert
+
+
+def test_p3_f03_a_failed_protective_sale_is_retried_every_candle_and_reported():
+    """Luecke der ersten Korrektur: wird nach dem abgelehnten Stop auch der Schutzverkauf abgelehnt, blieb die Position
+    ohne Stop und ohne weiteren Versuch. Jetzt: je Kerze ein neuer Versuch, und eine eigene Meldung."""
+    from trady.trading.exchange.base import MarketInfo
+
+    cs = make_candles([100] * 7)
+    conn, engine = daily({0: [Signal(M, 1.0)]}, info={M: MarketInfo(M, min_notional="45")})
+    day(engine, cs[0])
+    day(engine, cs[1], close=False)                                   # Kauf
+    assert ("stop", "rejected") in orders(conn)                       # Stop unter dem Mindestwert: abgelehnt
+    engine.venue.fail_next("place", "reject", times=2)                # und die ersten zwei Schutzverkaeufe ebenso
+    day(engine, cs[1], open_=False)                                   # 1. Schutzverkauf abgelehnt
+    day(engine, cs[2])                                                # 2. zum naechsten Kerzenschluss auch
+    assert len(engine._positions()) == 1
+    told = [t for k, t in engine.alerts if "Schutzverkauf" in t and "gescheitert" in t]
+    assert len(told) == 1 and "ohne Stop" in told[0]                  # einmal gemeldet, nicht je Versuch
+    day(engine, cs[3])                                                # naechste Kerze: neuer Versuch gelingt
+    assert engine._positions() == [] and engine.venue.balances().get("BTC", D(0)) == 0
+    sales = [s for p, s in orders(conn) if p == "flatten"]
+    assert sales.count("rejected") == 2 and sales[-1] == "filled" and len(sales) == 3
+    assert engine.osm.flags.level() == "pause"
