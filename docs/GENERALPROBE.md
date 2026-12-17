@@ -10,7 +10,14 @@ Stand 16.12.2026 (erster Bericht 11.12.2026; nach der unabhängigen Prüfung nac
 - Der Vergleich mit dem Backtest ist strenger geworden (T2-F03, `REVIEW-TEIL2.md`, Commit `e093272`).
 - **Lauf D** wiederholt das ganze Jahr mit 30 s Abstand, also den Lauf, der vorher abbrach: durchgelaufen, kein
   Befund.
-- Befund 3 und 4 sind unverändert offen (Entscheidung des Nutzers).
+- Befund 3 und 4 sind seit dem 17.12.2026 nach Entscheidung des Nutzers umgesetzt (`docs/BAUPLAN-AENDERUNGEN.md`,
+  Tests in `tests/test_pauses.py`):
+  - Befund 3: Jede Pause meldet sich mit Grund und Stand. Die Drawdown-Pause endet nur durch `trady resume`, mit
+    täglicher Erinnerung. Tages- und Wochengrenze enden von selbst, mit Meldung. Ausstiege und Stops laufen in
+    jeder Pause weiter.
+  - Befund 4: einmal täglich eine Info mit dem Betrag zum Abheben, kein Alarm, keine Pause.
+- Die Läufe A bis D liefen vor diesen Änderungen und vor den Korrekturen P3-F02 bis F13. Ein Lauf mit dem
+  heutigen Stand steht aus.
 
 ## Was die Probe macht
 
@@ -108,8 +115,8 @@ Der Ablauf war in allen drei Läufen gleich, bis zum jeweiligen Abbruch.
 
 ## Befunde
 
-Befund 1 und 2 sind seit dem 16.12.2026 behoben, siehe oben. Befund 3 und 4 betreffen die Risikogrenzen und
-warten auf deine Entscheidung. Die Beschreibungen unten zeigen den Stand vor der Korrektur.
+Befund 1 und 2 sind seit dem 16.12.2026 behoben, Befund 3 und 4 seit dem 17.12.2026 nach deiner Entscheidung
+umgesetzt, siehe oben. Die Beschreibungen unten zeigen den Stand vor der Korrektur.
 
 Der Prüfer hat Befund 1 in einem Punkt genauer gefasst: Der laufende Prozess gerät zuerst in eine
 Fehlerschleife mit einer Meldung alle 15 Sekunden, in der `/stop` noch ankommt. Die Neustart-Schleife entsteht

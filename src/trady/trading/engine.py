@@ -784,10 +784,29 @@ class TradingEngine:
                                                               "ausgeloest" if g.triggered else "ok",
                                                               json.dumps(g.detail, sort_keys=True)))
                 self.conn.commit()
-                if g.triggered:
+                # Guthaben ueber dem Boersenlimit ist kein Alarm (Entscheidung vom 17.12.2026, Befund 4): dafuer gibt
+                # es unten einmal taeglich eine Info mit dem Betrag zum Abheben
+                if g.triggered and g.guard != "exchange_limit":
                     self._alert("stopp", f"Waechter {g.guard} ausgeloest: {g.detail}")
+        self._announce_surplus(book, ts)
         self._announce_pauses(book, ts)
         return book
+
+    def _announce_surplus(self, book: Book, ts: int) -> None:
+        """Liegt auf der Boerse mehr als das Boersenlimit (Bauplan B: Ueberschuss anzeigen), kommt einmal je UTC-Tag
+        eine Info mit dem Betrag zum Abheben. Keine Pause, kein Alarm; gehandelt wird weiter mit hoechstens dem
+        Limit, das Limit selbst bleibt."""
+        limit = self.risk.cfg.trading_capital_eur
+        if book.on_exchange_eur is None or book.on_exchange_eur <= limit:
+            return
+        key, today = self._key("surplus_note"), str(ts // DAY_MS)
+        if self._get(key) == today:
+            return
+        self._put(key, today)
+        self.conn.commit()
+        over = book.on_exchange_eur - limit
+        self._alert("info", f"Boersenlimit: Auf der Boerse liegen {book.on_exchange_eur:.2f} EUR, das Limit ist "
+                            f"{limit:.2f} EUR. Du kannst {over:.2f} EUR abheben. Der Handel laeuft unveraendert weiter.")
 
     PAUSE_NOTES = {
         "drawdown_pause": ("Risk Manager: Pause. {reason}. Keine neuen Einstiege; Ausstiege und Stops laufen weiter. "

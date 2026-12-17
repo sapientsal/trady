@@ -189,3 +189,31 @@ def test_trady_resume_ends_the_drawdown_pause(conn, capsys, monkeypatch):
     assert cli.main(["resume", "--actor", "risk"]) == 2 and rs.paused          # nur ein Mensch
     assert cli.main(["resume", "--actor", "admin", "--reason", "geprueft"]) == 0
     assert not rs.paused and "Drawdown-Pause aufgehoben" in capsys.readouterr().out
+
+
+# --- Befund 4: Guthaben ueber dem Boersenlimit ist eine taegliche Info, kein Alarm ---------------------------
+
+def test_balance_above_the_exchange_limit_is_a_daily_info_with_the_amount_to_withdraw(conn):
+    """Vorher: bei jedem Cent ueber 1000 EUR eine Meldung der Kategorie 'stopp' (47 im Jahr der Generalprobe).
+    Entscheidung vom 17.12.2026: einmal taeglich eine Info mit dem Betrag zum Abheben, keine Pause, kein Alarm,
+    das Limit bleibt."""
+    engine, level = engine_at(conn)
+    level["equity"] = D("1012.34")
+    for hour in range(5):                                             # fuenf Kerzen am selben Tag
+        engine._book_state(MONDAY + hour * 3600_000)
+    infos = [(k, t) for k, t in engine.alerts if "Boersenlimit" in t]
+    assert len(infos) == 1 and infos[0][0] == "info"
+    assert "12.34" in infos[0][1] and "abheben" in infos[0][1].lower() and "1000" in infos[0][1]
+    assert not [t for k, t in engine.alerts if k == "stopp"]         # kein Alarm
+    assert engine.osm.flags.level() == "none"                        # keine Pause
+    assert mode(engine.risk.update(level["equity"], MONDAY + 5 * 3600_000), engine.risk.cfg).entries
+
+    level["equity"] = D("999.90")                                     # darunter: nichts
+    engine._book_state(MONDAY + 6 * 3600_000)
+    level["equity"] = D("1000.50")                                    # am selben Tag wieder darueber: keine zweite Info
+    engine._book_state(MONDAY + 7 * 3600_000)
+    assert len([t for k, t in engine.alerts if "Boersenlimit" in t]) == 1
+    engine._book_state(MONDAY + DAY)                                  # naechster Tag, noch darueber: wieder eine
+    infos = [t for k, t in engine.alerts if "Boersenlimit" in t]
+    assert len(infos) == 2 and "0.50" in infos[1]
+    assert engine.risk.cfg.trading_capital_eur == D(1000)             # das Limit bleibt, wie es ist
