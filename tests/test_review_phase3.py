@@ -487,3 +487,43 @@ def test_p3_f05_any_stop_flag_discards_waiting_entries(halt):
     for c in cs[2:6]:
         day(engine, c, open_=c is not cs[2])
     assert T.count(conn, "SELECT COUNT(*) FROM trades") == 0 and engine._positions() == []
+
+
+# --- P3-F06: der Stop loest aus, bevor der entschiedene Verkauf gesendet ist -----------------------------------
+
+def test_p3_f06_an_exit_for_a_position_the_stop_already_closed_is_dropped_without_pausing():
+    """Vorher: Die Position war durch den Stop schon verkauft, die Verkaufsorder blieb fuer immer liegen, der Handel
+    wurde fuer alle Strategien pausiert und ein Programmfehler gemeldet, obwohl nichts falsch lief."""
+    cs = make_candles([100, 100, 100, 95, 80, 80, 80])
+    conn, engine = daily({0: [Signal(M, 1.0)], 3: [Signal(M, 0.0)]})
+    for c in cs[:4]:
+        day(engine, c)                                    # Kerzenschluss 3: Ausstieg entschieden, wartet auf die Eroeffnung
+    assert ("exit", "created") in orders(conn)
+    # die Boerse loest den Stop aus, bevor der Verkauf gesendet ist
+    engine.venue.apply_bar(M, Candle(cs[4].ts, D(85), D(85), D(84), D(84), 1))
+    day(engine, cs[4])
+    day(engine, cs[5])
+    assert engine._positions() == [] and engine.venue.balances().get("BTC", D(0)) == 0
+    assert orders(conn) == [("entry", "filled"), ("stop", "filled"), ("exit", "cancelled")]
+    assert engine.osm.flags.level() == "none"                           # keine Pause: nichts lief falsch
+    assert not [t for k, t in engine.alerts if "nicht gesendet" in t or "Programmfehler" in t]
+    assert not engine.has_pending_market_orders("1d")                   # keine tote Order
+    assert T.count(conn, "SELECT COUNT(*) FROM audit_log WHERE event = 'osm_exit_obsolete'") == 1
+    assert engine.reconcile() == []
+
+
+def test_p3_f06_a_real_oversell_still_pauses(conn):
+    """Die Bremse aus b) bleibt: ein Verkauf ueber dem Bestand einer offenen Position ist ein Programmfehler."""
+    from trady.trading.exchange.simulated import SimulatedExchange
+    from trady.trading.osm import OrderSpec, OrderStateManager
+
+    venue = SimulatedExchange(balances={"EUR": 10_000}, slippage="0")
+    venue.set_price(M, 100)
+    alerts = []
+    o = OrderStateManager(conn, venue, mode="dev", operator_id=7, max_orders_per_minute=10, alert=alerts.append)
+    o.submit(OrderSpec("s", M, Side.BUY, "market", "entry", "k1", qty=D("1")))
+    o.process()
+    oid = o.submit(OrderSpec("s", M, Side.SELL, "market", "exit", "x1", qty=D("2")))
+    o.process()
+    assert conn.execute("SELECT state FROM osm_orders WHERE id = ?", (oid,)).fetchone()[0] == "created"
+    assert o.flags.level() == "pause" and any("uebersteigen den Bestand" in a for a in alerts)

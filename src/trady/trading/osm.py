@@ -276,6 +276,18 @@ class OrderStateManager:
             (self.account_id, self.mode, row["market"], ["sent", "unknown", *OPEN], row["id"], *args)).fetchone()[0])
         if open_rest + qty <= held:
             return True
+        stopped = row["purpose"] == "exit" and held <= 0 and open_rest == 0 and self.conn.execute(
+            "SELECT 1 FROM osm_orders WHERE account_id = ? AND mode = ? AND strategy = ? AND market = ? AND purpose = 'stop'"
+            " AND state = 'filled' AND updated_ts >= ? LIMIT 1",
+            (self.account_id, self.mode, row["strategy"], row["market"], row["created_ts"])).fetchone() is not None
+        if stopped:
+            # Die Position ist schon zu: ihr Stop hat ausgeloest, nachdem dieser Verkauf entschieden und bevor er
+            # gesendet war (an einer echten Boerse jederzeit moeglich). Nichts lief falsch: die Order entfaellt, ohne
+            # Pause (P3-F06). Ohne ausgefuehrten Stop bleibt ein Verkauf ohne Bestand ein Programmfehler.
+            self._move(row, "cancelled", "Position bereits geschlossen (Stop ausgefuehrt): Verkauf entfaellt")
+            audit(self.conn, "osm_exit_obsolete", {"order": int(row["id"]), "strategy": row["strategy"],
+                                                   "market": row["market"]}, actor="osm", account_id=self.account_id)
+            return False
         if row["id"] not in self._held_back:
             self._held_back.add(row["id"])
             text = (f"Verkauf {row['client_order_id']} ({row['strategy']} {row['market']}) nicht gesendet: offene "
