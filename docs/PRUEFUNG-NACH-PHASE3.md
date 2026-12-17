@@ -86,7 +86,8 @@ Die Vollprüfung startet erst auf Anweisung des Nutzers (nach Samstag 19 Uhr, mi
 | `f040aa0` | Korrektur P3-F08: Stopp-Kennzeichen wird nur angehoben; eine laufende Glattstellung wird nicht auf Pause gesenkt | ja: `trading/osm.py` (Freigabe vom 17.12.2026) |
 | `0bce431` | Korrektur P3-F09: Glattstellung gibt das Stornieren nach 20 Runden mit Alarm auf und verkauft die Bestände trotzdem; Schritt nur „ok“, wenn wirklich storniert | ja: `trading/killswitch.py` (Freigabe vom 17.12.2026) |
 | `2da9533` | Korrektur P3-F10: eine Order gilt erst als ausgeführt, wenn jede Ausführung abgerechnet und gebucht ist | ja: `trading/osm.py` (Freigabe vom 17.12.2026) |
-| (dieser Commit) | Korrektur P3-F04: der Stop wird ersetzt, wenn Menge oder Stop-Kurs der Position abweichen (Limit-Einstieg in Teilen) | ja: `trading/engine.py` (nicht geschützt) |
+| `31d5aa4` | Korrektur P3-F04: der Stop wird ersetzt, wenn Menge oder Stop-Kurs der Position abweichen (Limit-Einstieg in Teilen) | ja: `trading/engine.py` (nicht geschützt) |
+| (dieser Commit) | Korrektur P3-F12: Vergleichstests mit 30 s Abstand für alle drei Strategien, mit Kurslücke, Stop in der Einstiegskerze und Limit-Einstieg; täglicher Abgleich vergleicht die Zahl der Trades. Neuer offener Punkt: Limit-Ausstieg | nein: Tests, `research/compare.py`, Doku |
 
 ## Stand der Prüfung (16.12.2026)
 

@@ -126,3 +126,20 @@ Alles im Schattenmodus. Jetzt angelegt ist nur das Datenmodell (Migration 0005).
 - Telegram-Kanäle mitlesen braucht ein Nutzerkonto. Der Nutzer richtet ein eigenes Konto mit
   separater Nummer ein. In Phase 4 melden, was gebraucht wird. Zugangsdaten nur über
   Umgebungsvariablen.
+
+## Limit-Ausstieg: Order-Weg und Backtest rechnen verschieden (gefunden am 17.12.2026)
+
+Gefunden beim Schließen der Testlücken zu P3-F12 (`REVIEW-PHASE3.md`), nicht Teil der Freigabe vom 17.12.2026.
+
+- **Order-Weg:** Ein Ausstieg geht immer als Market-Order zur Eröffnung der nächsten Kerze raus
+  (`trading/engine.py`, `_want`: der Ausstieg trägt kein Limit).
+- **Backtest:** Ein Ausstieg mit Limit wartet auf das Limit. Kommt es nicht, wird er zur nächsten Kerze als
+  Market-Order nachgeholt (DECISIONS.md 22, `research/engine.py`).
+- **Wen es trifft:** nur Strategien mit `order_type = "limit"`. Die drei Paper-Strategien (sma_trend, breakout,
+  rsi_reversion) handeln mit Market-Orders; für sie sind Paper und Backtest gleich.
+- **Beleg:** Im ersten Entwurf des Tests
+  `test_p3_f12_gap_stop_stop_in_entry_candle_and_limit_orders_match_the_backtest` wich der Limit-Ausstieg ab:
+  Paper 73,76 gegen Backtest 75,89. Der Test deckt deshalb Limit-Einstiege ab und nennt die Lücke.
+- **Entscheidung nötig**, bevor eine Strategie mit Limit-Orders in den Paper-Betrieb geht (Bauplan J sieht für
+  Swing Limit-Orders vor): Order-Weg an den Backtest angleichen (Limit-Ausstieg mit Rückfall auf Market) oder
+  den Backtest an den Order-Weg (Ausstieg immer Market).

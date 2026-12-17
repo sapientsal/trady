@@ -702,3 +702,145 @@ def test_p3_f04_the_stop_grows_when_a_limit_entry_fills_in_parts():
     assert len(stops) == 1 and stops[0].amount == pos["qty"]            # genau ein Stop, ueber die ganze Position
     assert stops[0].trigger_price == pos["stop_price"]
     assert engine.reconcile() == [] and engine.osm.flags.level() == "none"
+
+
+# --- P3-F12: der Vergleich Paper gegen Backtest ohne die blinden Stellen ----------------------------------------
+
+def _by_ts(candles):
+    out = {}
+    for m, cs in candles.items():
+        for c in cs:
+            out.setdefault(c.ts, {})[m] = c
+    return [out[ts] for ts in sorted(out)]
+
+
+def _drive_tf(engine, timeframe, step_ms, bars, offset_ms):
+    engine.set_reserve("EUR", engine.venue.balances()["EUR"] - engine.initial_capital() + engine.reserve("EUR"))
+    for by_market in bars:
+        ts = next(iter(by_market.values())).ts
+        engine.clock.t = (ts + offset_ms) / 1000
+        engine.on_open(timeframe, ts, {m: c.open for m, c in by_market.items()})
+        engine.clock.t = (ts + step_ms + offset_ms) / 1000
+        engine.on_close(timeframe, ts, by_market, now=ts + step_ms + offset_ms)
+
+
+@pytest.mark.parametrize("name", ["sma_trend", "breakout", "rsi_reversion"])
+def test_p3_f12_paper_matches_the_backtest_when_the_tick_comes_30_seconds_late(name):
+    """Vorher liefen alle Vergleichstests genau zum Kerzenschluss, und ``rsi_reversion`` (die meisten Trades im
+    Betrieb) stand in keinem. Im Betrieb kommt der Durchlauf Sekunden spaeter: Menge, Preise und Ergebnis muessen
+    exakt bleiben, die Zeit liegt hoechstens um diesen Abstand spaeter (nie frueher, nie in einer anderen Kerze)."""
+    from trady.core.strategies.breakout import Breakout
+    from trady.core.strategies.mean_reversion import RsiMeanReversion
+    from trady.intelligence.dataset import Dataset
+    from trady.intelligence.sources import SyntheticSource
+    from trady.research.engine import run_backtest
+    from trady.trading.exchange.base import MarketInfo
+
+    offset = 30_000
+    if name == "rsi_reversion":
+        timeframe, step = "1h", HOUR
+        factory = lambda: RsiMeanReversion(T.MARKETS)
+        src = SyntheticSource(start=T0, end=T0 + 1500 * HOUR, seed=4, max_limit=100_000)
+        candles = {m: src.fetch_candles(m, "1h", T0, 100_000) for m in T.MARKETS}
+    else:
+        timeframe, step = "1d", DAY
+        factory = {"sma_trend": lambda: T.SmaTrend(T.MARKETS, fast=10, slow=30),
+                   "breakout": lambda: Breakout(T.MARKETS, entry_lookback=15, exit_lookback=7)}[name]
+        candles = T.synthetic()
+    info = {m: MarketInfo(m, qty_decimals=4) for m in T.MARKETS}
+    conn, engine = T.setup(info=info, caps=(D("0.20"), D("0.20")), ranking=(name,))
+    engine.add_strategy(factory(), timeframe=timeframe, capital=D(1000))
+    _drive_tf(engine, timeframe, step, _by_ts(candles), offset)
+    backtest = run_backtest(factory(), Dataset("s", timeframe, candles, "dev"), T.COSTS, initial_capital=1000,
+                            protective_stop=factory().stop_distance(), sizing=T.sizing_of(engine))
+    paper = conn.execute("SELECT * FROM journal ORDER BY exit_ts, market").fetchall()
+    assert len(paper) > 5
+    late = T.assert_same_trades(paper, backtest, late_ms=offset)       # Geld exakt, Zeit hoechstens 30 s spaeter
+    assert late > 0
+    assert engine.reconcile() == [] and engine.osm.flags.level() == "none"
+
+
+def test_p3_f12_gap_stop_stop_in_entry_candle_and_limit_orders_match_the_backtest():
+    """Vorher kam in keinem Vergleich ein Stop mit Kursluecke, ein Stop in der Einstiegskerze oder eine Limit-Order
+    vor: eine Abweichung nur auf der Paper-Seite (Stop bei Kursluecke, Limit-Regel) liess alle Vergleichstests gruen.
+    Hier alle drei Faelle in einem Lauf, 30 s nach Kerzenschluss, exakt gegen den Backtest.
+
+    Nicht abgedeckt und offen (docs/OFFENE-PUNKTE.md, "Limit-Ausstieg"): ein Limit-AUSSTIEG. Der Order-Weg verkauft
+    ihn sofort als Market-Order, der Backtest wartet auf das Limit. Die Paper-Strategien handeln mit Market-Orders."""
+    from trady.core.models import OrderType
+    from trady.intelligence.dataset import Dataset
+    from trady.research.engine import run_backtest
+
+    def c(i, o, h, l, cl):
+        return Candle(T0 + i * DAY, D(o), D(h), D(l), D(cl), 10)
+
+    candles = {M: [
+        c(0, 100, 101, 99, 100),      # Signal: Einstieg (Market)
+        c(1, 100, 101, 99, 100),      # Kauf zur Eroeffnung
+        c(2, 80, 82, 78, 81),         # Kursluecke unter den Stop (90): Ausfuehrung zur schlechteren Eroeffnung
+        c(3, 81, 82, 80, 81),         # Signal: Einstieg
+        c(4, 81, 82, 60, 70),         # Kauf zur Eroeffnung, Stop in derselben Kerze
+        c(5, 70, 71, 69, 70),         # Signal: Limit-Einstieg bei 68
+        c(6, 70, 71, 68, 69),         # Limit nur beruehrt: keine Ausfuehrung
+        c(7, 69, 70, 66, 67),         # Limit durchhandelt: Ausfuehrung zu 68
+        c(8, 67, 75, 67, 74),         # Signal: Ausstieg (Market)
+        c(9, 74, 76, 73, 75),         # Verkauf zur Eroeffnung
+        c(10, 75, 79, 74, 78),
+    ]}
+    script = {0: [Signal(M, 1.0, "rein")], 2: [Signal(M, 0.0, "raus")], 3: [Signal(M, 1.0, "wieder rein")],
+              4: [Signal(M, 0.0, "raus")],
+              5: [Signal(M, 1.0, "Limit rein", order_type=OrderType.LIMIT, limit_price=D(68))],
+              8: [Signal(M, 0.0, "raus")]}
+    conn, engine = T.setup(limit_ttl_bars=5)
+    engine.add_strategy(T.Scripted([M], script), timeframe="1d", capital=D(1000))
+    _drive_tf(engine, "1d", DAY, _by_ts(candles), 30_000)
+    backtest = run_backtest(T.Scripted([M], script), Dataset("s", "1d", candles, "dev"), T.COSTS, initial_capital=1000,
+                            protective_stop=D("0.1"), sizing=T.sizing_of(engine), limit_ttl_bars=5)
+    paper = conn.execute("SELECT * FROM journal ORDER BY exit_ts, market").fetchall()
+    assert len(paper) == 3 and backtest.stops == 2
+    T.assert_same_trades(paper, backtest, late_ms=30_000)
+    by_entry = sorted(paper, key=lambda e: e["entry_ts"])
+    # die drei Faelle kommen wirklich vor
+    gap, same_candle, limit = by_entry
+    assert gap["exit_reason"] == "Stop-Loss an der Boerse" and gap["exit_price"] < D(80)        # zur Eroeffnung 80, nicht zu 90
+    assert same_candle["exit_reason"] == "Stop-Loss an der Boerse"
+    assert same_candle["entry_ts"] // DAY == same_candle["exit_ts"] // DAY
+    assert limit["entry_price"] > D(68) and limit["entry_ts"] // DAY == (T0 + 7 * DAY) // DAY    # 68 plus Gebuehr, in Kerze 7
+    assert limit["exit_ts"] // DAY == (T0 + 9 * DAY) // DAY
+    assert engine.reconcile() == []
+
+
+def test_p3_f12_the_daily_comparison_also_compares_the_number_of_trades(new_database):
+    """Vorher verglich der taegliche Abgleich nur das mittlere Ergebnis je Trade: ein fehlender Trade (wie nach dem
+    Neustart in P3-F11) verschwand im Mittelwert, und ohne einen einzigen Paper-Trade wurde gar nicht verglichen."""
+    import tests.test_runner as R
+    from trady.intelligence.store import CandleStore
+    from trady.research.compare import compare_paper_to_backtest
+
+    new_database()
+    conn, world, engine, runner = R.build()
+    runner.start()
+    for _ in range(400):
+        world.now += HOUR
+        runner.tick()
+    factories = {"sma_trend": lambda: R.SmaTrend(R.MARKETS, fast=5, slow=20)}
+    told = []
+    compare = lambda: compare_paper_to_backtest(engine, CandleStore(conn, full_access="trading"), "synthetic", factories,
+                                                R.COSTS, notify=lambda kind, text: told.append(text))
+    (dev,) = compare()
+    assert not dev.flagged and dev.paper_trades == dev.backtest_trades > 5 and told == []
+
+    # Drei Paper-Trades fehlen, das mittlere Ergebnis je Trade bleibt dabei in der Toleranz
+    conn.execute("ALTER TABLE journal DISABLE TRIGGER USER")         # nur im Test: das Tagebuch ist sonst unveraenderbar
+    ids = [r[0] for r in conn.execute("SELECT id FROM journal ORDER BY ABS(pnl_pct - (SELECT AVG(pnl_pct) FROM journal)) LIMIT 3")]
+    conn.execute("DELETE FROM journal WHERE id = ANY(?)", (ids,))
+    conn.commit()
+    (dev,) = compare()
+    assert abs(dev.gap) < 0.02                                         # der Mittelwert allein haette nichts gemerkt
+    assert dev.flagged and dev.backtest_trades - dev.paper_trades == 3
+    assert len(told) == 1 and f"bei {dev.paper_trades} Trades" in told[0] and f"bei {dev.backtest_trades} Trades" in told[0]
+
+    conn.execute("DELETE FROM journal")                                # gar kein Paper-Trade: wird trotzdem verglichen
+    conn.commit()
+    (dev,) = compare()
+    assert dev.flagged and dev.paper_trades == 0

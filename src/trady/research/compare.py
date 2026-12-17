@@ -36,6 +36,8 @@ class Deviation:
     backtest_return: float
     risk_interventions: int
     flagged: bool
+    paper_trades: int = 0             # abgeschlossene Trades im Zeitraum
+    backtest_trades: int = 0
 
     @property
     def gap(self) -> float:
@@ -85,23 +87,30 @@ def compare_paper_to_backtest(
                               protective_stop=fresh.stop_distance(), sizing=sizing)
         trades = conn.execute("SELECT pnl_pct FROM journal WHERE account_id = ? AND strategy = ? AND mode = ?"
                               " AND entry_ts >= ?", (engine.account_id, name, engine.mode, eval_start)).fetchall()
-        if not trades or not result.trades:
+        if not trades and not result.trades:
             continue
-        paper = float(sum(dec(r[0]) for r in trades) / len(trades))                 # Kennzahlen, kein Geld
-        backtest = float(sum(t.pnl_pct for t in result.trades) / len(result.trades))
+        # Kennzahlen, kein Geld. Hat eine Seite keinen Trade, gibt es fuer sie kein Mittel: dann entscheidet die Zahl.
+        paper = float(sum(dec(r[0]) for r in trades) / len(trades)) if trades else 0.0
+        backtest = float(sum(t.pnl_pct for t in result.trades) / len(result.trades)) if result.trades else 0.0
         interventions = conn.execute(
             "SELECT COUNT(*) FROM portfolio_decisions WHERE account_id = ? AND mode = ? AND strategy = ?"
             " AND NOT approved AND ts >= ?", (engine.account_id, engine.mode, name, eval_start)).fetchone()[0]
-        flagged = abs(paper - backtest) > tolerance
-        dev = Deviation(name, paper, backtest, interventions, flagged)
+        # Auch die Zahl der Trades wird verglichen (P3-F12): ein fehlender oder zusaetzlicher Trade verschwindet sonst im
+        # Mittelwert. Erlaubt ist, was Portfolio und Risk Manager abgelehnt haben, plus ein Trade am Rand des Zeitraums.
+        count_gap = abs(len(trades) - len(result.trades))
+        count_off = count_gap > interventions + 1
+        flagged = abs(paper - backtest) > tolerance or count_off
+        dev = Deviation(name, paper, backtest, interventions, flagged, len(trades), len(result.trades))
         out.append(dev)
         # Das Ergebnis steht in einem eigenen Eintrag des Research-Prozesses. Tabellen des Handels
         # (Strategien, Orders, Positionen, Grenzen) fasst der Abgleich nicht an.
         kv_set(conn, deviation_key(engine.mode, name), "flagged" if flagged else "ok", account_id=engine.account_id)
         if flagged:
             audit(conn, "paper_backtest_deviation", {"strategy": name, "paper": paper, "backtest": backtest,
-                                                     "risk_interventions": interventions})
+                                                     "risk_interventions": interventions, "paper_trades": len(trades),
+                                                     "backtest_trades": len(result.trades)})
             if notify:
-                notify("fehler", f"{name}: Paper {paper:+.1%} je Trade weicht vom Backtest {backtest:+.1%} ab "
+                notify("fehler", f"{name}: Paper {paper:+.1%} je Trade bei {len(trades)} Trades weicht vom Backtest "
+                                 f"{backtest:+.1%} bei {len(result.trades)} Trades ab "
                                  f"({interventions} Ablehnungen durch Portfolio und Risk Manager). Bitte pruefen.")
     return out
