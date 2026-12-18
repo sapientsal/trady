@@ -1071,3 +1071,25 @@ def test_limit_strategies_are_refused_by_the_order_path_until_the_limit_exit_is_
     engine.add_strategy(T.SmaTrend(T.MARKETS), timeframe="1d", capital=D(500))  # Market-Orders: wie bisher
     assert list(engine.slots) == ["sma_trend"]
     assert T.count(conn, "SELECT COUNT(*) FROM audit_log WHERE event = 'limit_strategy_refused'") == 2
+
+
+def test_p3_n02_a_protective_sale_discarded_by_the_release_is_not_reported_as_failed():
+    """Zusammenspiel von P3-N02 und P3-F03: wartet der Schutzverkauf nach einem abgelehnten Stop noch (Boerse nicht
+    erreichbar) und gibt der Nutzer frei, wird er verworfen. Das ist kein gescheiterter Verkauf: keine falsche
+    Meldung, und zur naechsten Kerze wird neu verkauft."""
+    from trady.trading.exchange.base import MarketInfo
+
+    cs = make_candles([100] * 6)
+    conn, engine = daily({0: [Signal(M, 1.0)]}, info={M: MarketInfo(M, min_notional="45")})
+    day(engine, cs[0])
+    day(engine, cs[1], close=False)                                   # Kauf; der Stop wird abgelehnt (Mindestwert)
+    engine.venue.down = True
+    day(engine, cs[1], open_=False)                                   # Schutzverkauf angelegt, aber nicht sendbar
+    assert ("flatten", "created") in orders(conn)
+    engine.resume("admin", "geprueft")                                # Freigabe verwirft die wartende Order
+    assert ("flatten", "cancelled") in orders(conn)
+    engine.venue.down = False
+    day(engine, cs[2])
+    day(engine, cs[3])
+    assert not [t for k, t in engine.alerts if "Schutzverkauf gescheitert" in t]
+    assert engine._positions() == [] and engine.venue.balances().get("BTC", D(0)) == 0

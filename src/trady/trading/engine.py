@@ -565,7 +565,8 @@ class TradingEngine:
                 self.osm.flags.set("pause", actor="engine", reason=text[:500])
             self._alert("stopp", text + ". Keine Position ohne Stop: sie wird jetzt zum Markt verkauft, neue Einstiege "
                                  "sind pausiert. Freigabe mit trady resume.")
-        elif sales and self._get(key + ":sale") is None:
+        elif any(r["state"] == "rejected" for r in sales) and self._get(key + ":sale") is None:
+            # nur ein von der Boerse abgelehnter Schutzverkauf ist gescheitert; ein verworfener (Freigabe) nicht
             self._put(key + ":sale", "gescheitert")
             self.conn.commit()
             audit(self.conn, "protective_sale_failed", {"strategy": pos["strategy"], "market": pos["market"]},
