@@ -99,7 +99,8 @@ Die Vollprüfung startet erst auf Anweisung des Nutzers (nach Samstag 19 Uhr, mi
 | `0f34dda` | Korrektur P3-N01: ein nie angekommener Stop wird einmal neu gesetzt; erst nach dem zweiten verlorenen Versuch Alarm, Pause und Verkauf | ja: `trading/engine.py`, `trading/osm.py` (nur der Vermerk `NEVER_ARRIVED`; Freigabe vom 18.12.2026) |
 | `bf2839f` | Sperre für Limit-Strategien im Order-Weg (`add_strategy`); Ausnahme zur Prüfer-Regel und Wiederholung der vollen Prüfung in Phase 5 (BAUPLAN-AENDERUNGEN, DECISIONS 248) | ja: `trading/engine.py` (nicht geschützt) |
 | `8187e21` | Ergänzung zu P3-N02: ein durch die Freigabe verworfener Schutzverkauf wird nicht als gescheitert gemeldet | ja: `trading/engine.py` (nicht geschützt) |
-| (dieser Commit) | Prüfung Teil 1, Runde 3 (`REVIEW-PHASE3-RUNDE3.md`, Belege in `docs/belege-phase3/runde3/`): **nicht bestanden**; drei Punkte behoben, neu offen P3-R3-01 (mittel) | nein: nur Bericht und Belege |
+| `110096d` | Prüfung Teil 1, Runde 3 (`REVIEW-PHASE3-RUNDE3.md`, Belege in `docs/belege-phase3/runde3/`): **nicht bestanden**; drei Punkte behoben, neu offen P3-R3-01 (mittel) | nein: nur Bericht und Belege |
+| (dieser Commit) | Generalprobe Lauf G auf dem Endstand nach Runde 3 (kein Abbruch, kein Befund, Zahlen wie Lauf E), `docs/GENERALPROBE.md` | nein: nur Doku |
 
 ## Stand der Prüfung (18.12.2026)
 

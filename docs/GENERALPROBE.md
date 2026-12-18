@@ -109,6 +109,7 @@ Laufzeit einen Störfall berührte. Lauf D gilt nach der neuen Regel.
 | C | 9.6.2025 bis 4.6.2026 | 0 s (genau zum Kerzenschluss) | ganzes Jahr, alle Störfälle, 0 unerklärte Abweichungen (alte Regel) |
 | D | 9.6.2025 bis 4.6.2026, nach den Korrekturen | 30 s | **ganzes Jahr, alle Störfälle, kein Abbruch, 0 unerklärte Abweichungen (neue, strenge Regel)** |
 | E | 9.6.2025 bis 4.6.2026, nach allen Korrekturen aus der Prüfung Phase 3 und den Entscheidungen zu Befund 3 und 4 | 30 s | **ganzes Jahr, alle Störfälle, kein Abbruch, 0 unerklärte Abweichungen** |
+| G | 9.6.2025 bis 4.6.2026, Endstand nach Runde 3 der Prüfung (Commit `8187e21`: P3-N01, P3-N02, Sperre für Limit-Strategien) | 30 s | **ganzes Jahr, alle Störfälle, kein Abbruch, 0 unerklärte Abweichungen; Zahlen wie Lauf E** |
 
 Im Betrieb läuft der Bot einige Sekunden nach Kerzenschluss, A und B sind also der realistische Fall. C zeigt,
 was das System ohne Befund 1 leistet: Wenn Kauf und Stop dieselbe Zeit tragen, tritt der Fehler nicht auf.
@@ -341,6 +342,22 @@ Was sich gegenüber Lauf D geändert hat, und warum:
 
 Der Lauf zeigt auch die Kehrseite der Entscheidung zu Befund 3: Ohne Freigabe steht der Handel ab dem 23.2. bis
 zum Ende, gut drei Monate. Das ist so gewollt; die tägliche Erinnerung sorgt dafür, dass es nicht still bleibt.
+
+## Lauf G: Endstand nach Runde 3 der Prüfung (18.12.2026)
+
+Nach den Korrekturen P3-N01, P3-N02 und der Sperre für Limit-Strategien (Commit `8187e21`), 30 s Abstand: das
+ganze Jahr ohne Abbruch und ohne Befund. Die Zahlen sind die von Lauf E:
+
+- sma_trend 1 von 3, breakout 8 von 16, rsi_reversion 202 von 318 Trades; jeder gemeinsame Trade gleich in Preis
+  und Ergebnis, zwei davon nur in der letzten Stelle verschieden; alle übrigen durch Ablehnungen erklärt.
+- Abgleich vor dem Ende ohne Abweichung, keine doppelte Order-Kennung, nach `/stop` 914,00 €.
+
+Das war zu erwarten: Die drei Korrekturen betreffen Fälle, die die Paper-Börse nicht auslöst
+(Zeitüberschreitung, abgelehnter Stop, blockierter Markt bei `/stop`). Der Lauf belegt, dass sie den normalen
+Betrieb nicht verändert haben. Der in Runde 3 offen gebliebene Fund P3-R3-01 (`REVIEW-PHASE3-RUNDE3.md`) lässt
+sich mit der Generalprobe nicht auslösen, aus demselben Grund.
+
+Ein Lauf auf dem Stand einen Commit davor (`bf2839f`) ergab dieselben Zahlen.
 
 ## Handelsergebnis (nur zur Einordnung)
 
