@@ -1,0 +1,51 @@
+== N02a kein Verwerfen in _sell_market
+   Tests: tests/test_review_phase3.py tests/test_killswitch.py tests/test_osm.py tests/test_trading.py -k 'n02 or flatten or kill'
+   
+== N02b kein Verwerfen nach bestaetigter Glattstellung
+   Tests: tests/test_review_phase3.py tests/test_killswitch.py tests/test_osm.py tests/test_trading.py -k 'n02 or flatten or kill'
+   
+== N02c kein Verwerfen bei der Freigabe
+   Tests: tests/test_review_phase3.py tests/test_killswitch.py tests/test_osm.py tests/test_trading.py -k 'n02 or flatten or kill or resume'
+   tests/test_review_phase3.py:985: AssertionError
+   FAILED tests/test_review_phase3.py::test_p3_n02_resume_discards_whatever_the_flatten_left_waiting
+== N02d Freigabe verwirft auch wartende Stops MIT Position
+   Tests: tests/test_review_phase3.py tests/test_killswitch.py tests/test_osm.py tests/test_trading.py -k 'n02 or flatten or kill or resume'
+   
+== N02e Freigabe verwirft keine Stops ohne Position
+   Tests: tests/test_review_phase3.py tests/test_killswitch.py tests/test_osm.py tests/test_trading.py -k 'n02 or flatten or kill or resume'
+   tests/test_review_phase3.py:985: AssertionError
+   FAILED tests/test_review_phase3.py::test_p3_n02_resume_discards_whatever_the_flatten_left_waiting
+== N02f 8187e21 zurueck: verworfener Schutzverkauf gilt als gescheitert
+   Tests: tests/test_review_phase3.py -k 'n02 or f03'
+   tests/test_review_phase3.py:1094: AssertionError
+   FAILED tests/test_review_phase3.py::test_p3_n02_a_protective_sale_discarded_by_the_release_is_not_reported_as_failed
+== N01a nie angekommen = Ablehnung (alter Stand)
+   Tests: tests/test_review_phase3.py -k 'n01 or f03 or f02'
+   tests/test_review_phase3.py:1018: ValueError
+   FAILED tests/test_review_phase3.py::test_p3_n01_a_stop_that_never_arrived_is_placed_again_instead_of_selling_the_position
+== N01b auch der zweite verlorene Stop wird neu gesetzt (nie verkaufen)
+   Tests: tests/test_review_phase3.py -k 'n01 or f03 or f02'
+   tests/test_review_phase3.py:1038: AssertionError
+   FAILED tests/test_review_phase3.py::test_p3_n01_two_lost_stops_in_a_row_still_close_the_position
+== N01c echte Ablehnung zaehlt als verloren (neuer Versuch)
+   Tests: tests/test_review_phase3.py -k 'n01 or f03 or f02'
+   tests/test_review_phase3.py:413: AssertionError
+   FAILED tests/test_review_phase3.py::test_p3_f03_a_rejected_stop_alarms_pauses_and_closes_the_position
+== N01d Abgleich sendet den Schutzverkauf nicht (nur Stops)
+   Tests: tests/test_review_phase3.py tests/test_trading.py tests/test_runner.py -k 'n01 or f03 or f02 or reconcile'
+   tests/test_review_phase3.py:1038: AssertionError
+   FAILED tests/test_review_phase3.py::test_p3_n01_two_lost_stops_in_a_row_still_close_the_position
+== N01e Abgleich sendet flatten auch waehrend der Glattstellung
+   Tests: tests/test_review_phase3.py tests/test_killswitch.py tests/test_osm.py tests/test_trading.py tests/test_runner.py
+   tests/test_review_phase3.py:950: AssertionError
+   FAILED tests/test_review_phase3.py::test_p3_n02_waiting_flatten_orders_never_sell_the_next_position
+== N01f Meldung nennt nach zwei verlorenen Stops wieder 'abgelehnt'
+   Tests: tests/test_review_phase3.py -k 'n01'
+   tests/test_review_phase3.py:1041: AssertionError
+   FAILED tests/test_review_phase3.py::test_p3_n01_two_lost_stops_in_a_row_still_close_the_position
+== LIM a Sperre entfernt
+   Tests: tests/test_review_phase3.py -k 'limit'
+   FAILED tests/test_review_phase3.py::test_limit_strategies_are_refused_by_the_order_path_until_the_limit_exit_is_decided
+== LIM b Sperre nur im schreibenden Betrieb
+   Tests: tests/test_review_phase3.py tests/test_cli.py tests/test_dashboard.py -k 'limit or status'
+   

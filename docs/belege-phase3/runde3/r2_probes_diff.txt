@@ -1,0 +1,28 @@
+3,8c3,8
+<   +1 min: Abgleich [] | Orders [('scripted', 'entry', 'filled'), ('scripted', 'stop', 'rejected'), ('scripted', 'flatten', 'created')] | Kennzeichen pause | Positionen 1 | Stops an der Boerse 0 | wartet True
+<   +2 min: Abgleich [] | Orders [('scripted', 'entry', 'filled'), ('scripted', 'stop', 'rejected'), ('scripted', 'flatten', 'filled')] | Kennzeichen pause | Positionen 0 | Stops an der Boerse 0 | wartet False
+<   +3 min: Abgleich [] | Orders [('scripted', 'entry', 'filled'), ('scripted', 'stop', 'rejected'), ('scripted', 'flatten', 'filled')] | Kennzeichen pause | Positionen 0 | Stops an der Boerse 0 | wartet False
+<   +4 min: Abgleich [] | Orders [('scripted', 'entry', 'filled'), ('scripted', 'stop', 'rejected'), ('scripted', 'flatten', 'filled')] | Kennzeichen pause | Positionen 0 | Stops an der Boerse 0 | wartet False
+<   +5 min: Abgleich [] | Orders [('scripted', 'entry', 'filled'), ('scripted', 'stop', 'rejected'), ('scripted', 'flatten', 'filled')] | Kennzeichen pause | Positionen 0 | Stops an der Boerse 0 | wartet False
+< Orders: [('scripted', 'entry', 'filled'), ('scripted', 'stop', 'rejected'), ('scripted', 'flatten', 'filled')]
+---
+>   +1 min: Abgleich [] | Orders [('scripted', 'entry', 'filled'), ('scripted', 'stop', 'rejected'), ('scripted', 'stop', 'acknowledged')] | Kennzeichen none | Positionen 1 | Stops an der Boerse 1 | wartet False
+>   +2 min: Abgleich [] | Orders [('scripted', 'entry', 'filled'), ('scripted', 'stop', 'rejected'), ('scripted', 'stop', 'acknowledged')] | Kennzeichen none | Positionen 1 | Stops an der Boerse 1 | wartet False
+>   +3 min: Abgleich [] | Orders [('scripted', 'entry', 'filled'), ('scripted', 'stop', 'rejected'), ('scripted', 'stop', 'acknowledged')] | Kennzeichen none | Positionen 1 | Stops an der Boerse 1 | wartet False
+>   +4 min: Abgleich [] | Orders [('scripted', 'entry', 'filled'), ('scripted', 'stop', 'rejected'), ('scripted', 'stop', 'acknowledged')] | Kennzeichen none | Positionen 1 | Stops an der Boerse 1 | wartet False
+>   +5 min: Abgleich [] | Orders [('scripted', 'entry', 'filled'), ('scripted', 'stop', 'rejected'), ('scripted', 'stop', 'acknowledged')] | Kennzeichen none | Positionen 1 | Stops an der Boerse 1 | wartet False
+> Orders: [('scripted', 'entry', 'filled'), ('scripted', 'stop', 'rejected'), ('scripted', 'stop', 'acknowledged')]
+12,15c12,13
+<     stopp | Stop fuer scripted BTC/EUR von der Boerse abgelehnt: nie angekommen. Keine Position ohne Stop: sie wird jetzt zum Markt verkauft, neue Einstiege sind pausiert. Freigabe mit trady resume.
+<     trade | PAPER scripted: sell 0.469043 BTC/EUR zu 99.9200 (erwartet 99.9200, Abweichung +0.00%) - Notabschaltung
+< Boerse BTC: 0 | Positionen: 0 | Kennzeichen: pause
+< Tagebuch: [('Notabschaltung', '-0.3095684790000000')]
+---
+> Boerse BTC: 0.46904315 | Positionen: 1 | Kennzeichen: none
+> Tagebuch: []
+48a47
+>       osm | Verkauf UUID (scripted BTC/EUR) nicht gesendet: offene Verkaeufe 0 plus 0.46904315 uebersteigen den Bestand 0. Handel pausiert.
+53d51
+<       osm | Verkauf UUID (scripted BTC/EUR) nicht gesendet: offene Verkaeufe 0 plus 0.46904315 uebersteigen den Bestand 0. Handel pausiert.
+108d105
+< 18 passed 

@@ -1,0 +1,30 @@
+  
+Boerse weg, Einstieg wartet: Orders [(1, 'entry', 'created')] | Positionen [] | Stops an der Boerse 0 | Kennzeichen none
+  Stop wartet (created) mit Position: Orders [(1, 'entry', 'filled'), (2, 'stop', 'cancelled'), (3, 'stop', 'created')] | Positionen [('BTC/EUR', '0.46904315')] | Stops an der Boerse 0 | Kennzeichen none
+  nach der Freigabe: Orders [(1, 'entry', 'filled'), (2, 'stop', 'cancelled'), (3, 'stop', 'created'), (4, 'exit', 'created')] | Positionen [('BTC/EUR', '0.46904315')] | Stops an der Boerse 0 | Kennzeichen none
+  ein Abgleich spaeter: Orders [(1, 'entry', 'filled'), (2, 'stop', 'cancelled'), (3, 'stop', 'acknowledged'), (4, 'exit', 'created')] | Positionen [('BTC/EUR', '0.46904315')] | Stops an der Boerse 1 | Kennzeichen none
+.  
++2 min, Boerse nicht erreichbar: Orders [(1, 'entry', 'filled'), (2, 'stop', 'rejected'), (3, 'flatten', 'created')] | Positionen [('BTC/EUR', '0.46904315')] | Stops an der Boerse 0 | Kennzeichen pause
+      osm | Boerse lehnt Order ab (stop, scripted BTC/EUR): BTC/EUR: Wert 42.35327374331700000 unter Mindestwert 45
+      stopp | Stop fuer scripted BTC/EUR von der Boerse abgelehnt: BTC/EUR: Wert 42.35327374331700000 unter Mindestwert 45. Keine Position ohne Stop: sie wird jetzt zum Markt verkauft, neue Einstiege sind pausiert. Freigabe mit trady resume.
+      fehler | Abgleich nicht moeglich: Boerse nicht erreichbar
+      fehler | Boersenfehler: Boerse nicht erreichbar. Stops an der Boerse bleiben; naechster Versuch folgt.
+      fehler | Abgleich nicht moeglich: Boerse nicht erreichbar
+      fehler | Boersenfehler: Boerse nicht erreichbar. Stops an der Boerse bleiben; naechster Versuch folgt.
+  +5 min, nach der Freigabe: Orders [(1, 'entry', 'filled'), (2, 'stop', 'rejected'), (3, 'flatten', 'cancelled')] | Positionen [('BTC/EUR', '0.46904315')] | Stops an der Boerse 0 | Kennzeichen none
+  +65 min, Boerse laengst wieder da: Orders [(1, 'entry', 'filled'), (2, 'stop', 'rejected'), (3, 'flatten', 'cancelled')] | Positionen [('BTC/EUR', '0.46904315')] | Stops an der Boerse 0 | Kennzeichen none
+  +23 h: Orders [(1, 'entry', 'filled'), (2, 'stop', 'rejected'), (3, 'flatten', 'cancelled')] | Positionen [('BTC/EUR', '0.46904315')] | Stops an der Boerse 0 | Kennzeichen none
+  Meldungen seit der Freigabe:
+  Position ohne Stop und ohne wartenden Verkauf, Kennzeichen none: True
+  naechste Kerzen: Orders [(1, 'entry', 'filled'), (2, 'stop', 'rejected'), (3, 'flatten', 'cancelled'), (86, 'flatten', 'filled')] | Positionen [] | Stops an der Boerse 0 | Kennzeichen none
+  Tagebuch: [('Notabschaltung', '99.67020000', '-0.3096')]
+.  
+ohne Freigabe, 2 Abgleiche nach Rueckkehr der Boerse: Orders [(1, 'entry', 'filled'), (2, 'stop', 'rejected'), (3, 'flatten', 'filled')] | Positionen [] | Stops an der Boerse 0 | Kennzeichen pause
+.  
+zwei verlorene Stops, Verkauf wartet: Orders [(1, 'entry', 'filled'), (2, 'stop', 'rejected'), (3, 'stop', 'rejected'), (4, 'flatten', 'created')] | Positionen [('BTC/EUR', '0.46904315')] | Stops an der Boerse 0 | Kennzeichen pause
+  30 min nach Freigabe und Rueckkehr: Orders [(1, 'entry', 'filled'), (2, 'stop', 'rejected'), (3, 'stop', 'rejected'), (4, 'flatten', 'cancelled')] | Positionen [('BTC/EUR', '0.46904315')] | Stops an der Boerse 0 | Kennzeichen none
+      osm | Order 1511951b-2e9a-5de4-93c5-4961b05765a5 (BTC/EUR): Ergebnis unbekannt, Markt blockiert bis zur Klaerung
+      osm | Order 3504056f-4058-5dc0-bbe2-9b3c7aa665d8 (BTC/EUR): Ergebnis unbekannt, Markt blockiert bis zur Klaerung
+      stopp | Stop fuer scripted BTC/EUR ist zweimal nicht angekommen (Zeitueberschreitung). Keine Position ohne Stop: sie wird jetzt zum Markt verkauft, neue Einstiege sind pausiert. Freigabe mit trady resume.
+.
+4 passed, 9 deselected in 2.23s

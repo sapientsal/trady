@@ -98,13 +98,14 @@ Die Vollprüfung startet erst auf Anweisung des Nutzers (nach Samstag 19 Uhr, mi
 | `bd53114` | Korrektur P3-N02: je Markt höchstens eine wartende Verkaufsorder der Glattstellung; nach bestätigter Glattstellung und bei Freigabe werden wartende Verkaufsorders der Notabschaltung und Stops ohne Position verworfen | ja: `trading/osm.py`, `trading/killswitch.py` (Freigabe vom 18.12.2026) |
 | `0f34dda` | Korrektur P3-N01: ein nie angekommener Stop wird einmal neu gesetzt; erst nach dem zweiten verlorenen Versuch Alarm, Pause und Verkauf | ja: `trading/engine.py`, `trading/osm.py` (nur der Vermerk `NEVER_ARRIVED`; Freigabe vom 18.12.2026) |
 | `bf2839f` | Sperre für Limit-Strategien im Order-Weg (`add_strategy`); Ausnahme zur Prüfer-Regel und Wiederholung der vollen Prüfung in Phase 5 (BAUPLAN-AENDERUNGEN, DECISIONS 248) | ja: `trading/engine.py` (nicht geschützt) |
-| (dieser Commit) | Ergänzung zu P3-N02: ein durch die Freigabe verworfener Schutzverkauf wird nicht als gescheitert gemeldet | ja: `trading/engine.py` (nicht geschützt) |
+| `8187e21` | Ergänzung zu P3-N02: ein durch die Freigabe verworfener Schutzverkauf wird nicht als gescheitert gemeldet | ja: `trading/engine.py` (nicht geschützt) |
+| (dieser Commit) | Prüfung Teil 1, Runde 3 (`REVIEW-PHASE3-RUNDE3.md`, Belege in `docs/belege-phase3/runde3/`): **nicht bestanden**; drei Punkte behoben, neu offen P3-R3-01 (mittel) | nein: nur Bericht und Belege |
 
-## Stand der Prüfung (17.12.2026)
+## Stand der Prüfung (18.12.2026)
 
 | Teil | Runde 1 | Runde 2 | Stand |
 |---|---|---|---|
-| 1: Phase 3 (Order-Weg) | nicht bestanden: 3 hoch, 10 mittel (`REVIEW-PHASE3.md`) | **nicht bestanden** (`REVIEW-PHASE3-NACHPRUEFUNG.md`): alle 13 Funde behoben, aber zwei neue Funde offen, P3-N02 (hoch) und P3-N01 (mittel), dazu der Limit-Ausstieg (mittel, ruhend). Letzte Runde: jetzt entscheidet der Nutzer | Alle 13 Funde korrigiert, je Fund ein Test, der vorher rot war, und ein eigener Commit (Freigabe vom 17.12.2026, DECISIONS.md 246). Dazu die Entscheidungen des Nutzers zu Befund 3 und 4 der Generalprobe (DECISIONS.md 247). Neu gefunden und offen: Limit-Ausstieg (`docs/OFFENE-PUNKTE.md`). |
+| 1: Phase 3 (Order-Weg) | nicht bestanden: 3 hoch, 10 mittel (`REVIEW-PHASE3.md`) | **nicht bestanden** (`REVIEW-PHASE3-NACHPRUEFUNG.md`): alle 13 Funde behoben, aber zwei neue Funde offen, P3-N02 (hoch) und P3-N01 (mittel), dazu der Limit-Ausstieg (mittel, ruhend). Der Nutzer gab am 18.12.2026 eine eng begrenzte Runde 3 frei. **Runde 3: nicht bestanden** (`REVIEW-PHASE3-RUNDE3.md`): P3-N01, P3-N02 und die Sperre für Limit-Strategien sind behoben, aber die Korrektur zu P3-N02 hat einen neuen Fund erzeugt, P3-R3-01 (mittel). Es wird nicht weitergebaut; der Nutzer entscheidet | Alle 13 Funde korrigiert, je Fund ein Test, der vorher rot war, und ein eigener Commit (Freigabe vom 17.12.2026, DECISIONS.md 246). Dazu die Entscheidungen des Nutzers zu Befund 3 und 4 der Generalprobe (DECISIONS.md 247). Neu gefunden und offen: Limit-Ausstieg (`docs/OFFENE-PUNKTE.md`). |
 | 2: alles seit `8ccb307` | nicht bestanden: 3 mittel (`REVIEW-TEIL2.md`) | **bestanden** (`REVIEW-TEIL2-NACHPRUEFUNG.md`) | Notizen niedrig T2-N01 bis N06 und die Liste aus Runde 1 stehen in den Berichten |
 
 Paper Trading und der Bitvavo-Adapter bleiben gesperrt, bis Teil 1 bestanden ist und der Nutzer freigibt.

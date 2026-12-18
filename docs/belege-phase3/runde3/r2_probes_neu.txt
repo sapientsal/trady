@@ -1,0 +1,106 @@
+
+nach dem Kauf: [('scripted', 'entry', 'filled'), ('scripted', 'stop', 'unknown')] | Stops an der Boerse: 0
+  +1 min: Abgleich [] | Orders [('scripted', 'entry', 'filled'), ('scripted', 'stop', 'rejected'), ('scripted', 'stop', 'acknowledged')] | Kennzeichen none | Positionen 1 | Stops an der Boerse 1 | wartet False
+  +2 min: Abgleich [] | Orders [('scripted', 'entry', 'filled'), ('scripted', 'stop', 'rejected'), ('scripted', 'stop', 'acknowledged')] | Kennzeichen none | Positionen 1 | Stops an der Boerse 1 | wartet False
+  +3 min: Abgleich [] | Orders [('scripted', 'entry', 'filled'), ('scripted', 'stop', 'rejected'), ('scripted', 'stop', 'acknowledged')] | Kennzeichen none | Positionen 1 | Stops an der Boerse 1 | wartet False
+  +4 min: Abgleich [] | Orders [('scripted', 'entry', 'filled'), ('scripted', 'stop', 'rejected'), ('scripted', 'stop', 'acknowledged')] | Kennzeichen none | Positionen 1 | Stops an der Boerse 1 | wartet False
+  +5 min: Abgleich [] | Orders [('scripted', 'entry', 'filled'), ('scripted', 'stop', 'rejected'), ('scripted', 'stop', 'acknowledged')] | Kennzeichen none | Positionen 1 | Stops an der Boerse 1 | wartet False
+Orders: [('scripted', 'entry', 'filled'), ('scripted', 'stop', 'rejected'), ('scripted', 'stop', 'acknowledged')]
+Meldungen:
+    trade | PAPER scripted: buy 0.469043 BTC/EUR zu 100.080 (erwartet 100, Abweichung +0.08%) - Risiko 5.00 EUR (0.50% von 1000.00)
+    osm | Order 1511951b-2e9a-5de4-93c5-4961b05765a5 (BTC/EUR): Ergebnis unbekannt, Markt blockiert bis zur Klaerung
+Boerse BTC: 0.46904315 | Positionen: 1 | Kennzeichen: none
+Tagebuch: []
+.
+[entry] nach dem Senden: [('scripted', 'entry', 'unknown')]
+  +30s Abgleich: ['BTC: Bot 0, Boerse 0.46904315', 'EUR: Bot 1000.00000000, Boerse 952.94080695'] [('scripted', 'entry', 'unknown')] pause
+  +60s Abgleich: ['BTC: Bot 0, Boerse 0.46904315', 'EUR: Bot 1000.00000000, Boerse 952.94080695'] [('scripted', 'entry', 'rejected')] pause
+  +90s Abgleich: ['BTC: Bot 0, Boerse 0.46904315', 'EUR: Bot 1000.00000000, Boerse 952.94080695'] [('scripted', 'entry', 'rejected')] pause
+  Boerse kennt die Order jetzt. Abgleich: ['BTC: Bot 0, Boerse 0.46904315', 'EUR: Bot 1000.00000000, Boerse 952.94080695']
+  Orders: [('scripted', 'entry', 'rejected')]
+  Positionen im Buch: [] | Boerse BTC: 0.46904315 | Stops: 0 | Kennzeichen: pause
+      osm | Order 3dad8a42-e4e6-53ab-9edb-1c59d2121fd1 (BTC/EUR): Ergebnis unbekannt, Markt blockiert bis zur Klaerung
+      osm | Abgleich mit der Boerse weicht ab: BTC: Bot 0, Boerse 0.46904315
+      fehler | Abgleich mit der Boerse weicht ab: EUR: Bot 1000.00000000, Boerse 952.94080695. Handel pausiert.
+      osm | Abgleich mit der Boerse weicht ab: BTC: Bot 0, Boerse 0.46904315
+      fehler | Abgleich mit der Boerse weicht ab: EUR: Bot 1000.00000000, Boerse 952.94080695. Handel pausiert.
+      osm | Abgleich mit der Boerse weicht ab: BTC: Bot 0, Boerse 0.46904315
+      fehler | Abgleich mit der Boerse weicht ab: EUR: Bot 1000.00000000, Boerse 952.94080695. Handel pausiert.
+      osm | Abgleich mit der Boerse weicht ab: BTC: Bot 0, Boerse 0.46904315
+      fehler | Abgleich mit der Boerse weicht ab: EUR: Bot 1000.00000000, Boerse 952.94080695. Handel pausiert.
+.
+[exit] nach dem Senden: [('scripted', 'entry', 'filled'), ('scripted', 'stop', 'cancelled'), ('scripted', 'exit', 'unknown')]
+  +30s Abgleich: ['BTC: Bot 0.46904315, Boerse 0', 'EUR: Bot 952.94080695, Boerse 999.69043152'] [('scripted', 'stop', 'cancelled'), ('scripted', 'exit', 'unknown')] pause
+  +60s Abgleich: ['BTC: Bot 0.46904315, Boerse 0', 'EUR: Bot 952.94080695, Boerse 999.69043152'] [('scripted', 'exit', 'rejected'), ('scripted', 'stop', 'rejected')] pause
+  +90s Abgleich: ['BTC: Bot 0.46904315, Boerse 0', 'EUR: Bot 952.94080695, Boerse 999.69043152'] [('scripted', 'stop', 'rejected'), ('scripted', 'flatten', 'created')] pause
+  Boerse kennt die Order jetzt. Abgleich: ['BTC: Bot 0.46904315, Boerse 0', 'EUR: Bot 952.94080695, Boerse 999.69043152']
+  Orders: [('scripted', 'entry', 'filled'), ('scripted', 'stop', 'cancelled'), ('scripted', 'exit', 'rejected'), ('scripted', 'stop', 'rejected'), ('scripted', 'flatten', 'created')]
+  Positionen im Buch: [('BTC/EUR', '0.46904315')] | Boerse BTC: 0 | Stops: 0 | Kennzeichen: pause
+      trade | PAPER scripted: buy 0.469043 BTC/EUR zu 100.080 (erwartet 100, Abweichung +0.08%) - Risiko 5.00 EUR (0.50% von 1000.00)
+      osm | Order a7e7f638-ad80-5ddc-b99b-d3ee2ed2e43e (BTC/EUR): Ergebnis unbekannt, Markt blockiert bis zur Klaerung
+      osm | Abgleich mit der Boerse weicht ab: BTC: Bot 0.46904315, Boerse 0
+      fehler | Abgleich mit der Boerse weicht ab: EUR: Bot 952.94080695, Boerse 999.69043152. Handel pausiert.
+      osm | Boerse lehnt Order ab (stop, scripted BTC/EUR): Zu wenig BTC: frei 0E-8, noetig 0.46904315
+      osm | Abgleich mit der Boerse weicht ab: BTC: Bot 0.46904315, Boerse 0
+      fehler | Abgleich mit der Boerse weicht ab: EUR: Bot 952.94080695, Boerse 999.69043152. Handel pausiert.
+      stopp | Stop fuer scripted BTC/EUR von der Boerse abgelehnt: Zu wenig BTC: frei 0E-8, noetig 0.46904315. Keine Position ohne Stop: sie wird jetzt zum Markt verkauft, neue Einstiege sind pausiert. Freigabe mit
+      osm | Verkauf d90ac814-a6c9-5aef-8401-44e0d1b3299c (scripted BTC/EUR) nicht gesendet: offene Verkaeufe 0 plus 0.46904315 uebersteigen den Bestand 0. Handel pausiert.
+      osm | Abgleich mit der Boerse weicht ab: BTC: Bot 0.46904315, Boerse 0
+      fehler | Abgleich mit der Boerse weicht ab: EUR: Bot 952.94080695, Boerse 999.69043152. Handel pausiert.
+      osm | Abgleich mit der Boerse weicht ab: BTC: Bot 0.46904315, Boerse 0
+      fehler | Abgleich mit der Boerse weicht ab: EUR: Bot 952.94080695, Boerse 999.69043152. Handel pausiert.
+.
+10 min Ausfall mit unbekanntem Verkauf: Anfragen an die Boerse 10 {'get_order': 10} | Meldungen 10 | ('scripted', 'exit', 'unknown')
+Boerse wieder da, Abgleich: [] [('scripted', 'exit', 'rejected'), ('scripted', 'stop', 'acknowledged')] Stops: 1
+.
+Stop-Abstaende: 0.1 0.05
+Orders: [('a', 'entry', 'filled'), ('b', 'entry', 'filled'), ('a', 'stop', 'rejected'), ('b', 'stop', 'acknowledged'), ('a', 'flatten', 'filled')]
+Positionen: [('b', '0.88339222', '95.3136900000')]
+Boerse BTC: 0.88339222 | Stops an der Boerse: [('0.88339222', '95.3136900000')]
+Abgleich: [] | Kennzeichen: pause
+    trade | PAPER a: buy 0.469043 BTC/EUR zu 100.080 (erwartet 100, Abweichung +0.08%) - Risiko 5.00 EUR (0.50% von 1000.00)
+    trade | PAPER b: buy 0.883392 BTC/EUR zu 100.080 (erwartet 100, Abweichung +0.08%) - Risiko 5.00 EUR (0.50% von 1000.00)
+    osm | Boerse lehnt Order ab (stop, a BTC/EUR): BTC/EUR: Wert 42.35327374331700000 unter Mindestwert 45
+    stopp | Stop fuer a BTC/EUR von der Boerse abgelehnt: BTC/EUR: Wert 42.35327374331700000 unter Mindestwert 45. Keine Position ohne Stop: sie wird jetzt zum Markt verkauft, neue Einstiege sind pausiert. Freiga
+    trade | PAPER a: sell 0.469043 BTC/EUR zu 99.9200 (erwartet 99.9200, Abweichung +0.00%) - Notabschaltung
+.
+24 h, Stop abgelehnt und jeder Verkauf abgelehnt: {('entry', 'filled'): 1, ('stop', 'rejected'): 1, ('flatten', 'rejected'): 26}
+    1 x ('trade', 'PAPER scripted: buy 0.469043 BTC/EUR zu 100.0')
+    1 x ('osm', 'Boerse lehnt Order ab (stop, scripted BTC/EUR')
+    1 x ('stopp', 'Stop fuer scripted BTC/EUR von der Boerse abg')
+    26 x ('osm', 'Boerse lehnt Order ab (flatten, scripted BTC/')
+    1 x ('stopp', 'Schutzverkauf gescheitert: scripted BTC/EUR i')
+Position: 1 | Kennzeichen: pause
+.
+Teilausfuehrungen: 3 | Position 0.4829000 Stop-Kurs 87.5481255 | Stop an der Boerse: [('0.48290', '87.5481255')] | Stop-Orders im Bot: [('acknowledged', 1), ('cancelled', 2)] | Stops an der Boerse je Pruefpunkt, max: 1
+.
+Einstieg 0.5 h nach Kerzenschluss: [('scripted', 'entry', 'filled'), ('scripted', 'stop', 'acknowledged')]
+.
+Einstieg 30 h nach Kerzenschluss: [('scripted', 'entry', 'filled'), ('scripted', 'stop', 'acknowledged')]
+.
+Einstieg 47 h nach Kerzenschluss: [('scripted', 'entry', 'filled'), ('scripted', 'stop', 'acknowledged')]
+.
+Einstieg 49 h nach Kerzenschluss: [('scripted', 'entry', 'cancelled')]
+.
+Glattstellung: incomplete | offene ETH-Orders: 1
+nach der Kerze: Positionen [('ETH/EUR', '1.17260787')] | Kennzeichen flatten | Stops ETH 1
+erneute Glattstellung: confirmed | ETH an der Boerse: 0 | Positionen 0
+.
+nach Neustart: False Ungewoehnlicher Kurssprung -30.00% in der Signalkerze (Grenze 15%): kein Einstieg
+.
+erste Kerze: Paper kauft True | Backtest kauft True
+fehlende Kerze: Paper False Ungewoehnlicher Kurssprung +18.00% in der Signalkerze (Grenze 15%): kein Einstie | Backtest Ablehnungen ['Ungewoehnlicher Kurssprung +18.00% in der Signalkerze (Grenz']
+.
+Stopp gesetzt: True | Pause gespeichert: True
+    info | Risk Manager: Drawdown-Pause aufgehoben. Einstiege sind wieder erlaubt.
+Einstiege erlaubt: False
+.
+Stand, Einstiege, Glattstellen: [(899, True, False), (880, True, False), (870, True, False), (860, True, False), (851, True, False), (849, False, True)] | Hoechststand: 1000
+.
+Info: Boersenlimit: Auf der Boerse liegen 1013.72 EUR, das Limit ist 1000.00 EUR. Du kannst 13.72 EUR abheben. Der Handel laeuft unveraendert weiter. | Kennzeichen: none
+Abgleich nach der Abhebung: ['EUR: Bot 1013.71531889, Boerse 1000.00000000'] | Kennzeichen: pause
+.
+Paper:   Ausstieg [('101.6636', '0.6254')]
+Backtest: Ausstieg [('105.8410', '2.5848')]
+.
+..................                                                       [100%]

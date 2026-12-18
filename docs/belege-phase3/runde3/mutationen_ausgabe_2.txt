@@ -1,0 +1,8 @@
+== N02ab kein Verwerfen in _sell_market und nicht nach Bestaetigung
+   Tests: tests/test_review_phase3.py tests/test_killswitch.py tests/test_osm.py tests/test_trading.py -k 'n02 or flatten or kill'
+   tests/test_review_phase3.py:952: AssertionError
+   FAILED tests/test_review_phase3.py::test_p3_n02_waiting_flatten_orders_never_sell_the_next_position
+== N02d2 wie N02d, gegen den eigenen Versuch des Pruefers
+   Tests: ../belege/test_r3_probes.py -p tests.conftest --rootdir=. -k 'release_keeps'
+   FAILED ::test_release_keeps_waiting_stop_with_position_and_waiting_exit - Ass...
+   1 failed, 12 deselected in 1.39s
