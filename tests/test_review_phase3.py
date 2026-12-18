@@ -984,3 +984,70 @@ def test_p3_n02_resume_discards_whatever_the_flatten_left_waiting():
     engine.resume("admin", "geprueft")
     assert (state(dead), state(ghost)) == ("cancelled", "cancelled")
     assert len(stops_at_venue(engine)) == 1 and len(engine._positions()) == 1      # Position und ihr Stop bleiben
+
+
+# --- Runde 2, P3-N01: ein Stop, der nie ankam, ist keine Ablehnung ----------------------------------------------
+
+def _lose_stop_placements(engine, times):
+    """Das Setzen des Stops laeuft ``times`` mal in eine Zeitueberschreitung und kommt nicht an."""
+    from trady.trading.exchange.venue import VenueTimeout
+
+    real, left = engine.venue.place, {"n": times}
+
+    def place(market, side, order_type, **kw):
+        if order_type == "stopLoss" and left["n"] > 0:
+            left["n"] -= 1
+            raise VenueTimeout("Zeitueberschreitung (Anfrage nicht angekommen)")
+        return real(market, side, order_type, **kw)
+
+    engine.venue.place = place
+
+
+def test_p3_n01_a_stop_that_never_arrived_is_placed_again_instead_of_selling_the_position():
+    """Vorher (durch das Zusammenspiel von P3-F02 und P3-F03): eine einzige Zeitueberschreitung beim Setzen des Stops
+    galt nach 60 s als Ablehnung durch die Boerse. Die Position wurde zum Markt verkauft, der Handel pausiert und eine
+    Ablehnung gemeldet, die es nie gab."""
+    cs = make_candles([100] * 6)
+    conn, engine = daily({0: [Signal(M, 1.0)]})
+    day(engine, cs[0])
+    _lose_stop_placements(engine, 1)
+    day(engine, cs[1], close=False)                       # Kauf; Stop -> Zeitueberschreitung, nie angekommen
+    assert orders(conn)[-1] == ("stop", "unknown") and stops_at_venue(engine) == []
+    engine.clock.t += 61                                  # nach der Wartezeit fragt der Abgleich nach
+    assert engine.reconcile() == []
+    (pos,) = engine._positions()
+    stops = stops_at_venue(engine)
+    assert len(stops) == 1 and stops[0].amount == pos["qty"]            # neuer Stop, Position bleibt
+    assert engine.osm.flags.level() == "none"                           # keine Pause
+    assert [s for p, s in orders(conn) if p == "stop"] == ["rejected", "acknowledged"]
+    assert ("flatten", "filled") not in orders(conn) and not [p for p, _ in orders(conn) if p == "flatten"]
+    assert not [t for k, t in engine.alerts if "abgelehnt" in t]        # keine Meldung ueber eine Ablehnung
+    assert T.count(conn, "SELECT COUNT(*) FROM audit_log WHERE event = 'stop_resent'") == 1
+
+
+def test_p3_n01_two_lost_stops_in_a_row_still_close_the_position():
+    """Kommt auch der zweite Versuch nicht an, gilt wieder: keine Position ohne Stop. Alarm, Pause, Verkauf."""
+    cs = make_candles([100] * 6)
+    conn, engine = daily({0: [Signal(M, 1.0)]})
+    day(engine, cs[0])
+    _lose_stop_placements(engine, 2)
+    day(engine, cs[1], close=False)
+    for _ in range(4):
+        engine.clock.t += 61
+        engine.reconcile()
+    assert engine._positions() == [] and engine.venue.balances().get("BTC", D(0)) == 0
+    assert engine.osm.flags.level() == "pause"
+    told = [t for k, t in engine.alerts if "Stop" in t and "nicht angekommen" in t]
+    assert len(told) == 1 and "zweimal" in told[0]
+
+
+def test_p3_n01_a_real_rejection_is_still_treated_as_one():
+    """Unveraendert (P3-F03): lehnt die Boerse den Stop wirklich ab, wird sofort verkauft und pausiert."""
+    from trady.trading.exchange.base import MarketInfo
+
+    cs = make_candles([100] * 4)
+    conn, engine = daily({0: [Signal(M, 1.0)]}, info={M: MarketInfo(M, min_notional="45")})
+    for c in cs[:3]:
+        day(engine, c)
+    assert engine._positions() == [] and engine.osm.flags.level() == "pause"
+    assert [s for p, s in orders(conn) if p == "stop"] == ["rejected"]

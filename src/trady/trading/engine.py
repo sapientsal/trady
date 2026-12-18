@@ -38,7 +38,7 @@ from trady.trading.exchange.venue import ExecutionError, VenueStatus
 from trady.trading.journal import write_journal_entry
 from trady.trading.killswitch import KillSwitch
 from trady.trading.ledger import LedgerError, book_fill, eur_rate_for
-from trady.trading.osm import OPEN, OrderSpec, OrderStateManager
+from trady.trading.osm import NEVER_ARRIVED, OPEN, OrderSpec, OrderStateManager
 from trady.trading.portfolio import Intent, PortfolioManager, Want
 from trady.trading.risk.limits import require_human
 from trady.trading.risk.rules import DAY_MS, Book, Exposure, RiskState, guards, loss_states
@@ -501,8 +501,16 @@ class TradingEngine:
                                      " AND market = ? AND purpose = 'stop' AND created_ts >= ? ORDER BY id DESC LIMIT 1",
                                      (self.account_id, self.mode, pos["strategy"], pos["market"], pos["entry_ts"])).fetchone()
             if last is not None and last["state"] == "rejected":
-                self._stop_rejected(pos, last, ts)    # kein neuer Versuch: die Boerse nimmt diesen Stop nicht an
-                continue
+                # "Nie angekommen" (Zeitueberschreitung, die Boerse hat den Stop nie gesehen) ist keine Ablehnung:
+                # einmal neu setzen. Erst wenn auch der zweite Versuch nicht ankommt, gilt wie bei einer echten
+                # Ablehnung: keine Position ohne Stop (P3-N01).
+                lost = self._lost_stops(pos)
+                if lost == 1:
+                    audit(self.conn, "stop_resent", {"strategy": pos["strategy"], "market": pos["market"],
+                                                     "after": int(last["id"])}, account_id=self.account_id)
+                else:
+                    self._stop_rejected(pos, last, ts, lost=lost)   # kein neuer Versuch mit Stop
+                    continue
             n = self.conn.execute("SELECT COUNT(*) FROM osm_orders WHERE account_id = ? AND mode = ? AND strategy = ?"
                                   " AND market = ? AND purpose = 'stop'",
                                   (self.account_id, self.mode, pos["strategy"], pos["market"])).fetchone()[0]
@@ -510,7 +518,19 @@ class TradingEngine:
                                       f"{pos['entry_ts']}-{n}", qty=self._floor_qty(pos["market"], pos["qty"]),
                                       trigger_price=dec(pos["stop_price"]), expected_price=dec(pos["stop_price"])))
 
-    def _stop_rejected(self, pos: Row, stop: Row, ts: int) -> None:
+    def _lost_stops(self, pos: Row) -> int:
+        """Wie viele Stop-Orders dieser Position zuletzt in Folge nie bei der Boerse angekommen sind."""
+        rows = self.conn.execute("SELECT state, error FROM osm_orders WHERE account_id = ? AND mode = ? AND strategy = ?"
+                                 " AND market = ? AND purpose = 'stop' AND created_ts >= ? ORDER BY id DESC",
+                                 (self.account_id, self.mode, pos["strategy"], pos["market"], pos["entry_ts"])).fetchall()
+        lost = 0
+        for row in rows:
+            if row["state"] != "rejected" or row["error"] != NEVER_ARRIVED:
+                break
+            lost += 1
+        return lost
+
+    def _stop_rejected(self, pos: Row, stop: Row, ts: int, *, lost: int = 0) -> None:
         """Die Boerse hat den Stop einer Position abgelehnt (P3-F03). Eine Position ohne Stop gibt es nicht
         (Betriebssicherung 1): Alarm, keine neuen Einstiege (Pause), und die Position wird sofort zum Markt verkauft.
         Der Verkauf laeuft als ``flatten`` und geht auch in der Pause raus. Gemeldet wird je Position einmal. Scheitert
@@ -525,7 +545,8 @@ class TradingEngine:
             return                                # ein Schutzverkauf wartet oder laeuft: nichts weiter
         key = self._key("stop_rejected", pos["strategy"], pos["market"], pos["entry_ts"])
         reason = (stop["error"] or "ohne Angabe")[:300]
-        text = f"Stop fuer {pos['strategy']} {pos['market']} von der Boerse abgelehnt: {reason}"
+        text = (f"Stop fuer {pos['strategy']} {pos['market']} ist zweimal nicht angekommen (Zeitueberschreitung)" if lost
+                else f"Stop fuer {pos['strategy']} {pos['market']} von der Boerse abgelehnt: {reason}")
         if self._get(key) is None:
             self._put(key, reason)
             self.conn.commit()
@@ -945,7 +966,9 @@ class TradingEngine:
             self._sync()
             if not self.read_only:
                 self._ensure_stops(int(self._clock() * 1000))
-                self.osm.process(only=("stop",))
+                # Stops, und der Schutzverkauf nach einem verlorenen Stop. Waehrend einer Glattstellung sendet nur
+                # die Notabschaltung selbst ihre Verkaeufe (sie bestaetigt und meldet das Ergebnis).
+                self.osm.process(only=("stop",) if self.osm.flags.level() == "flatten" else ("stop", "flatten"))
                 self._sync()
             diffs = self.osm.reconcile(tolerance, quotes={self.quote})
             actual = self.venue.balances()

@@ -191,7 +191,7 @@ PROTECTED = {
     "src/trady/trading/risk/rules.py": "7356ca790a2e9a1e12d7353e4f77692ca68272b4c9077b3cd75cd9e090860353",     # mit a); Befund 3: Drawdown-Pause haelt bis zur Freigabe
     "src/trady/trading/risk/config.py": "f7812f69106ae10a0e5e735cdd41d17ad2a8307effdf986f1d902aae2ba3b1a3",    # Stand 8ccb307
     "src/trady/trading/portfolio.py": "377bbdb2c58165b07070fef1c0528cea872037f20826bfb939def192d851293e",      # mit a)
-    "src/trady/trading/osm.py": "92bd2a40bd334ca841fde2964f89e039bfef6f339d9736a3ca7c8e50a18957a5",            # mit b), P3-F03, P3-F05, P3-F06, P3-F07, P3-F08, P3-F10; Befund 3: Ausstiege in der Pause; P3-N02
+    "src/trady/trading/osm.py": "dc8d18adbad184b6487de127cf02f044661343fc5944671a160198c5b22b49ff",            # mit b), P3-F03, P3-F05, P3-F06, P3-F07, P3-F08, P3-F10; Befund 3: Ausstiege in der Pause; P3-N02; P3-N01 (Vermerk NEVER_ARRIVED)
     "src/trady/trading/killswitch.py": "04f9eff30325ad94823fc8cb209b0629fcf1414e09bdc3e80baa5b8e8797fb48",     # P3-F09, P3-N02
     "src/trady/core/sizing.py": "339cedd1758bbc98d90179df72745faae18666a875472cae31ca710c3f4926eb",            # neu mit a): die gemeinsame Groessenfunktion; P3-F13: Kurssprung-Schutz
 }

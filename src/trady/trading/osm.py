@@ -46,6 +46,7 @@ QUEUE_LOCK = 724_000_910
 STATES = ("created", "sent", "acknowledged", "partially_filled", "filled", "cancelled", "rejected", "unknown")
 OPEN = ("acknowledged", "partially_filled")
 FINAL = ("filled", "cancelled", "rejected")
+NEVER_ARRIVED = "nie angekommen"              # Vermerk: die Boerse hat die Order nie gesehen (keine Ablehnung)
 PRIORITY = ("stop", "flatten")                    # duerfen in Pause und Glattstellung raus, nutzen die Reserve
 LEVELS = ("none", "pause", "flatten")
 
@@ -422,7 +423,7 @@ class OrderStateManager:
                 self._move(row, "unknown", "nach Neustart: Ergebnis des Sendens unbekannt")
             elif now - row["updated_ts"] >= self.grace_ms:
                 self._move(row, "rejected", "laut Boerse nie angekommen (nach Wartezeit nachgefragt)",
-                           error="nie angekommen")
+                           error=NEVER_ARRIVED)
 
     def start(self, *, quotes: set[str] | frozenset[str] = frozenset()) -> list[str]:
         """Nach jedem Neustart: Unbekanntes klaeren, offene Orders nachsehen, abgleichen. ``quotes``: Waehrungen, die der
