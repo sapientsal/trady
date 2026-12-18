@@ -96,7 +96,8 @@ Die Vollprüfung startet erst auf Anweisung des Nutzers (nach Samstag 19 Uhr, mi
 | `0fbea96` | Generalprobe Lauf E nach allen Korrekturen (kein Abbruch, kein Befund), `docs/GENERALPROBE.md`; Meldung des Kurssprung-Schutzes mit zwei Nachkommastellen; Stand der Prüfung | nur der Meldungstext in `core/sizing.py` |
 | `b8d2c15` | Nachprüfung Teil 1, Runde 2 (`REVIEW-PHASE3-NACHPRUEFUNG.md`, Belege in `docs/belege-phase3/runde2/`): **nicht bestanden**; alle 13 Funde behoben, neu offen P3-N02 (hoch), P3-N01 (mittel), Limit-Ausstieg (mittel, ruhend) | nein: nur Bericht und Belege |
 | `bd53114` | Korrektur P3-N02: je Markt höchstens eine wartende Verkaufsorder der Glattstellung; nach bestätigter Glattstellung und bei Freigabe werden wartende Verkaufsorders der Notabschaltung und Stops ohne Position verworfen | ja: `trading/osm.py`, `trading/killswitch.py` (Freigabe vom 18.12.2026) |
-| (dieser Commit) | Korrektur P3-N01: ein nie angekommener Stop wird einmal neu gesetzt; erst nach dem zweiten verlorenen Versuch Alarm, Pause und Verkauf | ja: `trading/engine.py`, `trading/osm.py` (nur der Vermerk `NEVER_ARRIVED`; Freigabe vom 18.12.2026) |
+| `0f34dda` | Korrektur P3-N01: ein nie angekommener Stop wird einmal neu gesetzt; erst nach dem zweiten verlorenen Versuch Alarm, Pause und Verkauf | ja: `trading/engine.py`, `trading/osm.py` (nur der Vermerk `NEVER_ARRIVED`; Freigabe vom 18.12.2026) |
+| (dieser Commit) | Sperre für Limit-Strategien im Order-Weg (`add_strategy`); Ausnahme zur Prüfer-Regel und Wiederholung der vollen Prüfung in Phase 5 (BAUPLAN-AENDERUNGEN, DECISIONS 248) | ja: `trading/engine.py` (nicht geschützt) |
 
 ## Stand der Prüfung (17.12.2026)
 

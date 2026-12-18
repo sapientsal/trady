@@ -117,6 +117,15 @@ class TradingEngine:
             raise ValueError(f"Strategie {strategy.name!r} laeuft bereits")
         if strategy.stop_distance() is None:
             raise ValueError(f"Strategie {strategy.name!r} hat keinen Stop-Abstand und darf nicht handeln")
+        if getattr(strategy, "order_type", OrderType.MARKET) is OrderType.LIMIT:
+            # Sperre, bis der offene Punkt "Limit-Ausstieg" entschieden ist (docs/OFFENE-PUNKTE.md): der Order-Weg
+            # verkauft einen Limit-Ausstieg sofort als Market-Order, der Backtest wartet auf das Limit. Eine
+            # Limit-Strategie handelte im Betrieb anders als in ihrer Validation.
+            if not self.read_only:
+                audit(self.conn, "limit_strategy_refused", {"strategy": strategy.name}, account_id=self.account_id)
+            raise ValueError(f"Strategie {strategy.name!r} handelt mit Limit-Orders. Der Order-Weg nimmt bis zur "
+                             "Entscheidung zum Limit-Ausstieg nur Strategien mit Market-Orders an "
+                             "(docs/OFFENE-PUNKTE.md).")
         pot = pot or strategy.area
         if self.read_only:
             if self._sleeve(strategy.name) is not None:     # nur Strategien zeigen, die der Handelsprozess angelegt hat

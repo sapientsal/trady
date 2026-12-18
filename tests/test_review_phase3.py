@@ -1051,3 +1051,23 @@ def test_p3_n01_a_real_rejection_is_still_treated_as_one():
         day(engine, c)
     assert engine._positions() == [] and engine.osm.flags.level() == "pause"
     assert [s for p, s in orders(conn) if p == "stop"] == ["rejected"]
+
+
+# --- Runde 2: Sperre fuer Limit-Strategien, bis der Limit-Ausstieg entschieden ist ------------------------------
+
+def test_limit_strategies_are_refused_by_the_order_path_until_the_limit_exit_is_decided(conn):
+    """Offener Punkt 'Limit-Ausstieg' (docs/OFFENE-PUNKTE.md): bei einem Limit-Ausstieg verkauft der Order-Weg sofort
+    als Market-Order, der Backtest wartet auf das Limit. Vorher gab es keine technische Sperre: eine Strategie mit
+    ``order_type = "limit"`` liess sich in den Paper-Betrieb nehmen und haette anders gehandelt als ihre Validation."""
+    from trady.core.strategies.regime_gate import RegimeGate
+
+    engine = T.build(conn)
+    with pytest.raises(ValueError, match="Limit-Orders"):
+        engine.add_strategy(T.SmaTrend(T.MARKETS, order_type="limit"), timeframe="1d", capital=D(500))
+    assert engine.slots == {}
+    wrapped = RegimeGate(T.Breakout(T.MARKETS, order_type="limit"))            # auch hinter einem Filter
+    with pytest.raises(ValueError, match="Limit-Orders"):
+        engine.add_strategy(wrapped, timeframe="1d", capital=D(500))
+    engine.add_strategy(T.SmaTrend(T.MARKETS), timeframe="1d", capital=D(500))  # Market-Orders: wie bisher
+    assert list(engine.slots) == ["sma_trend"]
+    assert T.count(conn, "SELECT COUNT(*) FROM audit_log WHERE event = 'limit_strategy_refused'") == 2

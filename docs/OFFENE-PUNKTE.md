@@ -14,6 +14,9 @@ Risikogrenzen stehen hier nie: sie werden immer sofort behoben.
 - Geprüft werden nur die Änderungen der Phase. Vollprüfung des ganzen Systems nur am Ende von
   Phase 3 und vor Phase 5.
 - Bleibt nach der zweiten Runde ein hoher oder mittlerer Fund offen, entscheidet der Nutzer.
+- Ausnahme (Vorgabe vom 18.12.2026, `docs/BAUPLAN-AENDERUNGEN.md`): Eine eng begrenzte dritte Runde ist
+  möglich, wenn der Nutzer sie ausdrücklich freigibt. Sie prüft nur die genannten Punkte, die seit der zweiten
+  Runde geänderten Zeilen und die volle Suite. Eine vierte Runde gibt es nicht ohne den Nutzer.
 - Im Etappenbericht: Zahl der Funde je Stufe, was behoben ist, was hier steht.
 
 Ergänzung ab Phase 1 (Vorgabe vom 09.12.2026):
@@ -140,6 +143,12 @@ Gefunden beim Schließen der Testlücken zu P3-F12 (`REVIEW-PHASE3.md`), nicht T
 - **Beleg:** Im ersten Entwurf des Tests
   `test_p3_f12_gap_stop_stop_in_entry_candle_and_limit_orders_match_the_backtest` wich der Limit-Ausstieg ab:
   Paper 73,76 gegen Backtest 75,89. Der Test deckt deshalb Limit-Einstiege ab und nennt die Lücke.
+- **Sperre seit dem 18.12.2026:** Der Order-Weg nimmt keine Strategie mit `order_type = "limit"` an
+  (`trading/engine.py`, `add_strategy`; mit Eintrag `limit_strategy_refused` im Protokoll). Stufe laut Prüfer:
+  mittel, ruhend (`REVIEW-PHASE3-NACHPRUEFUNG.md`).
+- **Kosten:** Die drei Paper-Strategien handeln mit Market-Orders und wurden so gerechnet (Taker 0,25 % plus
+  halber Spread plus Slippage). Die Sperre ändert ihre Kostenannahmen nicht. Die Maker-Gebühr von 0,15 % lässt
+  sich erst nutzen, wenn dieser Punkt entschieden und die Strategie mit Limit-Orders neu validiert ist.
 - **Entscheidung nötig**, bevor eine Strategie mit Limit-Orders in den Paper-Betrieb geht (Bauplan J sieht für
   Swing Limit-Orders vor): Order-Weg an den Backtest angleichen (Limit-Ausstieg mit Rückfall auf Market) oder
   den Backtest an den Order-Weg (Ausstieg immer Market).

@@ -748,3 +748,21 @@ Klarstellung in `docs/BAUPLAN-AENDERUNGEN.md` (17.12.2026), Tests in `tests/test
 - **Ausstiege in der Pause:** Der Order State Manager lässt bei Kennzeichen „pause“ Ausstiege durch, die Engine
   storniert dafür wie sonst den Stop unmittelbar vor dem Verkauf. Vier bestehende Tests, die das alte
   Liegenbleiben erwarteten, sind angepasst.
+
+## 248. Korrekturen nach Runde 2 der Prüfung Phase 3 (18.12.2026)
+
+Freigabe des Nutzers vom 18.12.2026, beschränkt auf P3-N01, P3-N02 und die Sperre für Limit-Strategien
+(`REVIEW-PHASE3-NACHPRUEFUNG.md`). Je Punkt ein Test, der vorher rot war, und ein eigener Commit.
+
+- **P3-N02:** Je Markt höchstens eine wartende Verkaufsorder der Glattstellung. Nach bestätigter Glattstellung
+  und bei jeder Freigabe (`StopFlags.set("none")`) werden wartende Verkaufsorders der Notabschaltung und wartende
+  Stops ohne Position verworfen (`osm.discard_stale_orders`, Protokoll `osm_stale_order_discarded`). Ein
+  wartender Stop mit Position bleibt.
+- **P3-N01:** „Nie angekommen“ ist keine Ablehnung. Der Stop wird einmal neu gesetzt. Erst nach dem zweiten
+  verlorenen Versuch in Folge gilt: Alarm, Pause, Verkauf. Der Abgleich sendet dafür auch den Schutzverkauf,
+  außer während einer Glattstellung (dort sendet nur die Notabschaltung).
+- **Sperre für Limit-Strategien:** `add_strategy` lehnt Strategien mit `order_type = "limit"` ab, auch hinter
+  einem Filter. Signale mit Limit, die eine Market-Strategie von sich aus sendet, sind davon nicht erfasst; die
+  drei Paper-Strategien senden keine.
+- **Prüfer-Regel:** Ausnahme für eine eng begrenzte dritte Runde und Wiederholung der vollen Prüfung des
+  Order-Wegs in Phase 5 (`docs/BAUPLAN-AENDERUNGEN.md`, 18.12.2026).
